@@ -26,6 +26,9 @@ interface ConnectProps {
   selectedService?: string;
 }
 
+const inputBaseClass =
+  'w-full px-6 py-4 bg-white/90 backdrop-blur-sm rounded-2xl border-2 border-[#2E1A1F]/12 text-foreground placeholder:text-foreground/55 focus:border-[#8B1538] focus-visible:ring-2 focus-visible:ring-[#8B1538]/30 transition-all duration-300 outline-none';
+
 export function Connect({ selectedService = '' }: ConnectProps) {
   const [activeTab, setActiveTab] = useState<'message' | 'booking'>('booking');
   const [submittedType, setSubmittedType] = useState<'message' | 'booking' | null>(null);
@@ -122,7 +125,7 @@ export function Connect({ selectedService = '' }: ConnectProps) {
         <motion.div
           className="absolute top-1/4 left-1/4 w-[28rem] h-[28rem] rounded-full"
           style={{
-            background: 'radial-gradient(circle, rgba(255, 107, 107, 0.25) 0%, rgba(255, 107, 107, 0) 70%)',
+            background: 'radial-gradient(circle, rgba(255, 107, 107, 0.2) 0%, rgba(255, 107, 107, 0) 70%)',
           }}
           animate={{
             scale: [1, 1.2, 1],
@@ -134,7 +137,7 @@ export function Connect({ selectedService = '' }: ConnectProps) {
         <motion.div
           className="absolute bottom-1/4 right-1/4 w-[28rem] h-[28rem] rounded-full"
           style={{
-            background: 'radial-gradient(circle, rgba(255, 184, 77, 0.25) 0%, rgba(255, 184, 77, 0) 70%)',
+            background: 'radial-gradient(circle, rgba(255, 184, 77, 0.22) 0%, rgba(255, 184, 77, 0) 70%)',
           }}
           animate={{
             scale: [1, 1.3, 1],
@@ -153,22 +156,22 @@ export function Connect({ selectedService = '' }: ConnectProps) {
           transition={{ duration: 1 }}
           className="text-center mb-16"
         >
-          <div className="text-sm tracking-widest uppercase text-[#FF6B6B] mb-6">
+          <div className="text-sm font-medium tracking-widest uppercase text-[#C83E4D] mb-6">
             Let's Connect
           </div>
           <h2
-            className="text-6xl md:text-8xl mb-8"
+            className="text-6xl md:text-8xl mb-8 text-foreground"
             style={{ fontWeight: 500, letterSpacing: '0.01em' }}
           >
             Begin Your
             <br />
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#FF6B6B] via-[#FF69B4] to-[#FFB84D]">
+            <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#C83E4D] via-[#B8286B] to-[#B45309]">
               Transformation
             </span>
           </h2>
           <p
-            className="text-xl text-foreground/75 max-w-2xl mx-auto italic"
-            style={{ fontWeight: 300, fontFamily: 'Cormorant Garamond, serif' }}
+            className="text-xl text-foreground/80 max-w-2xl mx-auto italic"
+            style={{ fontWeight: 400, fontFamily: 'Cormorant Garamond, serif' }}
           >
             Every journey starts with a conversation. Book your session or send me a message.
           </p>
@@ -185,17 +188,17 @@ export function Connect({ selectedService = '' }: ConnectProps) {
           <div
             role="tablist"
             aria-label="Contact options"
-            className="inline-flex gap-2 p-2 rounded-full bg-white/60 backdrop-blur-sm shadow-lg"
+            className="inline-flex gap-2 p-2 rounded-full bg-white/85 backdrop-blur-sm border border-[#2E1A1F]/10 shadow-lg"
           >
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === 'booking'}
               onClick={() => setActiveTab('booking')}
-              className={`px-6 sm:px-8 py-3 rounded-full text-xs sm:text-sm tracking-wider uppercase transition-all duration-300 focus-visible:outline-2 focus-visible:outline-[#FF6B6B] ${
+              className={`px-6 sm:px-8 py-3 rounded-full text-xs sm:text-sm font-medium tracking-wider uppercase transition-all duration-300 focus-visible:outline-2 focus-visible:outline-[#8B1538] ${
                 activeTab === 'booking'
-                  ? 'bg-gradient-to-r from-[#FF6B6B] to-[#FF69B4] text-white shadow-lg'
-                  : 'text-foreground/70 hover:text-foreground'
+                  ? 'bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] text-white shadow-lg'
+                  : 'text-foreground/80 hover:text-foreground'
               }`}
             >
               <Calendar aria-hidden="true" className="inline-block w-4 h-4 mr-2" />
@@ -206,10 +209,10 @@ export function Connect({ selectedService = '' }: ConnectProps) {
               role="tab"
               aria-selected={activeTab === 'message'}
               onClick={() => setActiveTab('message')}
-              className={`px-6 sm:px-8 py-3 rounded-full text-xs sm:text-sm tracking-wider uppercase transition-all duration-300 focus-visible:outline-2 focus-visible:outline-[#FF6B6B] ${
+              className={`px-6 sm:px-8 py-3 rounded-full text-xs sm:text-sm font-medium tracking-wider uppercase transition-all duration-300 focus-visible:outline-2 focus-visible:outline-[#8B1538] ${
                 activeTab === 'message'
-                  ? 'bg-gradient-to-r from-[#FF6B6B] to-[#FF69B4] text-white shadow-lg'
-                  : 'text-foreground/70 hover:text-foreground'
+                  ? 'bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] text-white shadow-lg'
+                  : 'text-foreground/80 hover:text-foreground'
               }`}
             >
               <Send aria-hidden="true" className="inline-block w-4 h-4 mr-2" />
@@ -248,13 +251,13 @@ export function Connect({ selectedService = '' }: ConnectProps) {
                         onChange={handleBookingChange}
                         onFocus={() => setFocusedField('booking-name')}
                         onBlur={() => setFocusedField(null)}
-                        className="w-full px-6 py-4 bg-white/75 backdrop-blur-sm rounded-2xl border-2 border-transparent focus:border-[#FF6B6B] focus-visible:ring-2 focus-visible:ring-[#FF6B6B]/40 transition-all duration-300 outline-none"
+                        className={inputBaseClass}
                         placeholder="Your Name"
                       />
                       {focusedField === 'booking-name' && (
                         <motion.div
                           layoutId="booking-focus"
-                          className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#FF6B6B]/20 to-[#FF69B4]/20 -z-10"
+                          className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#8B1538]/15 to-[#C83E4D]/15 -z-10"
                           initial={{ opacity: 0 }}
                           animate={{ opacity: 1 }}
                           exit={{ opacity: 0 }}
@@ -277,13 +280,13 @@ export function Connect({ selectedService = '' }: ConnectProps) {
                         onChange={handleBookingChange}
                         onFocus={() => setFocusedField('booking-email')}
                         onBlur={() => setFocusedField(null)}
-                        className="w-full px-6 py-4 bg-white/75 backdrop-blur-sm rounded-2xl border-2 border-transparent focus:border-[#FF6B6B] focus-visible:ring-2 focus-visible:ring-[#FF6B6B]/40 transition-all duration-300 outline-none"
+                        className={inputBaseClass}
                         placeholder="Email Address"
                       />
                       {focusedField === 'booking-email' && (
                         <motion.div
                           layoutId="booking-focus"
-                          className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#FF6B6B]/20 to-[#FF69B4]/20 -z-10"
+                          className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#8B1538]/15 to-[#C83E4D]/15 -z-10"
                           initial={{ opacity: 0 }}
                           animate={{ opacity: 1 }}
                           exit={{ opacity: 0 }}
@@ -306,13 +309,13 @@ export function Connect({ selectedService = '' }: ConnectProps) {
                         onChange={handleBookingChange}
                         onFocus={() => setFocusedField('booking-phone')}
                         onBlur={() => setFocusedField(null)}
-                        className="w-full px-6 py-4 bg-white/75 backdrop-blur-sm rounded-2xl border-2 border-transparent focus:border-[#FF6B6B] focus-visible:ring-2 focus-visible:ring-[#FF6B6B]/40 transition-all duration-300 outline-none"
+                        className={inputBaseClass}
                         placeholder="Phone Number"
                       />
                       {focusedField === 'booking-phone' && (
                         <motion.div
                           layoutId="booking-focus"
-                          className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#FF6B6B]/20 to-[#FF69B4]/20 -z-10"
+                          className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#8B1538]/15 to-[#C83E4D]/15 -z-10"
                           initial={{ opacity: 0 }}
                           animate={{ opacity: 1 }}
                           exit={{ opacity: 0 }}
@@ -333,23 +336,25 @@ export function Connect({ selectedService = '' }: ConnectProps) {
                         onChange={handleBookingChange}
                         onFocus={() => setFocusedField('booking-service')}
                         onBlur={() => setFocusedField(null)}
-                        className="w-full px-6 py-4 pr-12 bg-white/75 backdrop-blur-sm rounded-2xl border-2 border-transparent focus:border-[#FF6B6B] focus-visible:ring-2 focus-visible:ring-[#FF6B6B]/40 transition-all duration-300 outline-none appearance-none"
+                        className={`${inputBaseClass} pr-12 appearance-none ${
+                          bookingData.service ? 'text-foreground' : 'text-foreground/60'
+                        }`}
                       >
                         <option value="">Select a Service</option>
                         {services.map((service) => (
-                          <option key={service.name} value={service.name}>
+                          <option key={service.name} value={service.name} className="text-foreground">
                             {service.name} — {service.duration} — {service.price}
                           </option>
                         ))}
                       </select>
                       <ChevronDown
                         aria-hidden="true"
-                        className="w-5 h-5 text-foreground/50 pointer-events-none absolute right-5 top-1/2 -translate-y-1/2"
+                        className="w-5 h-5 text-foreground/60 pointer-events-none absolute right-5 top-1/2 -translate-y-1/2"
                       />
                       {focusedField === 'booking-service' && (
                         <motion.div
                           layoutId="booking-focus"
-                          className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#FF6B6B]/20 to-[#FF69B4]/20 -z-10"
+                          className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#8B1538]/15 to-[#C83E4D]/15 -z-10"
                           initial={{ opacity: 0 }}
                           animate={{ opacity: 1 }}
                           exit={{ opacity: 0 }}
@@ -372,12 +377,14 @@ export function Connect({ selectedService = '' }: ConnectProps) {
                         onFocus={() => setFocusedField('booking-date')}
                         onBlur={() => setFocusedField(null)}
                         min={minDate}
-                        className="w-full px-6 py-4 bg-white/75 backdrop-blur-sm rounded-2xl border-2 border-transparent focus:border-[#FF6B6B] focus-visible:ring-2 focus-visible:ring-[#FF6B6B]/40 transition-all duration-300 outline-none"
+                        className={`${inputBaseClass} ${
+                          bookingData.date ? 'text-foreground' : 'text-foreground/60'
+                        }`}
                       />
                       {focusedField === 'booking-date' && (
                         <motion.div
                           layoutId="booking-focus"
-                          className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#FF6B6B]/20 to-[#FF69B4]/20 -z-10"
+                          className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#8B1538]/15 to-[#C83E4D]/15 -z-10"
                           initial={{ opacity: 0 }}
                           animate={{ opacity: 1 }}
                           exit={{ opacity: 0 }}
@@ -398,23 +405,25 @@ export function Connect({ selectedService = '' }: ConnectProps) {
                         onChange={handleBookingChange}
                         onFocus={() => setFocusedField('booking-time')}
                         onBlur={() => setFocusedField(null)}
-                        className="w-full px-6 py-4 pr-12 bg-white/75 backdrop-blur-sm rounded-2xl border-2 border-transparent focus:border-[#FF6B6B] focus-visible:ring-2 focus-visible:ring-[#FF6B6B]/40 transition-all duration-300 outline-none appearance-none"
+                        className={`${inputBaseClass} pr-12 appearance-none ${
+                          bookingData.time ? 'text-foreground' : 'text-foreground/60'
+                        }`}
                       >
                         <option value="">Select Time</option>
                         {timeSlots.map((time) => (
-                          <option key={time} value={time}>
+                          <option key={time} value={time} className="text-foreground">
                             {time}
                           </option>
                         ))}
                       </select>
                       <ChevronDown
                         aria-hidden="true"
-                        className="w-5 h-5 text-foreground/50 pointer-events-none absolute right-5 top-1/2 -translate-y-1/2"
+                        className="w-5 h-5 text-foreground/60 pointer-events-none absolute right-5 top-1/2 -translate-y-1/2"
                       />
                       {focusedField === 'booking-time' && (
                         <motion.div
                           layoutId="booking-focus"
-                          className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#FF6B6B]/20 to-[#FF69B4]/20 -z-10"
+                          className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#8B1538]/15 to-[#C83E4D]/15 -z-10"
                           initial={{ opacity: 0 }}
                           animate={{ opacity: 1 }}
                           exit={{ opacity: 0 }}
@@ -436,13 +445,13 @@ export function Connect({ selectedService = '' }: ConnectProps) {
                       onFocus={() => setFocusedField('booking-notes')}
                       onBlur={() => setFocusedField(null)}
                       rows={4}
-                      className="w-full px-6 py-4 bg-white/75 backdrop-blur-sm rounded-2xl border-2 border-transparent focus:border-[#FF6B6B] focus-visible:ring-2 focus-visible:ring-[#FF6B6B]/40 transition-all duration-300 outline-none resize-none"
+                      className={`${inputBaseClass} resize-none`}
                       placeholder="Any special requests or questions? (Optional)"
                     />
                     {focusedField === 'booking-notes' && (
                       <motion.div
                         layoutId="booking-focus"
-                        className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#FF6B6B]/20 to-[#FF69B4]/20 -z-10"
+                        className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#8B1538]/15 to-[#C83E4D]/15 -z-10"
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
@@ -455,7 +464,7 @@ export function Connect({ selectedService = '' }: ConnectProps) {
                     type="submit"
                     whileHover={{ scale: 1.02 }}
                     whileTap={{ scale: 0.98 }}
-                    className="w-full px-8 py-5 bg-gradient-to-r from-[#FF6B6B] via-[#FF69B4] to-[#FFB84D] text-white rounded-2xl shadow-2xl transition-all duration-300 text-lg tracking-wider uppercase font-medium focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF6B6B]"
+                    className="w-full px-8 py-5 bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white rounded-2xl shadow-2xl transition-all duration-300 text-lg tracking-wider uppercase font-semibold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#8B1538]"
                   >
                     <Sparkles aria-hidden="true" className="inline-block w-5 h-5 mr-3" />
                     Confirm Booking
@@ -479,13 +488,13 @@ export function Connect({ selectedService = '' }: ConnectProps) {
                       onChange={handleContactChange}
                       onFocus={() => setFocusedField('contact-name')}
                       onBlur={() => setFocusedField(null)}
-                      className="w-full px-6 py-4 bg-white/75 backdrop-blur-sm rounded-2xl border-2 border-transparent focus:border-[#FF6B6B] focus-visible:ring-2 focus-visible:ring-[#FF6B6B]/40 transition-all duration-300 outline-none"
+                      className={inputBaseClass}
                       placeholder="Your Name"
                     />
                     {focusedField === 'contact-name' && (
                       <motion.div
                         layoutId="contact-focus"
-                        className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#FF6B6B]/20 to-[#FF69B4]/20 -z-10"
+                        className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#8B1538]/15 to-[#C83E4D]/15 -z-10"
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
@@ -508,13 +517,13 @@ export function Connect({ selectedService = '' }: ConnectProps) {
                       onChange={handleContactChange}
                       onFocus={() => setFocusedField('contact-email')}
                       onBlur={() => setFocusedField(null)}
-                      className="w-full px-6 py-4 bg-white/75 backdrop-blur-sm rounded-2xl border-2 border-transparent focus:border-[#FF6B6B] focus-visible:ring-2 focus-visible:ring-[#FF6B6B]/40 transition-all duration-300 outline-none"
+                      className={inputBaseClass}
                       placeholder="Email Address"
                     />
                     {focusedField === 'contact-email' && (
                       <motion.div
                         layoutId="contact-focus"
-                        className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#FF6B6B]/20 to-[#FF69B4]/20 -z-10"
+                        className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#8B1538]/15 to-[#C83E4D]/15 -z-10"
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
@@ -536,13 +545,13 @@ export function Connect({ selectedService = '' }: ConnectProps) {
                       onFocus={() => setFocusedField('contact-message')}
                       onBlur={() => setFocusedField(null)}
                       rows={6}
-                      className="w-full px-6 py-4 bg-white/75 backdrop-blur-sm rounded-2xl border-2 border-transparent focus:border-[#FF6B6B] focus-visible:ring-2 focus-visible:ring-[#FF6B6B]/40 transition-all duration-300 outline-none resize-none"
+                      className={`${inputBaseClass} resize-none`}
                       placeholder="Tell me your story..."
                     />
                     {focusedField === 'contact-message' && (
                       <motion.div
                         layoutId="contact-focus"
-                        className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#FF6B6B]/20 to-[#FF69B4]/20 -z-10"
+                        className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#8B1538]/15 to-[#C83E4D]/15 -z-10"
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
@@ -555,7 +564,7 @@ export function Connect({ selectedService = '' }: ConnectProps) {
                     type="submit"
                     whileHover={{ scale: 1.02 }}
                     whileTap={{ scale: 0.98 }}
-                    className="w-full px-8 py-5 bg-gradient-to-r from-[#FF6B6B] via-[#FF69B4] to-[#FFB84D] text-white rounded-2xl shadow-2xl transition-all duration-300 text-lg tracking-wider uppercase font-medium focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF6B6B]"
+                    className="w-full px-8 py-5 bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white rounded-2xl shadow-2xl transition-all duration-300 text-lg tracking-wider uppercase font-semibold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#8B1538]"
                   >
                     <Send aria-hidden="true" className="inline-block w-5 h-5 mr-3" />
                     Send Message
@@ -575,7 +584,7 @@ export function Connect({ selectedService = '' }: ConnectProps) {
               className="text-center py-20"
             >
               <motion.div
-                className="w-24 h-24 mx-auto mb-8 rounded-full bg-gradient-to-br from-[#FF6B6B] to-[#FFB84D] flex items-center justify-center"
+                className="w-24 h-24 mx-auto mb-8 rounded-full bg-gradient-to-br from-[#8B1538] to-[#C83E4D] flex items-center justify-center"
                 animate={{
                   scale: [1, 1.2, 1],
                   rotate: [0, 360],
@@ -584,10 +593,10 @@ export function Connect({ selectedService = '' }: ConnectProps) {
               >
                 <Sparkles aria-hidden="true" className="w-12 h-12 text-white" />
               </motion.div>
-              <h3 className="text-4xl md:text-5xl mb-6" style={{ fontWeight: 700 }}>
+              <h3 className="text-4xl md:text-5xl mb-6 text-foreground" style={{ fontWeight: 700 }}>
                 {submittedType === 'booking' ? 'Booking Received!' : 'Message Received!'}
               </h3>
-              <p className="text-xl text-foreground/75" style={{ fontWeight: 300 }}>
+              <p className="text-xl text-foreground/80" style={{ fontWeight: 300 }}>
                 {submittedType === 'booking'
                   ? "I'll confirm your session within 24 hours. Check your email for details."
                   : "I'll be in touch within 24 hours. Excited to connect with you."}
@@ -601,17 +610,17 @@ export function Connect({ selectedService = '' }: ConnectProps) {
           whileInView={{ opacity: 1 }}
           viewport={{ once: true }}
           transition={{ delay: 0.8, duration: 1 }}
-          className="mt-16 text-center text-foreground/65 text-sm"
+          className="mt-16 text-center text-foreground/80 text-sm"
         >
           <p>
             <a
               href="mailto:hello@wakerobinbeauty.com"
-              className="underline decoration-[#FF6B6B]/40 underline-offset-4 hover:text-[#FF6B6B] transition-colors"
+              className="font-medium underline decoration-[#C83E4D]/60 underline-offset-4 hover:text-[#8B1538] transition-colors"
             >
               hello@wakerobinbeauty.com
             </a>
           </p>
-          <p className="mt-2">Virtual consultations worldwide</p>
+          <p className="mt-2 text-foreground/75">Virtual consultations worldwide</p>
         </motion.div>
       </div>
     </section>

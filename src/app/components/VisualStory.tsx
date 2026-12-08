@@ -30,15 +30,15 @@ export function VisualStory() {
           className="text-center mb-16 sm:mb-20"
         >
           <h2
-            className="text-5xl md:text-7xl mb-6"
+            className="text-5xl md:text-7xl mb-6 text-foreground"
             style={{ fontWeight: 500 }}
           >
             A Visual{' '}
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#FF6B6B] to-[#FF69B4]">
+            <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#C83E4D] to-[#B8286B]">
               Language
             </span>
           </h2>
-          <p className="text-xl text-foreground/75 max-w-2xl mx-auto italic" style={{ fontWeight: 300, fontFamily: 'Cormorant Garamond, serif' }}>
+          <p className="text-xl text-foreground/80 max-w-2xl mx-auto italic" style={{ fontWeight: 400, fontFamily: 'Cormorant Garamond, serif' }}>
             Beauty is an art form—fluid, expressive, deeply personal
           </p>
         </motion.div>
@@ -121,13 +121,13 @@ export function VisualStory() {
         >
           <p
             className="text-2xl sm:text-3xl md:text-4xl max-w-3xl mx-auto leading-relaxed"
-            style={{ fontWeight: 300 }}
+            style={{ fontWeight: 400 }}
           >
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#FF6B6B] via-[#FF69B4] to-[#FFB84D]">
+            <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#C83E4D] via-[#B8286B] to-[#B45309]">
               "Beauty consulting isn't about transformation—
             </span>
             <br />
-            <span className="text-foreground/75 italic">
+            <span className="text-foreground/85 italic">
               it's about recognition."
             </span>
           </p>

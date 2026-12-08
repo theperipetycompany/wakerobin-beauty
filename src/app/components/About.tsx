@@ -13,7 +13,7 @@ export function About() {
         aria-hidden="true"
         className="absolute top-10 right-10 w-[30rem] h-[30rem] rounded-full pointer-events-none"
         style={{
-          background: 'radial-gradient(circle, rgba(255, 107, 107, 0.22) 0%, rgba(255, 107, 107, 0) 70%)',
+          background: 'radial-gradient(circle, rgba(255, 107, 107, 0.18) 0%, rgba(255, 107, 107, 0) 70%)',
         }}
         animate={{
           scale: [1, 1.3, 1],
@@ -26,7 +26,7 @@ export function About() {
         aria-hidden="true"
         className="absolute bottom-10 left-10 w-[30rem] h-[30rem] rounded-full pointer-events-none"
         style={{
-          background: 'radial-gradient(circle, rgba(255, 184, 77, 0.22) 0%, rgba(255, 184, 77, 0) 70%)',
+          background: 'radial-gradient(circle, rgba(255, 184, 77, 0.2) 0%, rgba(255, 184, 77, 0) 70%)',
         }}
         animate={{
           scale: [1, 1.2, 1],
@@ -99,7 +99,7 @@ export function About() {
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true }}
               transition={{ delay: 0.4 }}
-              className="text-sm tracking-widest uppercase text-[#FF6B6B] mb-6"
+              className="text-sm font-medium tracking-widest uppercase text-[#C83E4D] mb-6"
             >
               Meet Your Artist
             </motion.div>
@@ -109,7 +109,7 @@ export function About() {
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true }}
               transition={{ delay: 0.5 }}
-              className="text-5xl md:text-7xl mb-8"
+              className="text-5xl md:text-7xl mb-8 text-foreground"
               style={{ fontWeight: 500, letterSpacing: '0.01em' }}
             >
               Chiara Hamilton
@@ -120,10 +120,10 @@ export function About() {
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true }}
               transition={{ delay: 0.6 }}
-              className="space-y-6 text-lg md:text-xl text-foreground/75"
+              className="space-y-6 text-lg md:text-xl text-foreground/85"
               style={{ fontWeight: 400, fontFamily: 'Cormorant Garamond, serif', lineHeight: 1.8 }}
             >
-              <p className="italic">
+              <p className="italic text-foreground/90">
                 "Beauty is not about perfection—it's about authenticity. Every face tells a story, and my role is to enhance that narrative through color, technique, and artistry."
               </p>
 
@@ -141,13 +141,13 @@ export function About() {
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true }}
               transition={{ delay: 0.8 }}
-              className="mt-10 pt-8 border-t border-foreground/10"
+              className="mt-10 pt-8 border-t border-foreground/15"
             >
-              <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm tracking-wider uppercase text-foreground/65">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs sm:text-sm font-medium tracking-wider uppercase text-foreground/75">
                 <span>Certified Color Analyst</span>
-                <span aria-hidden="true" className="text-[#FF6B6B]">•</span>
+                <span aria-hidden="true" className="text-[#C83E4D]">•</span>
                 <span>Virtual Beauty Expert</span>
-                <span aria-hidden="true" className="text-[#FFB84D]">•</span>
+                <span aria-hidden="true" className="text-[#B45309]">•</span>
                 <span>Global Clientele</span>
               </div>
             </motion.div>

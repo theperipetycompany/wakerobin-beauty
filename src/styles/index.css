@@ -2,6 +2,22 @@
 @import './tailwind.css';
 @import './theme.css';
 
+/* Ensure native select carets are suppressed when custom chevron icons are used */
+select.appearance-none {
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  appearance: none !important;
+  background-image: none !important;
+}
+
+select.appearance-none::picker-icon {
+  display: none !important;
+}
+
+select.appearance-none::-ms-expand {
+  display: none;
+}
+
 /* Hide default cursor only on fine-pointer desktop devices, keeping text cursor in inputs */
 @media (hover: hover) and (pointer: fine) {
   body {

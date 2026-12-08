@@ -59,33 +59,32 @@ export function CustomCursor() {
 
   return (
     <>
-      {/* Main cursor */}
+      {/* Main dot: fades out over interactive labels so it never obscures text */}
       <motion.div
         aria-hidden="true"
-        className="fixed top-0 left-0 w-6 h-6 -ml-3 -mt-3 rounded-full pointer-events-none z-[9999] mix-blend-difference"
+        className="fixed top-0 left-0 w-3.5 h-3.5 -ml-[7px] -mt-[7px] rounded-full pointer-events-none z-[9999] mix-blend-difference bg-white"
         style={{
-          background: 'white',
           x: mainX,
           y: mainY,
         }}
         animate={{
-          scale: isHovering ? 1.5 : 1,
-          opacity: visible ? 1 : 0,
+          scale: isHovering ? 0.4 : 1,
+          opacity: visible ? (isHovering ? 0 : 0.9) : 0,
         }}
         transition={{ duration: 0.15 }}
       />
 
-      {/* Trailing cursor */}
+      {/* Trailing ring */}
       <motion.div
         aria-hidden="true"
-        className="fixed top-0 left-0 w-12 h-12 -ml-6 -mt-6 rounded-full border-2 border-white pointer-events-none z-[9998] mix-blend-difference"
+        className="fixed top-0 left-0 w-10 h-10 -ml-5 -mt-5 rounded-full border-[1.5px] border-white/85 pointer-events-none z-[9998] mix-blend-difference"
         style={{
           x: trailX,
           y: trailY,
         }}
         animate={{
-          scale: isHovering ? 1.8 : 1,
-          opacity: visible ? 1 : 0,
+          scale: isHovering ? 1.45 : 1,
+          opacity: visible ? (isHovering ? 0.65 : 0.85) : 0,
         }}
         transition={{ duration: 0.2 }}
       />

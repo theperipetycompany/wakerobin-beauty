@@ -20,7 +20,7 @@ export function Hero() {
           decoding="async"
           className="w-full h-full object-cover"
         />
-        <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-black/20 to-black/60" />
+        <div className="absolute inset-0 bg-gradient-to-b from-black/45 via-black/15 to-black/75" />
       </motion.div>
 
       {/* Floating color orbs (radial-gradient for smooth GPU performance) */}
@@ -65,11 +65,11 @@ export function Hero() {
         <motion.h1
           initial={{ opacity: 0, scale: 0.8 }}
           animate={{ opacity: 1, scale: 1 }}
-          transition={{ delay: 1, duration: 1.2, ease: 'easeOut' }}
+          transition={{ delay: 0.7, duration: 1.1, ease: 'easeOut' }}
           className="px-4"
           style={{
             width: 'clamp(250px, 65vw, 1000px)',
-            filter: 'drop-shadow(0 4px 20px rgba(0, 0, 0, 0.3))',
+            filter: 'drop-shadow(0 4px 20px rgba(0, 0, 0, 0.45))',
             marginBottom: 'calc(10vh + 60px)',
           }}
         >
@@ -77,15 +77,15 @@ export function Hero() {
           <WakerobinLogo aria-hidden="true" className="w-full h-auto text-white" />
         </motion.h1>
 
-        {/* Text - fixed at bottom */}
+        {/* Subtitle - clean editorial typography over bottom painting scrim */}
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 1.5, duration: 1 }}
-          className="absolute bottom-32 left-0 right-0 text-center px-4 space-y-4"
+          transition={{ delay: 1.1, duration: 0.9 }}
+          className="absolute bottom-28 sm:bottom-32 left-0 right-0 text-center px-4"
         >
           <p
-            className="text-white/80 text-xs sm:text-sm tracking-widest uppercase"
+            className="text-[#FFFBF5]/95 text-xs sm:text-sm font-medium tracking-[0.22em] uppercase drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]"
             style={{ fontFamily: 'DM Sans, sans-serif' }}
           >
             Chiara Hamilton — Color Theory Specialist
@@ -93,15 +93,15 @@ export function Hero() {
         </motion.div>
       </div>
 
-      {/* Scroll indicator */}
+      {/* Scroll indicator — clean minimal arrow with generous accessible hit target */}
       <motion.a
         href="#philosophy"
         aria-label="Scroll to Philosophy"
-        className="absolute bottom-10 left-1/2 -translate-x-1/2 z-10 flex items-center justify-center w-12 h-12 rounded-full focus-visible:outline-2 focus-visible:outline-white"
-        animate={{ y: [0, 10, 0] }}
+        className="absolute bottom-8 sm:bottom-10 left-1/2 -translate-x-1/2 z-10 flex items-center justify-center w-12 h-12 text-[#FFFBF5]/90 hover:text-white transition-colors drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white rounded-full"
+        animate={{ y: [0, 8, 0] }}
         transition={{ duration: 2, repeat: Infinity }}
       >
-        <ArrowDown aria-hidden="true" className="w-8 h-8 text-white/80" />
+        <ArrowDown aria-hidden="true" className="w-6 h-6" strokeWidth={1.5} />
       </motion.a>
     </section>
   );
