@@ -1,0 +1,59 @@
+@import './fonts.css';
+@import './tailwind.css';
+@import './theme.css';
+
+/* Hide default cursor only on fine-pointer desktop devices, keeping text cursor in inputs */
+@media (hover: hover) and (pointer: fine) {
+  body {
+    cursor: none;
+  }
+
+  a,
+  button,
+  [role='button'],
+  select,
+  .cursor-hover {
+    cursor: none;
+  }
+
+  input,
+  textarea {
+    cursor: text;
+  }
+}
+
+/* Respect reduced-motion preference for smooth scrolling */
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--background);
+}
+
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, var(--coral) 0%, var(--amber) 50%, var(--rose) 100%);
+  border-radius: 10px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, var(--coral-light) 0%, var(--amber) 50%, var(--rose) 100%);
+}
+
+/* Selection color (solid color required by browsers) */
+::selection {
+  background-color: var(--coral);
+  color: #ffffff;
+}
+
+::-moz-selection {
+  background-color: var(--coral);
+  color: #ffffff;
+}

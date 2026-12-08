@@ -1,0 +1,22 @@
+body {
+  font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
+    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
+    sans-serif;
+  letter-spacing: 0.01em;
+}
+
+/* Elegant serif for headings */
+h1, h2, h3, h4, h5, h6 {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  letter-spacing: 0.02em;
+}
+
+/* Special class for display text */
+.display-text {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+}
+
+/* Form controls and interactive text remain clean sans-serif while allowing <p> to inherit serif containers */
+a, button, input, textarea, select, label {
+  font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+}
