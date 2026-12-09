@@ -48,6 +48,8 @@ interface WorkerSecrets {
   CHIARA_PHONE_NUMBER?: string;
   DAILY_API_KEY?: string;
   RESEND_API_KEY?: string;
+  RESEND_RECEIVING_API_KEY?: string;
+  RESEND_WEBHOOK_SECRET?: string;
   EMAIL_FROM?: string;
   CHIARA_EMAIL?: string;
 }
@@ -618,6 +620,377 @@ async function sendConfirmationEmails(env: RuntimeEnv, booking: BookingRecord): 
   return true;
 }
 
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+/** Verify Resend (Svix) webhook HMAC-SHA256 signature with 5-minute replay protection. */
+async function verifyResendWebhookSignature(
+  payload: string,
+  svixId: string,
+  svixTimestamp: string,
+  svixSignature: string,
+  webhookSecret: string,
+): Promise<boolean> {
+  const ts = parseInt(svixTimestamp, 10);
+  if (Number.isNaN(ts) || Math.abs(Math.floor(Date.now() / 1000) - ts) > 300) {
+    return false;
+  }
+
+  const rawSecretB64 = webhookSecret.startsWith('whsec_')
+    ? webhookSecret.slice('whsec_'.length)
+    : webhookSecret;
+
+  let keyBytes: Uint8Array;
+  try {
+    keyBytes = base64ToBytes(rawSecretB64);
+  } catch {
+    return false;
+  }
+
+  const key = await crypto.subtle.importKey(
+    'raw',
+    keyBytes,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+
+  const enc = new TextEncoder();
+  const macBuffer = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    enc.encode(`${svixId}.${svixTimestamp}.${payload}`),
+  );
+  const expectedToken = `v1,${bytesToBase64(new Uint8Array(macBuffer))}`;
+
+  const candidates = svixSignature.trim().split(/\s+/);
+  for (const candidate of candidates) {
+    if (await timingSafeStringEqual(candidate, expectedToken)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function extractEmailAddress(raw: string): string {
+  const match = raw.match(/<([^>]+)>/);
+  return (match ? match[1] : raw).trim().toLowerCase();
+}
+
+/** Forward inbound emails sent to hello@wakerobinbeauty.com (or any @wakerobinbeauty.com) to CHIARA_EMAIL. */
+async function handleResendInboundWebhook(request: Request, env: RuntimeEnv): Promise<Response> {
+  if (!env.RESEND_WEBHOOK_SECRET) {
+    return new Response('Resend webhook secret not configured', { status: 500 });
+  }
+
+  const svixId = request.headers.get('svix-id');
+  const svixTimestamp = request.headers.get('svix-timestamp');
+  const svixSignature = request.headers.get('svix-signature');
+  if (!svixId || !svixTimestamp || !svixSignature) {
+    return new Response('Missing Svix signature headers', { status: 400 });
+  }
+
+  const rawBody = await request.text();
+  const valid = await verifyResendWebhookSignature(
+    rawBody,
+    svixId,
+    svixTimestamp,
+    svixSignature,
+    env.RESEND_WEBHOOK_SECRET,
+  );
+  if (!valid) {
+    console.error(JSON.stringify({ message: 'resend_webhook_invalid_signature' }));
+    return new Response('Invalid signature', { status: 400 });
+  }
+
+  const event = JSON.parse(rawBody) as {
+    type?: string;
+    data?: {
+      email_id?: string;
+      from?: string;
+      to?: string[];
+      subject?: string;
+    };
+  };
+
+  if (event.type !== 'email.received' || !event.data?.email_id) {
+    return new Response('OK', { status: 200 });
+  }
+
+  const emailId = event.data.email_id;
+  const dedupeKey = `resend-inbound:${emailId}`;
+  if (await env.BOOKING_KV.get(dedupeKey)) {
+    return new Response('OK', { status: 200 });
+  }
+
+  const forwardTo = env.CHIARA_EMAIL?.trim();
+  const sendKey = env.RESEND_API_KEY?.trim();
+  const receiveKey = env.RESEND_RECEIVING_API_KEY?.trim() || sendKey;
+  if (!forwardTo || !sendKey || !receiveKey) {
+    console.error(
+      JSON.stringify({ message: 'resend_inbound_missing_config', emailId }),
+    );
+    return new Response('Inbound forwarding not configured', { status: 500 });
+  }
+
+  // Loop guard before even fetching the email body
+  const metaFrom = extractEmailAddress(event.data.from ?? '');
+  if (metaFrom.endsWith('@wakerobinbeauty.com')) {
+    console.log(JSON.stringify({ message: 'resend_inbound_loop_skipped', emailId, metaFrom }));
+    await env.BOOKING_KV.put(dedupeKey, 'loop-skipped', { expirationTtl: 86400 });
+    return new Response('OK', { status: 200 });
+  }
+
+  // Retrieve full inbound email body via Resend Receiving API
+  const getRes = await fetch(
+    `https://api.resend.com/emails/receiving/${encodeURIComponent(emailId)}`,
+    {
+      headers: { Authorization: `Bearer ${receiveKey}` },
+    },
+  );
+
+  if (!getRes.ok) {
+    const errText = await getRes.text().catch(() => '');
+    console.error(
+      JSON.stringify({
+        message: 'resend_receiving_fetch_failed',
+        emailId,
+        status: getRes.status,
+        error: errText.slice(0, 300),
+      }),
+    );
+    return new Response('Failed to retrieve inbound email', { status: 502 });
+  }
+
+  const received = (await getRes.json()) as {
+    from?: string;
+    to?: string[];
+    reply_to?: string[];
+    subject?: string;
+    html?: string | null;
+    text?: string | null;
+    attachments?: Array<{ filename?: string }>;
+  };
+
+  const originalFrom = received.from || event.data.from || 'Unknown sender';
+  const originalFromEmail = extractEmailAddress(originalFrom);
+  if (originalFromEmail.endsWith('@wakerobinbeauty.com')) {
+    await env.BOOKING_KV.put(dedupeKey, 'loop-skipped', { expirationTtl: 86400 });
+    return new Response('OK', { status: 200 });
+  }
+
+  const replyTarget =
+    (received.reply_to && received.reply_to[0]) || originalFromEmail || undefined;
+  const originalTo = (received.to || event.data.to || ['hello@wakerobinbeauty.com']).join(', ');
+  const subject = received.subject || event.data.subject || '(No subject)';
+  const attachmentNames = (received.attachments ?? [])
+    .map((a) => a.filename)
+    .filter((n): n is string => Boolean(n));
+
+  const headerNoteText = [
+    `[Forwarded from ${originalTo}]`,
+    `From: ${originalFrom}`,
+    attachmentNames.length > 0 ? `Attachments: ${attachmentNames.join(', ')}` : '',
+    'Hit Reply to respond directly to the sender.',
+    '---',
+    '',
+  ]
+    .filter((line, idx, arr) => line !== '' || idx === arr.length - 1)
+    .join('\n');
+
+  const headerBannerHtml = `
+<div style="background:#FFFBF5;border:1px solid #EDE2D8;border-radius:10px;padding:12px 16px;margin-bottom:18px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:12px;color:#543B42;line-height:1.5;">
+  <strong style="color:#8B1538;">Forwarded from ${escapeHtml(originalTo)}</strong><br/>
+  <strong>From:</strong> ${escapeHtml(originalFrom)}
+  ${attachmentNames.length > 0 ? `<br/><strong>Attachments:</strong> ${escapeHtml(attachmentNames.join(', '))} (view in Resend Receiving dashboard)` : ''}
+  <br/><span style="color:#7D636B;">Click Reply to respond directly to the sender.</span>
+</div>`.trim();
+
+  const forwardedText = `${headerNoteText}${received.text || '(HTML-only message)'}`;
+  const forwardedHtml = received.html
+    ? `${headerBannerHtml}${received.html}`
+    : `${headerBannerHtml}<pre style="font-family:inherit;white-space:pre-wrap;">${escapeHtml(received.text || '')}</pre>`;
+
+  const forwardRes = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${sendKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: 'Wakerobin Inbox <hello@wakerobinbeauty.com>',
+      to: [forwardTo],
+      ...(replyTarget ? { reply_to: replyTarget } : {}),
+      subject,
+      html: forwardedHtml,
+      text: forwardedText,
+    }),
+  });
+
+  if (!forwardRes.ok) {
+    const errText = await forwardRes.text().catch(() => '');
+    console.error(
+      JSON.stringify({
+        message: 'resend_inbound_forward_failed',
+        emailId,
+        status: forwardRes.status,
+        error: errText.slice(0, 300),
+      }),
+    );
+    return new Response('Failed to forward email', { status: 502 });
+  }
+
+  await env.BOOKING_KV.put(dedupeKey, 'forwarded', { expirationTtl: 86400 });
+  console.log(
+    JSON.stringify({ message: 'resend_inbound_forwarded', emailId, from: originalFromEmail }),
+  );
+  return new Response('OK', { status: 200 });
+}
+
+/** Public contact form endpoint ("Ask a Question" tab on /#book) */
+async function handleContactInquiry(request: Request, env: RuntimeEnv): Promise<Response> {
+  let body: { name?: string; email?: string; message?: string; website?: string };
+  try {
+    body = (await request.json()) as {
+      name?: string;
+      email?: string;
+      message?: string;
+      website?: string;
+    };
+  } catch {
+    return jsonResponse({ error: 'Invalid request body' }, request, env, 400);
+  }
+
+  // Silent honeypot trap for bots
+  if (body.website && body.website.trim().length > 0) {
+    return jsonResponse({ ok: true }, request, env, 200);
+  }
+
+  const name = String(body.name ?? '').trim();
+  const email = String(body.email ?? '').trim();
+  const message = String(body.message ?? '').trim();
+
+  if (!name || !email || !message || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return jsonResponse(
+      { error: 'Please provide your name, a valid email address, and your question.' },
+      request,
+      env,
+      400,
+    );
+  }
+  if (name.length > 120 || email.length > 200 || message.length > 4000) {
+    return jsonResponse({ error: 'Message exceeds maximum length.' }, request, env, 400);
+  }
+
+  // Light per-IP rate limit (max 5 inquiries per hour)
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const rlKey = `contact-rl:${ip}`;
+  const currentCount = parseInt((await env.BOOKING_KV.get(rlKey)) || '0', 10);
+  if (currentCount >= 5) {
+    return jsonResponse(
+      { error: 'Too many messages sent recently. Please email hello@wakerobinbeauty.com directly.' },
+      request,
+      env,
+      429,
+    );
+  }
+
+  const targetEmail = env.CHIARA_EMAIL?.trim();
+  if (!env.RESEND_API_KEY || !targetEmail) {
+    return jsonResponse(
+      { error: 'Contact email delivery is not configured yet. Please email hello@wakerobinbeauty.com.' },
+      request,
+      env,
+      503,
+    );
+  }
+
+  const fromAddress = env.EMAIL_FROM?.trim() || env.DEFAULT_EMAIL_FROM;
+  const html = `
+<!DOCTYPE html>
+<html lang="en">
+<body style="margin:0;padding:0;background-color:#FFFBF5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#2E1A1F;">
+  <div style="max-width:560px;margin:0 auto;padding:32px 20px;">
+    <div style="background:#FFFFFF;border:1px solid #EDE2D8;border-radius:18px;padding:32px 28px;">
+      <div style="font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#C83E4D;font-weight:600;margin-bottom:8px;">
+        Wakerobin Beauty · Website Inquiry
+      </div>
+      <h1 style="margin:0 0 16px;font-family:Georgia,'Times New Roman',serif;font-size:26px;font-weight:600;color:#2E1A1F;">
+        New Message from ${escapeHtml(name)}
+      </h1>
+      <p style="margin:0 0 18px;font-size:13px;color:#6E535B;">
+        <strong>Reply-To:</strong> <a href="mailto:${escapeHtml(email)}" style="color:#8B1538;">${escapeHtml(email)}</a>
+      </p>
+      <div style="background:#FFFBF5;border:1px solid #EDE2D8;border-radius:12px;padding:18px 20px;font-size:15px;line-height:1.65;color:#2E1A1F;white-space:pre-wrap;">${escapeHtml(message)}</div>
+      <p style="margin:18px 0 0;font-size:12px;color:#7D636B;">
+        Hit Reply in your inbox to respond directly to ${escapeHtml(name)}.
+      </p>
+    </div>
+  </div>
+</body>
+</html>`.trim();
+
+  const text = [
+    `New Wakerobin Beauty website inquiry from ${name} (${email}):`,
+    '',
+    message,
+    '',
+    'Hit Reply to respond directly to the sender.',
+  ].join('\n');
+
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: fromAddress,
+      to: [targetEmail],
+      reply_to: email,
+      subject: `Wakerobin Inquiry from ${name}`,
+      html,
+      text,
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    console.error(
+      JSON.stringify({
+        message: 'contact_inquiry_email_failed',
+        status: res.status,
+        error: errText.slice(0, 300),
+      }),
+    );
+    return jsonResponse(
+      { error: 'Could not send your message right now. Please email hello@wakerobinbeauty.com directly.' },
+      request,
+      env,
+      502,
+    );
+  }
+
+  await env.BOOKING_KV.put(rlKey, String(currentCount + 1), { expirationTtl: 3600 });
+  console.log(JSON.stringify({ message: 'contact_inquiry_sent', from: email }));
+  return jsonResponse({ ok: true }, request, env, 200);
+}
+
 /** Verify Stripe Webhook `Stripe-Signature` header using Web Crypto HMAC-SHA256 */
 async function verifyStripeWebhookSignature(
   payload: string,
@@ -1157,6 +1530,14 @@ export default {
 
       if (request.method === 'POST' && pathname === '/api/webhooks/stripe') {
         return await handleStripeWebhook(request, env, ctx);
+      }
+
+      if (request.method === 'POST' && pathname === '/api/webhooks/resend-inbound') {
+        return await handleResendInboundWebhook(request, env);
+      }
+
+      if (request.method === 'POST' && pathname === '/api/contact') {
+        return await handleContactInquiry(request, env);
       }
 
       // Authenticated Private Studio endpoints

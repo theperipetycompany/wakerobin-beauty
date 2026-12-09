@@ -34,6 +34,7 @@ import {
   createBookingCheckout,
   fetchPublicAvailability,
   isLiveBookingApiEnabled,
+  sendContactInquiry,
   verifyStripeCheckoutSession,
 } from '@/app/utils/bookingApi';
 import { BookingCalendar } from '@/app/components/BookingCalendar';
@@ -104,7 +105,6 @@ export function Connect() {
   const [confirmedBooking, setConfirmedBooking] = useState<ConfirmedBookingSummary | null>(null);
   const [copiedVideoLink, setCopiedVideoLink] = useState(false);
   const [checkoutBanner, setCheckoutBanner] = useState<string | null>(null);
-  const resetTimerRef = useRef<number | null>(null);
 
   // Live or local-preview studio availability
   const [availabilityConfig, setAvailabilityConfig] =
@@ -117,6 +117,8 @@ export function Connect() {
     email: '',
     message: '',
   });
+  const [contactSubmitting, setContactSubmitting] = useState(false);
+  const [contactError, setContactError] = useState<string | null>(null);
 
   const [bookingData, setBookingData] = useState({
     name: '',
@@ -197,9 +199,6 @@ export function Connect() {
 
   useEffect(() => {
     return () => {
-      if (resetTimerRef.current !== null) {
-        window.clearTimeout(resetTimerRef.current);
-      }
       headshotsRef.current.forEach((h) => {
         if (h) URL.revokeObjectURL(h.previewUrl);
       });
@@ -293,15 +292,27 @@ export function Connect() {
   const tzShort = getTimezoneShortLabel(availabilityConfig.timezone);
   const liveApiEnabled = isLiveBookingApiEnabled();
 
-  const handleContactSubmit = (e: React.FormEvent) => {
+  const handleContactSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmittedType('message');
-    if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
-    resetTimerRef.current = window.setTimeout(() => {
-      setSubmittedType(null);
+    setContactError(null);
+    setContactSubmitting(true);
+    try {
+      await sendContactInquiry({
+        name: contactData.name.trim(),
+        email: contactData.email.trim(),
+        message: contactData.message.trim(),
+      });
+      setSubmittedType('message');
       setContactData({ name: '', email: '', message: '' });
-      resetTimerRef.current = null;
-    }, 4500);
+    } catch (err) {
+      setContactError(
+        err instanceof Error
+          ? err.message
+          : 'Could not send your message right now. Please email hello@wakerobinbeauty.com.',
+      );
+    } finally {
+      setContactSubmitting(false);
+    }
   };
 
   const handleBookingSubmit = async (e: React.FormEvent) => {
@@ -1074,14 +1085,25 @@ export function Connect() {
                     />
                   </div>
 
+                  {contactError && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2 rounded-xl bg-[#FFF5F0] border border-[#C83E4D]/30 px-4 py-3 text-xs text-[#8B1538]"
+                    >
+                      <AlertCircle aria-hidden="true" className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{contactError}</span>
+                    </div>
+                  )}
+
                   <motion.button
                     type="submit"
+                    disabled={contactSubmitting}
                     whileHover={{ scale: 1.015 }}
                     whileTap={{ scale: 0.985 }}
-                    className="w-full px-8 py-5 bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white rounded-2xl shadow-xl transition-all duration-300 text-base sm:text-lg tracking-wider uppercase font-semibold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#8B1538]"
+                    className="w-full px-8 py-5 bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 disabled:opacity-60 text-white rounded-2xl shadow-xl transition-all duration-300 text-base sm:text-lg tracking-wider uppercase font-semibold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#8B1538]"
                   >
                     <Send aria-hidden="true" className="inline-block w-5 h-5 mr-2.5" />
-                    Send Message
+                    {contactSubmitting ? 'Sending Message...' : 'Send Message'}
                   </motion.button>
                 </form>
               )}
@@ -1234,9 +1256,19 @@ export function Connect() {
                   </div>
                 </div>
               ) : (
-                <p className="text-lg text-foreground/80 max-w-lg mx-auto">
-                  I&apos;ll be in touch within 24 hours. Excited to connect with you.
-                </p>
+                <div className="space-y-4">
+                  <p className="text-lg text-foreground/80 max-w-lg mx-auto">
+                    Your note has been delivered to Chiara — she&apos;ll be in touch within 24
+                    hours.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSubmittedType(null)}
+                    className="text-xs font-semibold uppercase tracking-wider text-[#8B1538] hover:underline"
+                  >
+                    Send Another Message
+                  </button>
+                </div>
               )}
             </motion.div>
           )}

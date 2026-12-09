@@ -279,3 +279,28 @@ export async function verifyStripeCheckoutSession(sessionId: string): Promise<{
     calendarUrl?: string;
   };
 }
+
+export async function sendContactInquiry(input: {
+  name: string;
+  email: string;
+  message: string;
+}): Promise<{ mode: 'live' | 'preview' }> {
+  if (!BOOKING_API_BASE) {
+    return { mode: 'preview' };
+  }
+
+  const res = await fetch(`${BOOKING_API_BASE}/api/contact`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+
+  if (!res.ok) {
+    const errData = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(
+      errData.error || 'Could not send your message right now. Please email hello@wakerobinbeauty.com.',
+    );
+  }
+
+  return { mode: 'live' };
+}

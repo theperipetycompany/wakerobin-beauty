@@ -10,6 +10,8 @@ TWILIO_FROM_NUMBER=+15550001111
 CHIARA_PHONE_NUMBER=+15550002222
 DAILY_API_KEY=replace_with_daily_api_key
 RESEND_API_KEY=re_replace_me
+RESEND_RECEIVING_API_KEY=re_full_access_replace_me
+RESEND_WEBHOOK_SECRET=whsec_replace_me
 # Optional overrides:
 # EMAIL_FROM=Wakerobin Beauty <onboarding@resend.dev>
 # CHIARA_EMAIL=hello@wakerobinbeauty.com
