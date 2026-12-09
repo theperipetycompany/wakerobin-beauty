@@ -178,12 +178,24 @@ export const CLOSET_PRESET_OPTIONS: ClosetPresetOption[] = [
   },
 ];
 
+export interface ClientPhotoSlot {
+  id: string;
+  label: string;
+  shortLabel: string;
+  url: string;
+}
+
 export interface PersonalizedSheetData {
   id: string;
+  bookingId?: string;
   updatedAt: string;
   clientName: string;
   sessionDate: string;
+  /** Empty string ('') means client has not yet been typed by Chiara */
   seasonSlug: string;
+  naturalHairStatus?: string;
+  naturalHairDetail?: string;
+  clientNotes?: string;
   leanMode?: LeanMode;
   selectedClosetPresets?: string[];
   subPlacement: string;
@@ -639,3 +651,66 @@ export const SAMPLE_CLIENT_SHEET: PersonalizedSheetData = {
   pocketLips: 'Dusty Rose · Cool Raspberry',
   pocketSkip: 'Orange · Camel · Jet Black',
 };
+
+export const NEUTRAL_DNA_PLACEHOLDER_HEX = '#D4CFC9';
+
+/**
+ * Create a completely unbiased, untyped client workspace before Chiara runs
+ * private Color Demos and assigns a Color Type.
+ */
+export function createUntypedSheet(
+  clientName = '',
+  opts?: {
+    bookingId?: string;
+    sessionDate?: string;
+    naturalHairStatus?: string;
+    naturalHairDetail?: string;
+    clientNotes?: string;
+  },
+): PersonalizedSheetData {
+  const today =
+    opts?.sessionDate ||
+    new Date().toLocaleDateString('en-US', {
+      month: 'long',
+      day: 'numeric',
+      year: 'numeric',
+    });
+
+  return {
+    id: `client-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    bookingId: opts?.bookingId,
+    updatedAt: new Date().toISOString(),
+    clientName,
+    sessionDate: today,
+    seasonSlug: '',
+    naturalHairStatus: opts?.naturalHairStatus,
+    naturalHairDetail: opts?.naturalHairDetail,
+    clientNotes: opts?.clientNotes,
+    leanMode: 'sister',
+    selectedClosetPresets: ['black-closet', 'wrong-metal'],
+    subPlacement: '',
+    wheelNote: '',
+    contrastLevel: '',
+    contrastNote: '',
+    colorDna: [
+      { feature: 'Skin Undertone', label: 'Not sampled', hex: NEUTRAL_DNA_PLACEHOLDER_HEX },
+      { feature: 'Natural Hair', label: 'Not sampled', hex: NEUTRAL_DNA_PLACEHOLDER_HEX },
+      { feature: 'Eye Color', label: 'Not sampled', hex: NEUTRAL_DNA_PLACEHOLDER_HEX },
+      { feature: 'Lip Flush', label: 'Not sampled', hex: NEUTRAL_DNA_PLACEHOLDER_HEX },
+      { feature: 'Vein / Cheek', label: 'Not sampled', hex: NEUTRAL_DNA_PLACEHOLDER_HEX },
+    ],
+    powerFive: [],
+    anchorNeutrals: [],
+    borrowFromSister: [],
+    makeupColors: [],
+    colorFormulas: [],
+    hairUndertone: '',
+    metals: '',
+    gemstones: '',
+    closetNotes: [],
+    chiaraNote: '',
+    pocketMetals: '',
+    pocketLips: '',
+    pocketSkip: '',
+  };
+}

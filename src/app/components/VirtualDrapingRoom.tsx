@@ -2,21 +2,32 @@ import { useEffect, useId, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Calendar,
+  Check,
   ChevronDown,
   Columns2,
   Grid2x2,
   Heart,
+  Images,
   Maximize2,
   Minimize2,
   Palette,
+  Plus,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
+  Tag,
   Upload,
+  X,
   ZoomIn,
 } from 'lucide-react';
-import { COLOR_TYPES, getColorTypeBySlug } from '@/data/colorTypes';
-import type { PowerSwatch } from '@/data/sheetDefaults';
+import {
+  COLOR_TYPES,
+  SEASON_FAMILIES,
+  getColorTypeBySlug,
+  getColorTypesByFamily,
+} from '@/data/colorTypes';
+import type { ClientPhotoSlot, PowerSwatch } from '@/data/sheetDefaults';
 
 export interface DrapeOption {
   name: string;
@@ -37,7 +48,15 @@ interface QuadTest {
   drapes: [DrapeOption, DrapeOption, DrapeOption, DrapeOption];
 }
 
-type DemoMode = 'compare' | 'palette' | 'quad';
+interface PhotoFraming {
+  zoom: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+type DemoMode = 'intake' | 'compare' | 'quad' | 'palette';
+
+const DEFAULT_FRAMING: PhotoFraming = { zoom: 1.12, offsetX: 0, offsetY: -6 };
 
 const METALLIC_DRAPES: DrapeOption[] = [
   {
@@ -303,6 +322,18 @@ const CAPE_PATH =
 const CAPE_NECKLINE_CURVE =
   'M 0,24 C 36,12 78,6 118,12 C 146,16 164,54 200,54 C 236,54 254,16 282,12 C 322,6 364,12 400,24';
 
+function formatHairBadge(status?: string, detail?: string): string | null {
+  if (!status) return null;
+  if (status === 'natural') return 'Hair: Natural color';
+  if (status === 'colored') {
+    return detail ? `Hair: Dyed (Natural: ${detail})` : 'Hair: Dyed / Highlighted';
+  }
+  if (status === 'grey') {
+    return detail ? `Hair: Grey/Silver (Before: ${detail})` : 'Hair: Naturally Grey / Silver';
+  }
+  return null;
+}
+
 interface DrapeFrameProps {
   photoUrl: string;
   drape: DrapeOption;
@@ -458,111 +489,202 @@ function DrapeFrame({
 
 interface VirtualDrapingRoomProps {
   isActive?: boolean;
-  photoUrl: string | null;
-  onPhotoUpload: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  /** Unique ID of the active client session/draft so intake resets cleanly when opening a new client */
+  clientSessionKey: string;
+  clientName: string;
+  naturalHairStatus?: string;
+  naturalHairDetail?: string;
+  clientNotes?: string;
+  photos: ClientPhotoSlot[];
+  activePhotoIndex: number;
+  onSelectPhotoIndex: (idx: number) => void;
+  onUploadPhotos: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  onRemovePhoto: (idx: number) => void;
   onUseDemoPhoto: () => void;
+  onGoToSchedule: () => void;
+  /** Empty string ('') means untyped — never pre-load a default season */
   seasonSlug: string;
+  onAssignSeason: (slug: string) => void;
+  onClearSeason: () => void;
+  onGoToBuildProfile: () => void;
   powerFive: PowerSwatch[];
   onTogglePowerColor: (swatch: { name: string; hex: string }) => void;
 }
 
 export function VirtualDrapingRoom({
   isActive = true,
-  photoUrl,
-  onPhotoUpload,
+  clientSessionKey,
+  clientName,
+  naturalHairStatus,
+  naturalHairDetail,
+  clientNotes,
+  photos,
+  activePhotoIndex,
+  onSelectPhotoIndex,
+  onUploadPhotos,
+  onRemovePhoto,
   onUseDemoPhoto,
+  onGoToSchedule,
   seasonSlug,
+  onAssignSeason,
+  onClearSeason,
+  onGoToBuildProfile,
   powerFive,
   onTogglePowerColor,
 }: VirtualDrapingRoomProps) {
-  const season = getColorTypeBySlug(seasonSlug) ?? COLOR_TYPES[0];
-  const sister = getColorTypeBySlug(season.sisterSeason.slug) ?? COLOR_TYPES[0];
+  const assignedSeason = seasonSlug ? getColorTypeBySlug(seasonSlug) ?? null : null;
+  const assignedSister = assignedSeason
+    ? getColorTypeBySlug(assignedSeason.sisterSeason.slug) ?? null
+    : null;
 
-  const [mode, setMode] = useState<DemoMode>('compare');
+  const activePhoto = photos[activePhotoIndex] ?? photos[0] ?? null;
+  const photoUrl = activePhoto?.url ?? null;
+
+  const [mode, setMode] = useState<DemoMode>(() => (photos.length > 1 ? 'intake' : 'compare'));
   const [drapeStyle, setDrapeStyle] = useState<'collar' | 'frame'>('collar');
   const [showAdjust, setShowAdjust] = useState(false);
+  const [showTypePicker, setShowTypePicker] = useState(false);
   const [presentationMode, setPresentationMode] = useState(false);
 
-  // Face framing controls (tucked inside Adjust Photo popover)
-  const [zoom, setZoom] = useState(1.12);
-  const [offsetX, setOffsetX] = useState(0);
-  const [offsetY, setOffsetY] = useState(-6);
+  // Per-photo framing alignment memory so switching between Photos 1, 2, and 3 stays aligned
+  const [framingById, setFramingById] = useState<Record<string, PhotoFraming>>({});
+  const currentFraming: PhotoFraming = activePhoto
+    ? framingById[activePhoto.id] ??
+      (activePhoto.shortLabel === 'Close-Up'
+        ? { zoom: 1.02, offsetX: 0, offsetY: -2 }
+        : DEFAULT_FRAMING)
+    : DEFAULT_FRAMING;
 
-  // Mode 1: Compare (A/B) state
+  const updateCurrentFraming = (patch: Partial<PhotoFraming>) => {
+    if (!activePhoto) return;
+    setFramingById((prev) => ({
+      ...prev,
+      [activePhoto.id]: { ...currentFraming, ...patch },
+    }));
+  };
+
+  // Mode: Compare (A/B) state
   const [activeTestKey, setActiveTestKey] = useState<string>('warm-cool');
   const [pairIdx, setPairIdx] = useState(0);
 
-  // Mode 2: Try Palette state
-  const [paletteSource, setPaletteSource] = useState<string>(season.slug);
+  // Mode: Try Palette state — NEVER defaults to a season until Chiara chooses one (or client is already typed)
+  const [paletteSource, setPaletteSource] = useState<string>(seasonSlug || '');
   const [paletteIdx, setPaletteIdx] = useState(0);
 
-  // Mode 3: 4-Season state
+  // Mode: 4-Season state
   const [quadIdx, setQuadIdx] = useState(0);
 
-  // Sync Try Palette to client's chosen season whenever season changes in Build Sheet
+  // Reset unbiased view when a brand-new client session is opened
   useEffect(() => {
-    setPaletteSource(season.slug);
+    setShowTypePicker(false);
+    setShowAdjust(false);
+    setActiveTestKey('warm-cool');
+    setPairIdx(0);
+    setPaletteSource(seasonSlug || '');
     setPaletteIdx(0);
-  }, [season.slug]);
+    if (!seasonSlug && photos.length >= 2) {
+      setMode('intake');
+    } else if (photos.length > 0 && mode === 'intake' && photos.length < 2) {
+      setMode('compare');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clientSessionKey]);
 
-  // Build Sister Showdown pairs dynamically for the active season
+  // Keep palette source aligned when Chiara explicitly assigns or clears a type
+  useEffect(() => {
+    if (seasonSlug) {
+      setPaletteSource(seasonSlug);
+      setPaletteIdx(0);
+    } else {
+      setPaletteSource('');
+      setPaletteIdx(0);
+      setActiveTestKey((cur) => (cur === 'sister' ? 'warm-cool' : cur));
+    }
+  }, [seasonSlug]);
+
+  // Unbiased Compare (A/B) suites — Sister Showdown unlocks ONLY after Chiara selects a Color Type
   const compareTests = useMemo<Record<string, { title: string; pairs: DiagnosticPair[] }>>(() => {
+    if (!assignedSeason || !assignedSister) {
+      return DIAGNOSTIC_TESTS;
+    }
+
     const sisterPairs: DiagnosticPair[] = [0, 2, 5].map((i) => ({
-      label: `${season.palette.signatureColors[i].name} vs. ${sister.palette.signatureColors[i].name}`,
+      label: `${assignedSeason.palette.signatureColors[i].name} vs. ${assignedSister.palette.signatureColors[i].name}`,
       left: {
-        name: season.palette.signatureColors[i].name,
-        hex: season.palette.signatureColors[i].hex,
-        subtitle: `${season.name} (Primary)`,
+        name: assignedSeason.palette.signatureColors[i].name,
+        hex: assignedSeason.palette.signatureColors[i].hex,
+        subtitle: `${assignedSeason.name} (Primary)`,
       },
       right: {
-        name: sister.palette.signatureColors[i].name,
-        hex: sister.palette.signatureColors[i].hex,
-        subtitle: `${sister.name} (Sister)`,
+        name: assignedSister.palette.signatureColors[i].name,
+        hex: assignedSister.palette.signatureColors[i].hex,
+        subtitle: `${assignedSister.name} (Sister)`,
       },
     }));
 
     return {
       ...DIAGNOSTIC_TESTS,
       sister: {
-        title: `${season.name} vs. ${sister.name}`,
+        title: `${assignedSeason.name} vs. ${assignedSister.name}`,
         pairs: sisterPairs,
       },
     };
-  }, [season, sister]);
+  }, [assignedSeason, assignedSister]);
 
   const currentTest = compareTests[activeTestKey] ?? compareTests['warm-cool'];
   const safePairIdx = pairIdx % currentTest.pairs.length;
   const activePair = currentTest.pairs[safePairIdx];
 
-  // Build Try Palette swatches (either any of the 12 seasons OR Metallic Foils)
+  // Try Palette swatches (empty until Chiara explicitly chooses a test season or Metals!)
   const paletteSwatches: DrapeOption[] = useMemo(() => {
+    if (!paletteSource) return [];
     if (paletteSource === 'metals') return METALLIC_DRAPES;
-    const s = getColorTypeBySlug(paletteSource) ?? season;
+    const s = getColorTypeBySlug(paletteSource);
+    if (!s) return [];
     return [
-      ...s.palette.signatureColors.map((c) => ({ name: c.name, hex: c.hex, subtitle: `${s.name} · Signature` })),
-      ...s.palette.accents.map((c) => ({ name: c.name, hex: c.hex, subtitle: `${s.name} · Accent` })),
-      ...s.palette.lightNeutrals.map((c) => ({ name: c.name, hex: c.hex, subtitle: `${s.name} · Light Neutral` })),
-      ...s.palette.darkNeutrals.map((c) => ({ name: c.name, hex: c.hex, subtitle: `${s.name} · Dark Neutral` })),
+      ...s.palette.signatureColors.map((c) => ({
+        name: c.name,
+        hex: c.hex,
+        subtitle: `${s.name} · Signature`,
+      })),
+      ...s.palette.accents.map((c) => ({
+        name: c.name,
+        hex: c.hex,
+        subtitle: `${s.name} · Accent`,
+      })),
+      ...s.palette.lightNeutrals.map((c) => ({
+        name: c.name,
+        hex: c.hex,
+        subtitle: `${s.name} · Light Neutral`,
+      })),
+      ...s.palette.darkNeutrals.map((c) => ({
+        name: c.name,
+        hex: c.hex,
+        subtitle: `${s.name} · Dark Neutral`,
+      })),
     ];
-  }, [paletteSource, season]);
+  }, [paletteSource]);
 
-  const activePaletteDrape = paletteSwatches[paletteIdx % paletteSwatches.length] ?? paletteSwatches[0];
+  const activePaletteSeason =
+    paletteSource && paletteSource !== 'metals' ? getColorTypeBySlug(paletteSource) ?? null : null;
+  const activePaletteDrape =
+    paletteSwatches.length > 0 ? paletteSwatches[paletteIdx % paletteSwatches.length] : null;
   const currentQuad = FOUR_SEASON_QUADS[quadIdx];
 
   const stepActiveView = (delta: number) => {
     if (mode === 'compare') {
       const len = currentTest.pairs.length;
       setPairIdx((i) => (i + delta + len) % len);
-    } else if (mode === 'palette') {
+    } else if (mode === 'palette' && paletteSwatches.length > 0) {
       const len = paletteSwatches.length;
       setPaletteIdx((i) => (i + delta + len) % len);
-    } else {
+    } else if (mode === 'quad') {
       const len = FOUR_SEASON_QUADS.length;
       setQuadIdx((i) => (i + delta + len) % len);
     }
   };
 
-  // Keyboard shortcuts when Color Demos tab is active
+  // Keyboard shortcuts: ←/→ step drapes, 1/2/3 switch client photos, Esc exits Full-Screen
   useEffect(() => {
     if (!isActive || !photoUrl) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -573,12 +695,19 @@ export function VirtualDrapingRoom({
       ) {
         return;
       }
-      if (e.key === 'Escape' && presentationMode) {
-        setPresentationMode(false);
+      if (e.key === 'Escape') {
+        if (presentationMode) setPresentationMode(false);
+        if (showTypePicker) setShowTypePicker(false);
       } else if (e.key === 'ArrowRight') {
         stepActiveView(1);
       } else if (e.key === 'ArrowLeft') {
         stepActiveView(-1);
+      } else if (e.key === '1' && photos.length >= 1) {
+        onSelectPhotoIndex(0);
+      } else if (e.key === '2' && photos.length >= 2) {
+        onSelectPhotoIndex(1);
+      } else if (e.key === '3' && photos.length >= 3) {
+        onSelectPhotoIndex(2);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -588,8 +717,10 @@ export function VirtualDrapingRoom({
   const isInPowerFive = (hex: string) =>
     powerFive.some((p) => p.hex.toLowerCase() === hex.toLowerCase());
 
+  const hairBadge = formatHairBadge(naturalHairStatus, naturalHairDetail);
+
   // =========================================================================
-  // EMPTY STATE
+  // EMPTY STATE (NO CLIENT PHOTOS YET)
   // =========================================================================
   if (!photoUrl) {
     return (
@@ -598,27 +729,43 @@ export function VirtualDrapingRoom({
           <Sparkles aria-hidden="true" className="w-6 h-6" />
         </div>
         <div className="text-xs font-semibold tracking-[0.2em] uppercase text-[#C83E4D] mb-2">
-          Color Demos · Agenda Step 04
+          Private Pre-Call Analysis &amp; Live Demos
         </div>
         <h2 className="text-3xl sm:text-4xl text-foreground mb-3" style={{ fontWeight: 500 }}>
-          Side-by-Side Color Demos
+          Start an Unbiased Color Analysis
         </h2>
         <p className="text-sm text-foreground/75 max-w-lg mx-auto mb-8 leading-relaxed">
-          Upload a client&apos;s daylight headshot (or load one from the Schedule tab) to walk
-          through A/B comparisons, 4-season checks, and their seasonal palette.
+          Open a booked client from <strong>Schedule</strong> to pull in all 3 daylight headshots
+          and hair-color notes, or upload 1–3 photos directly. Nothing is pre-typed until you assign
+          a season.
         </p>
 
-        <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
-          <label className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white text-xs font-semibold tracking-wider uppercase cursor-pointer shadow-lg transition-all">
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={onGoToSchedule}
+            className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white text-xs font-semibold tracking-wider uppercase shadow-lg transition-all"
+          >
+            <Calendar aria-hidden="true" className="w-4 h-4" />
+            Open Client From Schedule
+          </button>
+
+          <label className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl border border-foreground/20 text-foreground text-xs font-semibold tracking-wider uppercase cursor-pointer hover:border-[#8B1538] hover:text-[#8B1538] transition-colors">
             <Upload aria-hidden="true" className="w-4 h-4" />
-            Upload Client Photo
-            <input type="file" accept="image/*" onChange={onPhotoUpload} className="hidden" />
+            Upload 1–3 Photos
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              onChange={onUploadPhotos}
+              className="hidden"
+            />
           </label>
 
           <button
             type="button"
             onClick={onUseDemoPhoto}
-            className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl border border-foreground/20 text-foreground text-xs font-semibold tracking-wider uppercase hover:border-[#8B1538] hover:text-[#8B1538] transition-colors"
+            className="inline-flex items-center gap-2 px-4 py-3.5 rounded-xl text-foreground/65 text-xs font-medium hover:text-[#8B1538] transition-colors"
           >
             Try With Demo Portrait
           </button>
@@ -628,27 +775,49 @@ export function VirtualDrapingRoom({
   }
 
   // =========================================================================
-  // FULL-SCREEN ZOOM PRESENTATION OVERLAY
+  // FULL-SCREEN SCREEN-SHARE PRESENTATION OVERLAY
+  // (Clean stage only — hides private intake notes & untyped badges)
   // =========================================================================
   if (presentationMode) {
+    const presentationModeResolved = mode === 'intake' ? 'compare' : mode;
     const headerStatus =
-      mode === 'compare'
+      presentationModeResolved === 'compare'
         ? `${currentTest.title} · ${activePair.label} (${safePairIdx + 1}/${currentTest.pairs.length})`
-        : mode === 'palette'
+        : presentationModeResolved === 'palette' && activePaletteDrape
           ? `${activePaletteDrape.name} (${(paletteIdx % paletteSwatches.length) + 1}/${paletteSwatches.length})`
           : `4-Season ${currentQuad.label} (${quadIdx + 1}/${FOUR_SEASON_QUADS.length})`;
 
     return (
       <div className="fixed inset-0 z-[100] bg-[#1F1F22] text-[#FFFBF5] flex flex-col justify-between p-5 sm:p-8 overflow-y-auto">
         <div className="flex flex-wrap items-center justify-between gap-4 max-w-6xl w-full mx-auto">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <span className="text-xs font-medium tracking-[0.2em] uppercase text-[#FFFBF5]/60">
               Wakerobin Color Demo
             </span>
             <span className="text-xs font-medium text-[#FFB84D]">{headerStatus}</span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Quick 1 / 2 / 3 Photo Switcher inside Full-Screen */}
+            {photos.length > 1 && (
+              <div className="inline-flex gap-1 p-1 rounded-lg bg-white/10 text-xs mr-1">
+                {photos.map((p, idx) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onSelectPhotoIndex(idx)}
+                    className={`px-2 py-1 rounded-md transition-colors ${
+                      idx === activePhotoIndex
+                        ? 'bg-[#FFB84D] text-[#2E1A1F] font-semibold'
+                        : 'text-white/75 hover:text-white'
+                    }`}
+                  >
+                    {idx + 1} · {p.shortLabel}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div className="inline-flex gap-1 p-1 rounded-lg bg-white/10 text-xs mr-1">
               <button
                 type="button"
@@ -698,15 +867,15 @@ export function VirtualDrapingRoom({
         </div>
 
         <div className="my-auto py-6 max-w-6xl w-full mx-auto">
-          {mode === 'compare' && (
+          {presentationModeResolved === 'compare' && (
             <div className="grid sm:grid-cols-2 gap-6 max-w-4xl mx-auto">
               <DrapeFrame
                 photoUrl={photoUrl}
                 drape={activePair.left}
                 drapeStyle={drapeStyle}
-                zoom={zoom}
-                offsetX={offsetX}
-                offsetY={offsetY}
+                zoom={currentFraming.zoom}
+                offsetX={currentFraming.offsetX}
+                offsetY={currentFraming.offsetY}
                 isInPowerFive={isInPowerFive(activePair.left.hex)}
                 onTogglePowerFive={() =>
                   onTogglePowerColor({ name: activePair.left.name, hex: activePair.left.hex })
@@ -716,9 +885,9 @@ export function VirtualDrapingRoom({
                 photoUrl={photoUrl}
                 drape={activePair.right}
                 drapeStyle={drapeStyle}
-                zoom={zoom}
-                offsetX={offsetX}
-                offsetY={offsetY}
+                zoom={currentFraming.zoom}
+                offsetX={currentFraming.offsetX}
+                offsetY={currentFraming.offsetY}
                 isInPowerFive={isInPowerFive(activePair.right.hex)}
                 onTogglePowerFive={() =>
                   onTogglePowerColor({ name: activePair.right.name, hex: activePair.right.hex })
@@ -727,15 +896,15 @@ export function VirtualDrapingRoom({
             </div>
           )}
 
-          {mode === 'palette' && (
+          {presentationModeResolved === 'palette' && activePaletteDrape && (
             <div className="max-w-md mx-auto">
               <DrapeFrame
                 photoUrl={photoUrl}
                 drape={activePaletteDrape}
                 drapeStyle={drapeStyle}
-                zoom={zoom}
-                offsetX={offsetX}
-                offsetY={offsetY}
+                zoom={currentFraming.zoom}
+                offsetX={currentFraming.offsetX}
+                offsetY={currentFraming.offsetY}
                 isInPowerFive={isInPowerFive(activePaletteDrape.hex)}
                 onTogglePowerFive={() =>
                   onTogglePowerColor({
@@ -747,7 +916,7 @@ export function VirtualDrapingRoom({
             </div>
           )}
 
-          {mode === 'quad' && (
+          {presentationModeResolved === 'quad' && (
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               {currentQuad.drapes.map((d) => (
                 <DrapeFrame
@@ -755,9 +924,9 @@ export function VirtualDrapingRoom({
                   photoUrl={photoUrl}
                   drape={d}
                   drapeStyle={drapeStyle}
-                  zoom={zoom}
-                  offsetX={offsetX}
-                  offsetY={offsetY}
+                  zoom={currentFraming.zoom}
+                  offsetX={currentFraming.offsetX}
+                  offsetY={currentFraming.offsetY}
                   compact
                   isInPowerFive={isInPowerFive(d.hex)}
                   onTogglePowerFive={() => onTogglePowerColor({ name: d.name, hex: d.hex })}
@@ -768,30 +937,187 @@ export function VirtualDrapingRoom({
         </div>
 
         <div className="text-center text-[11px] text-white/45">
-          Use ← and → arrow keys to step smoothly while screen-sharing · Press Esc to exit
+          Use ← and → to step colors · Press 1–3 to switch client photos · Press Esc to exit
         </div>
       </div>
     );
   }
 
   // =========================================================================
-  // SIMPLIFIED 3-MODE STUDIO WORKSPACE
+  // MAIN ANALYST WORKSPACE
   // =========================================================================
   return (
     <div className="space-y-4">
+      {/* 1. CALM CLIENT CONTEXT & TYPING VERDICT BAR */}
+      <div className="rounded-2xl bg-white border border-foreground/10 p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Client Identity + Hair Context */}
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <div className="text-base sm:text-lg font-semibold text-foreground display-text truncate">
+              {clientName.trim() || 'Active Client Analysis'}
+            </div>
+            {hairBadge && (
+              <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#F5EFE6] border border-foreground/10 text-[11px] font-medium text-foreground/80">
+                {hairBadge}
+              </span>
+            )}
+            <span className="text-[11px] text-foreground/55">
+              {photos.length} {photos.length === 1 ? 'photo' : 'photos'} loaded
+            </span>
+          </div>
+
+          {/* Typing Status & Action */}
+          <div className="flex flex-wrap items-center gap-2">
+            {assignedSeason ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowTypePicker((v) => !v)}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#8B1538]/10 border border-[#8B1538]/30 text-xs font-semibold text-[#8B1538] hover:bg-[#8B1538]/15 transition-colors"
+                >
+                  <span className="flex -space-x-1" aria-hidden="true">
+                    {assignedSeason.previewHexes.slice(0, 3).map((hex) => (
+                      <span
+                        key={hex}
+                        className="w-3 h-3 rounded-full ring-1 ring-white"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </span>
+                  <span>Typed: {assignedSeason.name}</span>
+                  <ChevronDown aria-hidden="true" className="w-3.5 h-3.5 opacity-70" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onGoToBuildProfile}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2E1A1F] text-[#FFFBF5] text-xs font-semibold uppercase tracking-wider hover:bg-[#42252C] transition-colors"
+                >
+                  Build Profile
+                  <ArrowRight aria-hidden="true" className="w-3.5 h-3.5" />
+                </button>
+              </>
+            ) : (
+              <>
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#B45309]/10 border border-[#B45309]/25 text-[11px] font-semibold text-[#B45309]">
+                  Not Yet Typed
+                </span>
+
+                <button
+                  type="button"
+                  aria-expanded={showTypePicker}
+                  onClick={() => setShowTypePicker((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white text-xs font-semibold uppercase tracking-wider shadow-xs transition-all"
+                >
+                  <Tag aria-hidden="true" className="w-3.5 h-3.5" />
+                  Assign Color Type
+                  <ChevronDown aria-hidden="true" className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {clientNotes && (
+          <p className="text-xs text-foreground/70 bg-[#FFFBF5] border border-foreground/8 rounded-xl px-3.5 py-2 italic">
+            Client note: &ldquo;{clientNotes}&rdquo;
+          </p>
+        )}
+
+        {/* Inline 12-Season Typing Drawer (opens when Chiara is ready to assign or update type) */}
+        {showTypePicker && (
+          <div className="pt-4 border-t border-foreground/10 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C83E4D]">
+                Assign Client Color Type
+              </div>
+              <div className="flex items-center gap-3">
+                {assignedSeason && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClearSeason();
+                      setShowTypePicker(false);
+                    }}
+                    className="text-[11px] font-medium text-foreground/60 hover:text-[#C83E4D]"
+                  >
+                    Clear Type (Back to Untyped)
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowTypePicker(false)}
+                  className="p-1 rounded-lg text-foreground/55 hover:text-foreground"
+                  aria-label="Close type picker"
+                >
+                  <X aria-hidden="true" className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {SEASON_FAMILIES.map((fam) => (
+                <div
+                  key={fam.family}
+                  className="rounded-xl border border-foreground/10 bg-[#FFFBF5] p-2.5 space-y-1.5"
+                >
+                  <div
+                    className="text-[10px] font-semibold tracking-[0.2em] uppercase px-1"
+                    style={{ color: fam.accent }}
+                  >
+                    {fam.family}
+                  </div>
+                  {getColorTypesByFamily(fam.family).map((t) => {
+                    const active = t.slug === seasonSlug;
+                    return (
+                      <button
+                        key={t.slug}
+                        type="button"
+                        onClick={() => {
+                          onAssignSeason(t.slug);
+                          setShowTypePicker(false);
+                        }}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs transition-all ${
+                          active
+                            ? 'bg-[#2E1A1F] text-[#FFFBF5] font-semibold shadow-xs'
+                            : 'bg-white text-foreground/85 hover:bg-foreground/5'
+                        }`}
+                      >
+                        <span>{t.name}</span>
+                        <span className="flex -space-x-1" aria-hidden="true">
+                          {t.previewHexes.slice(0, 3).map((hex) => (
+                            <span
+                              key={hex}
+                              className="w-3 h-3 rounded-full ring-1 ring-white/80"
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 2. DARK DRAPING & INTAKE STAGE */}
       <div className="rounded-3xl bg-[#262326] p-5 sm:p-6 text-[#FFFBF5] shadow-xl space-y-5">
         {/* Clean Single-Row Top Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* 3 Focused Workflow Modes */}
+          {/* 4 Workflow Modes in Natural Analytical Order */}
           <div
             role="tablist"
             aria-label="Color demo mode"
-            className="inline-flex gap-1 p-1 rounded-xl bg-black/30 border border-white/10"
+            className="inline-flex flex-wrap gap-1 p-1 rounded-xl bg-black/30 border border-white/10"
           >
             {[
+              { id: 'intake', label: `All Photos (${photos.length})`, icon: Images },
               { id: 'compare', label: 'Compare (A/B)', icon: Columns2 },
-              { id: 'palette', label: 'Try Palette', icon: Palette },
               { id: 'quad', label: '4-Season', icon: Grid2x2 },
+              { id: 'palette', label: 'Try Palette', icon: Palette },
             ].map((m) => {
               const Icon = m.icon;
               const active = mode === m.id;
@@ -813,58 +1139,133 @@ export function VirtualDrapingRoom({
             })}
           </div>
 
-          {/* Right Utilities: Collar/Surround, Collapsible Adjust Photo, Full-Screen */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex gap-1 p-1 rounded-xl bg-black/30 border border-white/10 text-xs">
+          {/* Right Utilities (shown when actively draping) */}
+          {mode !== 'intake' ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex gap-1 p-1 rounded-xl bg-black/30 border border-white/10 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setDrapeStyle('collar')}
+                  className={`px-2.5 py-1 rounded-lg transition-colors ${
+                    drapeStyle === 'collar'
+                      ? 'bg-white/20 text-white font-medium'
+                      : 'text-white/65'
+                  }`}
+                >
+                  Collar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDrapeStyle('frame')}
+                  className={`px-2.5 py-1 rounded-lg transition-colors ${
+                    drapeStyle === 'frame'
+                      ? 'bg-white/20 text-white font-medium'
+                      : 'text-white/65'
+                  }`}
+                >
+                  Full Surround
+                </button>
+              </div>
+
               <button
                 type="button"
-                onClick={() => setDrapeStyle('collar')}
-                className={`px-2.5 py-1 rounded-lg transition-colors ${
-                  drapeStyle === 'collar' ? 'bg-white/20 text-white font-medium' : 'text-white/65'
+                aria-expanded={showAdjust}
+                onClick={() => setShowAdjust((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs transition-colors ${
+                  showAdjust
+                    ? 'bg-white/25 text-white font-medium'
+                    : 'bg-white/10 hover:bg-white/20 text-white/85'
                 }`}
               >
-                Collar
+                <SlidersHorizontal aria-hidden="true" className="w-3.5 h-3.5" />
+                Adjust Photo
               </button>
+
               <button
                 type="button"
-                onClick={() => setDrapeStyle('frame')}
-                className={`px-2.5 py-1 rounded-lg transition-colors ${
-                  drapeStyle === 'frame' ? 'bg-white/20 text-white font-medium' : 'text-white/65'
-                }`}
+                disabled={mode === 'palette' && !activePaletteDrape}
+                onClick={() => setPresentationMode(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#FFB84D] text-[#2E1A1F] text-xs font-semibold uppercase tracking-wider hover:brightness-105 transition-all disabled:opacity-45"
               >
-                Full Surround
+                <Maximize2 aria-hidden="true" className="w-3.5 h-3.5" />
+                Full-Screen
               </button>
             </div>
-
-            <button
-              type="button"
-              aria-expanded={showAdjust}
-              onClick={() => setShowAdjust((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs transition-colors ${
-                showAdjust
-                  ? 'bg-white/25 text-white font-medium'
-                  : 'bg-white/10 hover:bg-white/20 text-white/85'
-              }`}
-            >
-              <SlidersHorizontal aria-hidden="true" className="w-3.5 h-3.5" />
-              Adjust Photo
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setPresentationMode(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#FFB84D] text-[#2E1A1F] text-xs font-semibold uppercase tracking-wider hover:brightness-105 transition-all"
-            >
-              <Maximize2 aria-hidden="true" className="w-3.5 h-3.5" />
-              Full-Screen
-            </button>
-          </div>
+          ) : (
+            <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/12 hover:bg-white/20 text-xs font-medium text-white cursor-pointer transition-colors">
+              <Plus aria-hidden="true" className="w-3.5 h-3.5" />
+              {photos.length < 3 ? 'Add Photo' : 'Replace Photos'}
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={onUploadPhotos}
+                className="hidden"
+              />
+            </label>
+          )}
         </div>
 
-        {/* Collapsible Face Alignment Drawer (hidden by default so stage stays uncluttered) */}
-        {showAdjust && (
+        {/* Persistent Compact 3-Photo Switcher Strip (in Compare / 4-Season / Try Palette modes) */}
+        {mode !== 'intake' && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-black/25 border border-white/10 px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/50 mr-1">
+                Active Photo
+              </span>
+              {photos.map((p, idx) => {
+                const active = idx === activePhotoIndex;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onSelectPhotoIndex(idx)}
+                    className={`inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-xl border text-xs transition-all ${
+                      active
+                        ? 'border-[#FFB84D] bg-[#FFB84D]/15 text-[#FFFBF5] font-semibold'
+                        : 'border-white/12 bg-white/[0.05] text-white/75 hover:border-white/30 hover:text-white'
+                    }`}
+                  >
+                    <img
+                      src={p.url}
+                      alt={p.label}
+                      className="w-6 h-6 rounded-lg object-cover object-top shrink-0"
+                    />
+                    <span>{p.label}</span>
+                  </button>
+                );
+              })}
+
+              {photos.length < 3 && (
+                <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-dashed border-white/20 text-[11px] text-white/65 hover:text-white hover:border-white/40 cursor-pointer transition-colors">
+                  <Plus aria-hidden="true" className="w-3 h-3" />
+                  Add Photo
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={onUploadPhotos}
+                    className="hidden"
+                  />
+                </label>
+              )}
+            </div>
+
+            {photos.length > 1 && (
+              <span className="text-[11px] text-white/45 hidden md:inline">
+                Keys 1–{photos.length} switch photos · ←/→ step colors
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Collapsible Per-Photo Face Alignment Drawer */}
+        {mode !== 'intake' && showAdjust && (
           <div className="rounded-2xl bg-black/30 border border-white/10 px-4 py-3 flex flex-wrap items-center justify-between gap-4 text-xs text-white/80">
             <div className="flex flex-wrap items-center gap-4">
+              <span className="text-[11px] font-semibold text-[#FFB84D]">
+                {activePhoto?.label}
+              </span>
               <label className="inline-flex items-center gap-2">
                 <ZoomIn aria-hidden="true" className="w-3.5 h-3.5 text-[#FFB84D]" />
                 <span>Zoom</span>
@@ -873,8 +1274,8 @@ export function VirtualDrapingRoom({
                   min={0.95}
                   max={2.0}
                   step={0.02}
-                  value={zoom}
-                  onChange={(e) => setZoom(parseFloat(e.target.value))}
+                  value={currentFraming.zoom}
+                  onChange={(e) => updateCurrentFraming({ zoom: parseFloat(e.target.value) })}
                   className="w-24 accent-[#FFB84D]"
                 />
               </label>
@@ -885,8 +1286,8 @@ export function VirtualDrapingRoom({
                   min={-30}
                   max={25}
                   step={1}
-                  value={offsetY}
-                  onChange={(e) => setOffsetY(parseInt(e.target.value, 10))}
+                  value={currentFraming.offsetY}
+                  onChange={(e) => updateCurrentFraming({ offsetY: parseInt(e.target.value, 10) })}
                   className="w-24 accent-[#FFB84D]"
                 />
               </label>
@@ -897,18 +1298,14 @@ export function VirtualDrapingRoom({
                   min={-25}
                   max={25}
                   step={1}
-                  value={offsetX}
-                  onChange={(e) => setOffsetX(parseInt(e.target.value, 10))}
+                  value={currentFraming.offsetX}
+                  onChange={(e) => updateCurrentFraming({ offsetX: parseInt(e.target.value, 10) })}
                   className="w-24 accent-[#FFB84D]"
                 />
               </label>
               <button
                 type="button"
-                onClick={() => {
-                  setZoom(1.12);
-                  setOffsetX(0);
-                  setOffsetY(-6);
-                }}
+                onClick={() => updateCurrentFraming(DEFAULT_FRAMING)}
                 className="inline-flex items-center gap-1 text-white/65 hover:text-white"
               >
                 <RotateCcw aria-hidden="true" className="w-3 h-3" />
@@ -918,14 +1315,112 @@ export function VirtualDrapingRoom({
 
             <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/12 hover:bg-white/20 text-white cursor-pointer transition-colors">
               <Upload aria-hidden="true" className="w-3.5 h-3.5" />
-              Swap Photo
-              <input type="file" accept="image/*" onChange={onPhotoUpload} className="hidden" />
+              Add / Upload Photos
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={onUploadPhotos}
+                className="hidden"
+              />
             </label>
           </div>
         )}
 
         {/* ================================================================
-            MODE 1: COMPARE (A/B) — 2 BIG PORTRAITS + CLEAN PREV/NEXT STEPPER
+            MODE 0: ALL PHOTOS INTAKE REVIEW (NEUTRAL STUDIO GREY MAT)
+            ================================================================ */}
+        {mode === 'intake' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-white/70">
+              <span>
+                Neutral-mat review — study undertone, hairline, eye clarity, and contrast across all
+                submitted daylight photos before draping.
+              </span>
+              <button
+                type="button"
+                onClick={() => setMode('compare')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FFB84D] text-[#2E1A1F] text-xs font-semibold uppercase tracking-wider hover:brightness-105 transition-all"
+              >
+                Begin A/B Color Tests
+                <ArrowRight aria-hidden="true" className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div
+              className={`grid gap-4 ${
+                photos.length === 1
+                  ? 'max-w-md mx-auto'
+                  : photos.length === 2
+                    ? 'sm:grid-cols-2 max-w-4xl mx-auto'
+                    : 'sm:grid-cols-3'
+              }`}
+            >
+              {photos.map((p, idx) => {
+                const isSelected = idx === activePhotoIndex;
+                return (
+                  <div
+                    key={p.id}
+                    className={`rounded-2xl overflow-hidden transition-all ${
+                      isSelected
+                        ? 'ring-2 ring-[#FFB84D] shadow-lg'
+                        : 'ring-1 ring-white/15 hover:ring-white/35'
+                    }`}
+                  >
+                    {/* True neutral studio mid-grey mat (#B6B8BC) prevents color cast bias */}
+                    <div
+                      onClick={() => onSelectPhotoIndex(idx)}
+                      className="relative aspect-[4/5] w-full bg-[#B6B8BC] p-2.5 cursor-pointer"
+                    >
+                      <img
+                        src={p.url}
+                        alt={p.label}
+                        className="w-full h-full object-cover object-top rounded-xl shadow-sm"
+                      />
+                      {isSelected && (
+                        <span className="absolute top-4 left-4 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#2E1A1F]/85 text-[#FFB84D] text-[10px] font-semibold uppercase tracking-wider backdrop-blur-xs">
+                          <Check aria-hidden="true" className="w-3 h-3" />
+                          Selected
+                        </span>
+                      )}
+                      {photos.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRemovePhoto(idx);
+                          }}
+                          title={`Remove ${p.label}`}
+                          className="absolute top-4 right-4 p-1.5 rounded-full bg-black/55 text-white/80 hover:bg-[#C83E4D] hover:text-white transition-colors"
+                        >
+                          <X aria-hidden="true" className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="bg-[#231D20] px-4 py-3 flex items-center justify-between gap-2">
+                      <div className="text-xs font-semibold text-[#FFFBF5]">{p.label}</div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectPhotoIndex(idx);
+                          setMode('compare');
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[#FFB84D] hover:underline"
+                      >
+                        Drape This
+                        <ArrowRight aria-hidden="true" className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================
+            MODE 1: COMPARE (A/B) — UNBIASED DIAGNOSTIC PAIRINGS
             ================================================================ */}
         {mode === 'compare' && (
           <div className="space-y-4">
@@ -934,9 +1429,9 @@ export function VirtualDrapingRoom({
                 photoUrl={photoUrl}
                 drape={activePair.left}
                 drapeStyle={drapeStyle}
-                zoom={zoom}
-                offsetX={offsetX}
-                offsetY={offsetY}
+                zoom={currentFraming.zoom}
+                offsetX={currentFraming.offsetX}
+                offsetY={currentFraming.offsetY}
                 isInPowerFive={isInPowerFive(activePair.left.hex)}
                 onTogglePowerFive={() =>
                   onTogglePowerColor({ name: activePair.left.name, hex: activePair.left.hex })
@@ -946,9 +1441,9 @@ export function VirtualDrapingRoom({
                 photoUrl={photoUrl}
                 drape={activePair.right}
                 drapeStyle={drapeStyle}
-                zoom={zoom}
-                offsetX={offsetX}
-                offsetY={offsetY}
+                zoom={currentFraming.zoom}
+                offsetX={currentFraming.offsetX}
+                offsetY={currentFraming.offsetY}
                 isInPowerFive={isInPowerFive(activePair.right.hex)}
                 onTogglePowerFive={() =>
                   onTogglePowerColor({ name: activePair.right.name, hex: activePair.right.hex })
@@ -956,7 +1451,6 @@ export function VirtualDrapingRoom({
               />
             </div>
 
-            {/* Simple Prev / Next Comparison Stepper */}
             <div className="flex items-center justify-between gap-3 max-w-4xl mx-auto pt-2 border-t border-white/10">
               <button
                 type="button"
@@ -987,108 +1481,7 @@ export function VirtualDrapingRoom({
         )}
 
         {/* ================================================================
-            MODE 2: TRY PALETTE — FACE + 24 SWATCHES SIDE-BY-SIDE (ZERO SCROLL!)
-            ================================================================ */}
-        {mode === 'palette' && (
-          <div className="grid lg:grid-cols-12 gap-6 items-start">
-            <div className="lg:col-span-5 max-w-md mx-auto w-full">
-              <DrapeFrame
-                photoUrl={photoUrl}
-                drape={activePaletteDrape}
-                drapeStyle={drapeStyle}
-                zoom={zoom}
-                offsetX={offsetX}
-                offsetY={offsetY}
-                isInPowerFive={isInPowerFive(activePaletteDrape.hex)}
-                onTogglePowerFive={() =>
-                  onTogglePowerColor({
-                    name: activePaletteDrape.name,
-                    hex: activePaletteDrape.hex,
-                  })
-                }
-              />
-            </div>
-
-            <div className="lg:col-span-7 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="text-xs font-semibold uppercase tracking-[0.18em] text-[#FFB84D]">
-                    Click Any Color to Preview
-                  </div>
-                  <div className="text-xs text-white/65 mt-0.5">
-                    Tap ♥ on the portrait to save favorites · Power 5 ({powerFive.length}/5)
-                  </div>
-                </div>
-
-                <div className="relative inline-flex items-center">
-                  <select
-                    aria-label="Choose palette or metals to preview"
-                    value={paletteSource}
-                    onChange={(e) => {
-                      setPaletteSource(e.target.value);
-                      setPaletteIdx(0);
-                    }}
-                    className="appearance-none pl-3 pr-8 py-1.5 rounded-lg bg-white/12 border border-white/15 text-xs font-medium text-white outline-none focus:border-[#FFB84D]"
-                  >
-                    <option value="metals" className="text-foreground">
-                      Metallic Foils (7)
-                    </option>
-                    {COLOR_TYPES.map((t) => (
-                      <option key={t.slug} value={t.slug} className="text-foreground">
-                        {t.name}
-                        {t.slug === season.slug ? ' (Client)' : ''}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown
-                    aria-hidden="true"
-                    className="pointer-events-none absolute right-2.5 w-3.5 h-3.5 text-white/70"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                {paletteSwatches.map((swatch, idx) => {
-                  const selected = idx === paletteIdx % paletteSwatches.length;
-                  const starred = !swatch.metallicGradient && isInPowerFive(swatch.hex);
-                  return (
-                    <button
-                      key={`${paletteSource}-${swatch.hex}-${idx}`}
-                      type="button"
-                      onClick={() => setPaletteIdx(idx)}
-                      className={`relative text-left rounded-xl overflow-hidden border transition-all ${
-                        selected
-                          ? 'border-[#FFB84D] ring-2 ring-[#FFB84D]/40 bg-white/15'
-                          : 'border-white/12 bg-white/[0.06] hover:border-white/35'
-                      }`}
-                    >
-                      <div
-                        className="h-9 w-full"
-                        style={
-                          swatch.metallicGradient
-                            ? { background: swatch.metallicGradient }
-                            : { backgroundColor: swatch.hex }
-                        }
-                      />
-                      {starred && (
-                        <Heart
-                          aria-label="Saved to Power 5"
-                          className="absolute top-1.5 right-1.5 w-3.5 h-3.5 text-white fill-[#8B1538] drop-shadow"
-                        />
-                      )}
-                      <div className="px-2 py-1 text-[11px] font-medium text-[#FFFBF5] truncate">
-                        {swatch.name}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ================================================================
-            MODE 3: 4-SEASON QUAD — SPRING / SUMMER / AUTUMN / WINTER
+            MODE 2: 4-SEASON QUAD — SPRING / SUMMER / AUTUMN / WINTER
             ================================================================ */}
         {mode === 'quad' && (
           <div className="space-y-4">
@@ -1099,9 +1492,9 @@ export function VirtualDrapingRoom({
                   photoUrl={photoUrl}
                   drape={d}
                   drapeStyle={drapeStyle}
-                  zoom={zoom}
-                  offsetX={offsetX}
-                  offsetY={offsetY}
+                  zoom={currentFraming.zoom}
+                  offsetX={currentFraming.offsetX}
+                  offsetY={currentFraming.offsetY}
                   compact
                   isInPowerFive={isInPowerFive(d.hex)}
                   onTogglePowerFive={() => onTogglePowerColor({ name: d.name, hex: d.hex })}
@@ -1127,32 +1520,235 @@ export function VirtualDrapingRoom({
             </div>
           </div>
         )}
+
+        {/* ================================================================
+            MODE 3: TRY PALETTE — ZERO PRELOADED SEASON UNTIL CHIARA CHOOSES
+            ================================================================ */}
+        {mode === 'palette' && (
+          <div className="grid lg:grid-cols-12 gap-6 items-start">
+            <div className="lg:col-span-5 max-w-md mx-auto w-full">
+              {activePaletteDrape ? (
+                <DrapeFrame
+                  photoUrl={photoUrl}
+                  drape={activePaletteDrape}
+                  drapeStyle={drapeStyle}
+                  zoom={currentFraming.zoom}
+                  offsetX={currentFraming.offsetX}
+                  offsetY={currentFraming.offsetY}
+                  isInPowerFive={isInPowerFive(activePaletteDrape.hex)}
+                  onTogglePowerFive={() =>
+                    onTogglePowerColor({
+                      name: activePaletteDrape.name,
+                      hex: activePaletteDrape.hex,
+                    })
+                  }
+                />
+              ) : (
+                <div className="rounded-2xl overflow-hidden ring-1 ring-white/15 shadow-lg">
+                  <div className="relative aspect-[4/4.8] w-full bg-[#B6B8BC] p-3">
+                    <img
+                      src={photoUrl}
+                      alt="Client portrait awaiting palette test"
+                      className="w-full h-full object-cover object-top rounded-xl"
+                    />
+                  </div>
+                  <div className="bg-[#231D20] px-4 py-3 text-xs text-white/70">
+                    No palette selected — choose a season on the right to test.
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="lg:col-span-7 space-y-4">
+              {!paletteSource ? (
+                <div className="space-y-4">
+                  <div>
+                    <div className="text-xs font-semibold uppercase tracking-[0.18em] text-[#FFB84D]">
+                      Choose a Hypothesis Palette to Test
+                    </div>
+                    <p className="text-xs text-white/70 mt-1">
+                      Nothing is pre-loaded. Select any of the 12 seasons (or Metallic Foils) to
+                      drape its full 24-color palette on {clientName.trim() || 'this client'}.
+                    </p>
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    {SEASON_FAMILIES.map((fam) => (
+                      <div
+                        key={fam.family}
+                        className="rounded-2xl bg-black/25 border border-white/10 p-3 space-y-1.5"
+                      >
+                        <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-white/55 px-1">
+                          {fam.family}
+                        </div>
+                        {getColorTypesByFamily(fam.family).map((t) => (
+                          <button
+                            key={t.slug}
+                            type="button"
+                            onClick={() => {
+                              setPaletteSource(t.slug);
+                              setPaletteIdx(0);
+                            }}
+                            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-white/15 text-xs font-medium text-[#FFFBF5] transition-colors"
+                          >
+                            <span>{t.name}</span>
+                            <span className="flex -space-x-1" aria-hidden="true">
+                              {t.previewHexes.slice(0, 4).map((hex) => (
+                                <span
+                                  key={hex}
+                                  className="w-3.5 h-3.5 rounded-full ring-1 ring-black/30"
+                                  style={{ backgroundColor: hex }}
+                                />
+                              ))}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaletteSource('metals');
+                      setPaletteIdx(0);
+                    }}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-medium text-white transition-colors"
+                  >
+                    <Sparkles aria-hidden="true" className="w-3.5 h-3.5 text-[#FFB84D]" />
+                    Or Test 7 Metallic Foils (Gold · Silver · Pewter)
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-semibold uppercase tracking-[0.18em] text-[#FFB84D]">
+                        Testing: {activePaletteSeason ? activePaletteSeason.name : 'Metallic Foils'}
+                      </div>
+                      <div className="text-xs text-white/65 mt-0.5">
+                        Tap ♥ on the portrait to save favorites · Power 5 ({powerFive.length}/5)
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {activePaletteSeason && activePaletteSeason.slug !== seasonSlug && (
+                        <button
+                          type="button"
+                          onClick={() => onAssignSeason(activePaletteSeason.slug)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#8B1538] hover:bg-[#A31B44] text-white text-xs font-semibold transition-colors"
+                        >
+                          <Check aria-hidden="true" className="w-3.5 h-3.5" />
+                          Assign as {activePaletteSeason.name}
+                        </button>
+                      )}
+
+                      <div className="relative inline-flex items-center">
+                        <select
+                          aria-label="Choose palette or metals to preview"
+                          value={paletteSource}
+                          onChange={(e) => {
+                            setPaletteSource(e.target.value);
+                            setPaletteIdx(0);
+                          }}
+                          className="appearance-none pl-3 pr-8 py-1.5 rounded-lg bg-white/12 border border-white/15 text-xs font-medium text-white outline-none focus:border-[#FFB84D]"
+                        >
+                          <option value="" className="text-foreground">
+                            — Choose a Season —
+                          </option>
+                          <option value="metals" className="text-foreground">
+                            Metallic Foils (7)
+                          </option>
+                          {COLOR_TYPES.map((t) => (
+                            <option key={t.slug} value={t.slug} className="text-foreground">
+                              {t.name}
+                              {assignedSeason && t.slug === assignedSeason.slug ? ' (Assigned)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown
+                          aria-hidden="true"
+                          className="pointer-events-none absolute right-2.5 w-3.5 h-3.5 text-white/70"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                    {paletteSwatches.map((swatch, idx) => {
+                      const selected = idx === paletteIdx % paletteSwatches.length;
+                      const starred = !swatch.metallicGradient && isInPowerFive(swatch.hex);
+                      return (
+                        <button
+                          key={`${paletteSource}-${swatch.hex}-${idx}`}
+                          type="button"
+                          onClick={() => setPaletteIdx(idx)}
+                          className={`relative text-left rounded-xl overflow-hidden border transition-all ${
+                            selected
+                              ? 'border-[#FFB84D] ring-2 ring-[#FFB84D]/40 bg-white/15'
+                              : 'border-white/12 bg-white/[0.06] hover:border-white/35'
+                          }`}
+                        >
+                          <div
+                            className="h-9 w-full"
+                            style={
+                              swatch.metallicGradient
+                                ? { background: swatch.metallicGradient }
+                                : { backgroundColor: swatch.hex }
+                            }
+                          />
+                          {starred && (
+                            <Heart
+                              aria-label="Saved to Power 5"
+                              className="absolute top-1.5 right-1.5 w-3.5 h-3.5 text-white fill-[#8B1538] drop-shadow"
+                            />
+                          )}
+                          <div className="px-2 py-1 text-[11px] font-medium text-[#FFFBF5] truncate">
+                            {swatch.name}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* ONLY shown in Compare (A/B) mode: One Calm Diagnostic Test Picker Bar */}
+      {/* ONLY shown in Compare (A/B) mode: Calm Unbiased Diagnostic Suite Picker */}
       {mode === 'compare' && (
         <div className="rounded-2xl bg-white border border-foreground/10 p-5 space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            {Object.entries(compareTests).map(([key, pack]) => {
-              const active = activeTestKey === key;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => {
-                    setActiveTestKey(key);
-                    setPairIdx(0);
-                  }}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-medium border transition-colors ${
-                    active
-                      ? 'border-[#8B1538] bg-[#8B1538] text-white shadow-xs'
-                      : 'border-foreground/15 bg-[#FFFBF5] text-foreground/80 hover:border-foreground/35'
-                  }`}
-                >
-                  {pack.title}
-                </button>
-              );
-            })}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {Object.entries(compareTests).map(([key, pack]) => {
+                const active = activeTestKey === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      setActiveTestKey(key);
+                      setPairIdx(0);
+                    }}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-medium border transition-colors ${
+                      active
+                        ? 'border-[#8B1538] bg-[#8B1538] text-white shadow-xs'
+                        : 'border-foreground/15 bg-[#FFFBF5] text-foreground/80 hover:border-foreground/35'
+                    }`}
+                  >
+                    {pack.title}
+                  </button>
+                );
+              })}
+            </div>
+
+            {!assignedSeason && (
+              <span className="text-[11px] text-foreground/55">
+                Sister-season showdown unlocks once you assign a Color Type above.
+              </span>
+            )}
           </div>
 
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-3 border-t border-foreground/10">

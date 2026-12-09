@@ -43,10 +43,18 @@ import {
   saveAdminAvailability,
 } from '@/app/utils/bookingApi';
 
+import type { ClientPhotoSlot } from '@/data/sheetDefaults';
+
+const BOOKING_PHOTO_LABELS: Array<{ label: string; shortLabel: string }> = [
+  { label: '1 · Natural Daylight', shortLabel: 'Daylight' },
+  { label: '2 · Hair Pulled Back', shortLabel: 'Hair Back' },
+  { label: '3 · Close-Up Features', shortLabel: 'Close-Up' },
+];
+
 interface StudioScheduleProps {
   studioPasscode: string;
   onToast: (msg: string) => void;
-  onLoadBookingIntoStudio: (booking: BookingRecord, firstPhotoUrl: string | null) => void;
+  onLoadBookingIntoStudio: (booking: BookingRecord, photos: ClientPhotoSlot[]) => void;
 }
 
 export function StudioSchedule({
@@ -169,17 +177,32 @@ export function StudioSchedule({
   const handleOpenClientInStudio = async (booking: BookingRecord) => {
     setLoadingPhotoId(booking.id);
     try {
-      let firstUrl: string | null = null;
-      const firstPhoto = booking.headshots[0];
-      if (firstPhoto) {
-        firstUrl =
-          resolvedThumbnails[firstPhoto.key] ||
-          (await fetchAdminPhotoBlobUrl(firstPhoto, studioPasscode));
-        if (firstUrl) {
-          setResolvedThumbnails((prev) => ({ ...prev, [firstPhoto.key]: firstUrl! }));
-        }
+      const updates: Record<string, string> = {};
+      const loaded = await Promise.all(
+        booking.headshots.map(async (photo, idx) => {
+          const existingUrl = resolvedThumbnails[photo.key];
+          const url = existingUrl || (await fetchAdminPhotoBlobUrl(photo, studioPasscode));
+          if (url && !existingUrl) {
+            updates[photo.key] = url;
+          }
+          if (!url) return null;
+          const meta = BOOKING_PHOTO_LABELS[idx] ?? {
+            label: `${idx + 1} · Photo ${idx + 1}`,
+            shortLabel: `Photo ${idx + 1}`,
+          };
+          return {
+            id: photo.key,
+            label: meta.label,
+            shortLabel: meta.shortLabel,
+            url,
+          } satisfies ClientPhotoSlot;
+        }),
+      );
+      if (Object.keys(updates).length > 0) {
+        setResolvedThumbnails((prev) => ({ ...prev, ...updates }));
       }
-      onLoadBookingIntoStudio(booking, firstUrl);
+      const validPhotos = loaded.filter((p): p is ClientPhotoSlot => p !== null);
+      onLoadBookingIntoStudio(booking, validPhotos);
     } finally {
       setLoadingPhotoId(null);
     }
@@ -235,8 +258,8 @@ export function StudioSchedule({
           </div>
           <p className="text-xs text-foreground/70 mt-1">
             {liveMode
-              ? 'Connected to live Cloudflare Worker (R2 headshots · Stripe $100 · Daily.co video rooms · Email/.ics invites · Twilio SMS).'
-              : 'Preview Mode: edits immediately update the public calendar at /#book in this browser. Deploy the Cloudflare Worker in /worker to enable live Stripe payments, Daily.co rooms, and SMS texts.'}
+              ? 'Connected to live Cloudflare Worker (R2 headshots · Stripe $100 · Daily.co video rooms · Email/.ics invites).'
+              : 'Preview Mode: edits immediately update the public calendar at /#book in this browser. Deploy the Cloudflare Worker in /worker to enable live Stripe payments, Daily.co rooms, and confirmation emails.'}
           </p>
         </div>
 
@@ -467,8 +490,8 @@ export function StudioSchedule({
               Upcoming Client Bookings ({bookings.length})
             </div>
             <p className="text-xs text-foreground/65 mt-0.5">
-              Each paid booking includes the client&apos;s 3 daylight headshots — load them straight
-              into Color Demos with one click.
+              Click <strong>Analyze Client</strong> to load all 3 daylight headshots and hair notes
+              straight into an unbiased Color Demos workspace.
             </p>
           </div>
         </div>
@@ -624,7 +647,7 @@ export function StudioSchedule({
                         className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2E1A1F] text-[#FFFBF5] text-xs font-semibold uppercase tracking-wider hover:bg-[#42252C] transition-colors disabled:opacity-60"
                       >
                         <Sparkles aria-hidden="true" className="w-3.5 h-3.5 text-[#FFB84D]" />
-                        Open in Color Demos
+                        {loadingPhotoId === b.id ? 'Loading 3 Photos…' : 'Analyze Client'}
                       </button>
                       {confirmCancelId === b.id ? (
                         <div className="inline-flex items-center gap-1.5">

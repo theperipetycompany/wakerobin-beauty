@@ -21,7 +21,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  COLOR_TYPES,
   SEASON_FAMILIES,
   getColorTypeBySlug,
   getColorTypesByFamily,
@@ -30,9 +29,12 @@ import {
   CLOSET_PRESET_OPTIONS,
   CONTRAST_DESCRIPTIONS,
   CONTRAST_OPTIONS,
+  NEUTRAL_DNA_PLACEHOLDER_HEX,
   SAMPLE_CLIENT_SHEET,
   buildWheelCopy,
   createDefaultSheetForSeason,
+  createUntypedSheet,
+  type ClientPhotoSlot,
   type LeanMode,
   type PersonalizedSheetData,
 } from '@/data/sheetDefaults';
@@ -44,7 +46,7 @@ import { VirtualDrapingRoom } from '@/app/components/VirtualDrapingRoom';
 import { StudioSchedule } from '@/app/components/StudioSchedule';
 import { downloadPhoneSwatchCardPng } from '@/app/utils/exportPhoneCard';
 import { WakerobinLogo } from '@/app/components/WakerobinLogo';
-import type { BookingRecord } from '@/data/booking';
+import { formatDisplayDate, type BookingRecord } from '@/data/booking';
 
 const DRAFTS_STORAGE_KEY = 'wakerobin:studio-drafts:v1';
 const AUTH_SESSION_KEY = 'wakerobin:studio-unlocked';
@@ -82,6 +84,12 @@ function shortSwatchName(name: string): string {
   return parts.length > 1 && prefixes.has(parts[0]) ? parts.slice(1).join(' ') : name;
 }
 
+const UPLOAD_PHOTO_LABELS: Array<{ label: string; shortLabel: string }> = [
+  { label: '1 · Natural Daylight', shortLabel: 'Daylight' },
+  { label: '2 · Hair Pulled Back', shortLabel: 'Hair Back' },
+  { label: '3 · Close-Up Features', shortLabel: 'Close-Up' },
+];
+
 function initQuickSheet(seasonSlug: string, clientName = ''): PersonalizedSheetData {
   const base = createDefaultSheetForSeason(seasonSlug, clientName);
   const presetIds = ['black-closet', 'wrong-metal'];
@@ -108,24 +116,27 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   const [passError, setPassError] = useState(false);
 
   const [drafts, setDrafts] = useState<PersonalizedSheetData[]>(() => loadSavedDrafts());
-  const [sheet, setSheet] = useState<PersonalizedSheetData>(() => {
-    const existing = loadSavedDrafts();
-    return existing[0] ?? initQuickSheet('true-summer', '');
-  });
+  const [sheet, setSheet] = useState<PersonalizedSheetData>(() => createUntypedSheet(''));
 
-  const [tab, setTab] = useState<EditorTab>('build');
+  // Natural Studio entry point: Schedule inbox → Color Demos (untyped analysis) → Build Profile
+  const [tab, setTab] = useState<EditorTab>('schedule');
   const [showFineTune, setShowFineTune] = useState(false);
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [exportingPng, setExportingPng] = useState(false);
 
-  // Client photo eyedropper state (stays strictly in browser memory)
-  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  // Multi-photo client workspace (up to 3 daylight headshots — strictly in browser memory)
+  const [clientPhotos, setClientPhotos] = useState<ClientPhotoSlot[]>([]);
+  const [activePhotoIndex, setActivePhotoIndex] = useState<number>(0);
   const [activeDnaIndex, setActiveDnaIndex] = useState<number>(0);
+  const ownedBlobUrlsRef = useRef<Set<string>>(new Set());
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
 
-  const season = getColorTypeBySlug(sheet.seasonSlug) ?? COLOR_TYPES[0];
-  const sisterSeason = getColorTypeBySlug(season.sisterSeason.slug) ?? COLOR_TYPES[0];
+  const activePhoto = clientPhotos[activePhotoIndex] ?? clientPhotos[0] ?? null;
+  const photoUrl = activePhoto?.url ?? null;
+
+  const season = sheet.seasonSlug ? getColorTypeBySlug(sheet.seasonSlug) ?? null : null;
+  const sisterSeason = season ? getColorTypeBySlug(season.sisterSeason.slug) ?? null : null;
   const leanMode: LeanMode = sheet.leanMode ?? 'sister';
   const activePresetIds = sheet.selectedClosetPresets ?? [];
 
@@ -190,36 +201,82 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
     const fresh = initQuickSheet(newSlug, sheet.clientName);
     const nextPresetIds = activePresetIds.length > 0 ? activePresetIds : ['black-closet', 'wrong-metal'];
     const wheelCopy = buildWheelCopy(newSlug, leanMode);
+
+    // Keep any already-sampled Color DNA hexes; fill unsampled placeholders from season defaults
+    const mergedDna = fresh.colorDna.map((defItem, idx) => {
+      const existing = sheet.colorDna[idx];
+      if (
+        existing &&
+        existing.hex &&
+        existing.hex.toUpperCase() !== NEUTRAL_DNA_PLACEHOLDER_HEX
+      ) {
+        return existing;
+      }
+      return defItem;
+    });
+
+    // If Chiara already starred Power 5 drapes during untyped analysis, preserve those picks
+    const preservedPowerFive =
+      !sheet.seasonSlug && sheet.powerFive.length > 0 ? sheet.powerFive : fresh.powerFive;
+
     setSheet({
       ...fresh,
       id: sheet.id,
+      bookingId: sheet.bookingId,
       sessionDate: sheet.sessionDate,
+      naturalHairStatus: sheet.naturalHairStatus,
+      naturalHairDetail: sheet.naturalHairDetail,
+      clientNotes: sheet.clientNotes,
+      chiaraNote: sheet.chiaraNote || fresh.chiaraNote,
       leanMode,
       subPlacement: wheelCopy.subPlacement,
       wheelNote: wheelCopy.wheelNote,
-      colorDna: sheet.colorDna, // Preserve sampled photo DNA!
+      colorDna: mergedDna,
+      powerFive: preservedPowerFive,
       selectedClosetPresets: nextPresetIds,
       closetNotes: nextPresetIds
         .map((id) => CLOSET_PRESET_OPTIONS.find((o) => o.id === id)?.buildNote(newSlug))
         .filter((n): n is { topic: string; guidance: string } => Boolean(n)),
     });
-    showToast(`Switched to ${getColorTypeBySlug(newSlug)?.name}`);
+    showToast(`Assigned ${getColorTypeBySlug(newSlug)?.name}`);
+  };
+
+  const handleClearSeason = () => {
+    const reset = createUntypedSheet(sheet.clientName, {
+      bookingId: sheet.bookingId,
+      sessionDate: sheet.sessionDate,
+      naturalHairStatus: sheet.naturalHairStatus,
+      naturalHairDetail: sheet.naturalHairDetail,
+      clientNotes: sheet.clientNotes,
+    });
+    setSheet({
+      ...reset,
+      id: sheet.id,
+      colorDna: sheet.colorDna,
+      powerFive: [],
+      chiaraNote: sheet.chiaraNote,
+    });
+    showToast('Cleared Color Type (back to untyped analysis)');
   };
 
   const handleSelectLean = (mode: LeanMode) => {
-    const copy = buildWheelCopy(sheet.seasonSlug, mode);
+    if (!season || !sisterSeason) return;
+    const copy = buildWheelCopy(season.slug, mode);
     setSheet((prev) => ({
       ...prev,
       leanMode: mode,
       subPlacement: copy.subPlacement,
       wheelNote: copy.wheelNote,
-      borrowFromSister: mode === 'pure' ? [] : prev.borrowFromSister.length > 0
-        ? prev.borrowFromSister
-        : sisterSeason.palette.signatureColors.slice(0, 3).map((s) => ({
-            name: s.name,
-            hex: s.hex,
-            source: sisterSeason.name,
-          })),
+      borrowFromSister:
+        mode === 'pure'
+          ? []
+          : prev.borrowFromSister.length > 0
+            ? prev.borrowFromSister
+            : sisterSeason.palette.signatureColors.slice(0, 3).map((s) => ({
+                name: s.name,
+                hex: s.hex,
+                source: sisterSeason.name,
+              })),
     }));
   };
 
@@ -232,13 +289,14 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   };
 
   const handleToggleClosetPreset = (presetId: string) => {
+    if (!season) return;
     const exists = activePresetIds.includes(presetId);
     const nextIds = exists
       ? activePresetIds.filter((id) => id !== presetId)
       : [...activePresetIds, presetId];
 
     const presetNotes = nextIds
-      .map((id) => CLOSET_PRESET_OPTIONS.find((o) => o.id === id)?.buildNote(sheet.seasonSlug))
+      .map((id) => CLOSET_PRESET_OPTIONS.find((o) => o.id === id)?.buildNote(season.slug))
       .filter((n): n is { topic: string; guidance: string } => Boolean(n));
 
     setSheet((prev) => ({
@@ -248,21 +306,70 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
     }));
   };
 
-  // Revoke blob URLs on unmount to avoid leaking browser memory
+  // Revoke any locally uploaded blob URLs on unmount to avoid leaking browser memory
   useEffect(() => {
+    const owned = ownedBlobUrlsRef.current;
     return () => {
-      if (photoUrl?.startsWith('blob:')) {
-        URL.revokeObjectURL(photoUrl);
-      }
+      owned.forEach((url) => URL.revokeObjectURL(url));
+      owned.clear();
     };
-  }, [photoUrl]);
+  }, []);
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (photoUrl?.startsWith('blob:')) URL.revokeObjectURL(photoUrl);
-    setPhotoUrl(URL.createObjectURL(file));
+  const handleUploadPhotos = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []).filter((f) => f.type.startsWith('image/'));
+    if (files.length === 0) return;
+
+    setClientPhotos((prev) => {
+      const next = [...prev];
+      const replaceAll = files.length >= 3 || prev.length >= 3;
+      const baseList = replaceAll ? [] : next;
+
+      if (replaceAll) {
+        prev.forEach((p) => {
+          if (ownedBlobUrlsRef.current.has(p.url)) {
+            URL.revokeObjectURL(p.url);
+            ownedBlobUrlsRef.current.delete(p.url);
+          }
+        });
+      }
+
+      const incoming = files.slice(0, 3 - baseList.length);
+      incoming.forEach((file) => {
+        const idx = baseList.length;
+        const url = URL.createObjectURL(file);
+        ownedBlobUrlsRef.current.add(url);
+        const meta = UPLOAD_PHOTO_LABELS[idx] ?? {
+          label: `${idx + 1} · Photo ${idx + 1}`,
+          shortLabel: `Photo ${idx + 1}`,
+        };
+        baseList.push({
+          id: `upload-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+          label: meta.label,
+          shortLabel: meta.shortLabel,
+          url,
+        });
+      });
+
+      return baseList;
+    });
+
+    if (clientPhotos.length === 0 || files.length >= 3 || clientPhotos.length >= 3) {
+      setActivePhotoIndex(0);
+    }
     e.target.value = '';
+  };
+
+  const handleRemovePhoto = (idxToRemove: number) => {
+    setClientPhotos((prev) => {
+      const target = prev[idxToRemove];
+      if (target && ownedBlobUrlsRef.current.has(target.url)) {
+        URL.revokeObjectURL(target.url);
+        ownedBlobUrlsRef.current.delete(target.url);
+      }
+      const next = prev.filter((_, i) => i !== idxToRemove);
+      setActivePhotoIndex((cur) => Math.max(0, Math.min(cur, next.length - 1)));
+      return next;
+    });
   };
 
   const handleCanvasSample = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -359,6 +466,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   };
 
   const toggleSisterBorrow = (swatch: { name: string; hex: string }) => {
+    if (!sisterSeason) return;
     setSheet((prev) => {
       const exists = prev.borrowFromSister.some(
         (b) => b.hex.toLowerCase() === swatch.hex.toLowerCase(),
@@ -389,7 +497,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
     const blob = new Blob([JSON.stringify(sheet, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    const safeName = (sheet.clientName.trim() || sheet.seasonSlug)
+    const safeName = (sheet.clientName.trim() || sheet.seasonSlug || 'untyped-client')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-');
     a.href = url;
@@ -405,7 +513,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
     reader.onload = () => {
       try {
         const parsed = JSON.parse(String(reader.result)) as PersonalizedSheetData;
-        if (parsed && parsed.seasonSlug && Array.isArray(parsed.powerFive)) {
+        if (parsed && typeof parsed.seasonSlug === 'string' && Array.isArray(parsed.powerFive)) {
           setSheet(parsed);
           showToast(`Imported "${parsed.clientName || 'Client Profile'}"`);
         }
@@ -418,6 +526,10 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   };
 
   const handleDownloadPhoneCard = async () => {
+    if (!season) {
+      showToast('Assign a Color Type first to export a Phone Card');
+      return;
+    }
     setExportingPng(true);
     try {
       await downloadPhoneSwatchCardPng(sheet);
@@ -501,8 +613,12 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
     );
   }
 
-  const allSeasonColors = [...season.palette.signatureColors, ...season.palette.accents];
-  const allSeasonNeutrals = [...season.palette.lightNeutrals, ...season.palette.darkNeutrals];
+  const allSeasonColors = season
+    ? [...season.palette.signatureColors, ...season.palette.accents]
+    : [];
+  const allSeasonNeutrals = season
+    ? [...season.palette.lightNeutrals, ...season.palette.darkNeutrals]
+    : [];
 
   const inputClass =
     'w-full px-3.5 py-2.5 rounded-xl bg-[#FFFBF5] border border-foreground/15 text-sm text-foreground placeholder:text-foreground/45 focus:border-[#8B1538] outline-none';
@@ -555,8 +671,10 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
 
               <button
                 type="button"
+                disabled={!season}
+                title={season ? 'Save printable PDF' : 'Assign a Color Type first'}
                 onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] text-white text-xs font-semibold tracking-wider uppercase hover:brightness-110 shadow-sm"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] text-white text-xs font-semibold tracking-wider uppercase hover:brightness-110 shadow-sm disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <Printer aria-hidden="true" className="w-3.5 h-3.5" />
                 Save PDF
@@ -564,9 +682,10 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
 
               <button
                 type="button"
-                disabled={exportingPng}
+                disabled={exportingPng || !season}
+                title={season ? 'Download 1080×1920 Phone Card PNG' : 'Assign a Color Type first'}
                 onClick={handleDownloadPhoneCard}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#8B1538] text-[#8B1538] bg-[#FFFBF5] text-xs font-semibold tracking-wider uppercase hover:bg-[#8B1538] hover:text-white transition-colors disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#8B1538] text-[#8B1538] bg-[#FFFBF5] text-xs font-semibold tracking-wider uppercase hover:bg-[#8B1538] hover:text-white transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <Download aria-hidden="true" className="w-3.5 h-3.5" />
                 {exportingPng ? 'Rendering...' : 'Phone PNG'}
@@ -606,7 +725,8 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                   <option value="">Drafts ({drafts.length})</option>
                   {drafts.map((d) => (
                     <option key={d.id} value={d.id}>
-                      {d.clientName || 'Untitled'} — {getColorTypeBySlug(d.seasonSlug)?.name}
+                      {d.clientName || 'Untitled'} —{' '}
+                      {d.seasonSlug ? getColorTypeBySlug(d.seasonSlug)?.name : 'Not Yet Typed'}
                     </option>
                   ))}
                 </select>
@@ -619,9 +739,11 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
               <button
                 type="button"
                 onClick={() => {
-                  setSheet(initQuickSheet(sheet.seasonSlug, ''));
-                  setPhotoUrl(null);
-                  setTab('build');
+                  setSheet(createUntypedSheet(''));
+                  setClientPhotos([]);
+                  setActivePhotoIndex(0);
+                  setTab('drape');
+                  showToast('Started fresh untyped client');
                 }}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-foreground/15 text-xs text-foreground/80 hover:border-[#8B1538]"
               >
@@ -651,7 +773,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                   onClick={() => {
                     const next = drafts.filter((d) => d.id !== sheet.id);
                     persistDrafts(next);
-                    setSheet(next[0] ?? initQuickSheet('true-summer', ''));
+                    setSheet(next[0] ?? createUntypedSheet(''));
                     showToast('Deleted draft');
                   }}
                   title="Delete draft"
@@ -730,35 +852,76 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
           <StudioSchedule
             studioPasscode={passInput.trim() || STUDIO_PASSCODE}
             onToast={showToast}
-            onLoadBookingIntoStudio={(booking: BookingRecord, firstPhotoUrl: string | null) => {
-              setSheet((prev) => ({
-                ...prev,
-                clientName: booking.clientName,
-              }));
-              if (firstPhotoUrl) {
-                if (photoUrl?.startsWith('blob:')) URL.revokeObjectURL(photoUrl);
-                setPhotoUrl(firstPhotoUrl);
+            onLoadBookingIntoStudio={(booking: BookingRecord, loadedPhotos: ClientPhotoSlot[]) => {
+              // Resume an existing draft for this booking if Chiara already started one;
+              // otherwise always start completely UNTYPED (zero default season!)
+              const existingDraft = drafts.find((d) => d.bookingId === booking.id);
+              if (existingDraft) {
+                setSheet({
+                  ...existingDraft,
+                  clientName: booking.clientName,
+                  naturalHairStatus: booking.naturalHairStatus ?? existingDraft.naturalHairStatus,
+                  naturalHairDetail: booking.naturalHairDetail ?? existingDraft.naturalHairDetail,
+                  clientNotes: booking.notes || existingDraft.clientNotes,
+                });
+              } else {
+                setSheet(
+                  createUntypedSheet(booking.clientName, {
+                    bookingId: booking.id,
+                    sessionDate: formatDisplayDate(booking.date),
+                    naturalHairStatus: booking.naturalHairStatus,
+                    naturalHairDetail: booking.naturalHairDetail,
+                    clientNotes: booking.notes,
+                  }),
+                );
               }
+
+              setClientPhotos(loadedPhotos);
+              setActivePhotoIndex(0);
               setTab('drape');
-              showToast(`Loaded ${booking.clientName} into Color Demos`);
+              showToast(
+                existingDraft
+                  ? `Resumed ${booking.clientName} (${loadedPhotos.length} photos)`
+                  : `Loaded ${booking.clientName} (${loadedPhotos.length} photos) — ready to analyze`,
+              );
             }}
           />
         )}
 
         {/* ==================================================================
-            TAB 0: VIRTUAL DRAPING ROOM (LIVE COLOR DEMOS)
-            Kept mounted while hidden so face framing & active drapes persist across tabs.
+            TAB 0: COLOR DEMOS — PRIVATE 3-PHOTO ANALYSIS & LIVE SCREEN-SHARE
+            Kept mounted while hidden so framing & active drapes persist across tabs.
             ================================================================== */}
         <div className={tab === 'drape' ? 'block' : 'hidden'}>
           <VirtualDrapingRoom
             isActive={tab === 'drape'}
-            photoUrl={photoUrl}
-            onPhotoUpload={handlePhotoUpload}
+            clientSessionKey={sheet.id}
+            clientName={sheet.clientName}
+            naturalHairStatus={sheet.naturalHairStatus}
+            naturalHairDetail={sheet.naturalHairDetail}
+            clientNotes={sheet.clientNotes}
+            photos={clientPhotos}
+            activePhotoIndex={activePhotoIndex}
+            onSelectPhotoIndex={setActivePhotoIndex}
+            onUploadPhotos={handleUploadPhotos}
+            onRemovePhoto={handleRemovePhoto}
             onUseDemoPhoto={() => {
-              setPhotoUrl('/models/true-summer-1.webp');
-              showToast('Loaded demo daylight portrait');
+              setClientPhotos([
+                {
+                  id: 'demo-1',
+                  label: '1 · Natural Daylight',
+                  shortLabel: 'Daylight',
+                  url: '/models/true-summer-1.webp',
+                },
+              ]);
+              setActivePhotoIndex(0);
+              showToast('Loaded demo daylight portrait (untyped)');
             }}
+            onGoToSchedule={() => setTab('schedule')}
             seasonSlug={sheet.seasonSlug}
+            onAssignSeason={handleSelectSeason}
+            onClearSeason={handleClearSeason}
+            onGoToBuildProfile={() => setTab('build')}
             powerFive={sheet.powerFive}
             onTogglePowerColor={togglePowerColor}
           />
@@ -807,8 +970,23 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
 
               {/* 12 Visual Season Buttons */}
               <div>
-                <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C83E4D] mb-2.5">
-                  2 · Select Color Type
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C83E4D]">
+                    2 · Assign Color Type
+                  </div>
+                  {season ? (
+                    <button
+                      type="button"
+                      onClick={handleClearSeason}
+                      className="text-[11px] text-foreground/55 hover:text-[#C83E4D] transition-colors"
+                    >
+                      Clear Type (Back to Untyped)
+                    </button>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#B45309]">
+                      Not yet typed — run Color Demos first or choose below
+                    </span>
+                  )}
                 </div>
                 <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   {SEASON_FAMILIES.map((fam) => (
@@ -853,59 +1031,61 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                 </div>
               </div>
 
-              {/* Wheel Lean + Contrast Level Chips (Zero Typing!) */}
-              <div className="grid md:grid-cols-2 gap-5 pt-2 border-t border-foreground/10">
-                <div>
-                  <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-foreground/70 mb-2">
-                    Wheel Placement
+              {/* Wheel Lean + Contrast Level Chips (shown once client is typed) */}
+              {season && sisterSeason && (
+                <div className="grid md:grid-cols-2 gap-5 pt-2 border-t border-foreground/10">
+                  <div>
+                    <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-foreground/70 mb-2">
+                      Wheel Placement
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {[
+                        { id: 'pure', label: `Pure ${season.name}` },
+                        { id: 'sister', label: `Leaning ${sisterSeason.name}` },
+                        { id: 'balanced', label: `Balanced Blend` },
+                      ].map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleSelectLean(opt.id as LeanMode)}
+                          className={`px-3.5 py-2 rounded-xl text-xs font-medium border transition-all ${
+                            leanMode === opt.id
+                              ? 'border-[#8B1538] bg-[#8B1538] text-white shadow-xs'
+                              : 'border-foreground/15 bg-[#FFFBF5] text-foreground/80 hover:border-foreground/35'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    {[
-                      { id: 'pure', label: `Pure ${season.name}` },
-                      { id: 'sister', label: `Leaning ${sisterSeason.name}` },
-                      { id: 'balanced', label: `Balanced Blend` },
-                    ].map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => handleSelectLean(opt.id as LeanMode)}
-                        className={`px-3.5 py-2 rounded-xl text-xs font-medium border transition-all ${
-                          leanMode === opt.id
-                            ? 'border-[#8B1538] bg-[#8B1538] text-white shadow-xs'
-                            : 'border-foreground/15 bg-[#FFFBF5] text-foreground/80 hover:border-foreground/35'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
 
-                <div>
-                  <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-foreground/70 mb-2">
-                    Personal Contrast Level
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {CONTRAST_OPTIONS.map((opt) => (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => handleSelectContrast(opt)}
-                        className={`px-3 py-2 rounded-xl text-xs font-medium border transition-all ${
-                          sheet.contrastLevel === opt
-                            ? 'border-[#2E1A1F] bg-[#2E1A1F] text-[#FFFBF5] shadow-xs'
-                            : 'border-foreground/15 bg-[#FFFBF5] text-foreground/80 hover:border-foreground/35'
-                        }`}
-                      >
-                        {opt.replace(' Contrast', '')}
-                      </button>
-                    ))}
+                  <div>
+                    <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-foreground/70 mb-2">
+                      Personal Contrast Level
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {CONTRAST_OPTIONS.map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => handleSelectContrast(opt)}
+                          className={`px-3 py-2 rounded-xl text-xs font-medium border transition-all ${
+                            sheet.contrastLevel === opt
+                              ? 'border-[#2E1A1F] bg-[#2E1A1F] text-[#FFFBF5] shadow-xs'
+                              : 'border-foreground/15 bg-[#FFFBF5] text-foreground/80 hover:border-foreground/35'
+                          }`}
+                        >
+                          {opt.replace(' Contrast', '')}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
             </section>
 
-            {/* CARD 2: Tap-to-Sample Personal Color DNA (Zero Text Inputs!) */}
+            {/* CARD 2: Tap-to-Sample Personal Color DNA (works across all 3 photos, even before typing!) */}
             <section className="rounded-2xl bg-white border border-foreground/10 p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -913,21 +1093,46 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                     3 · Personal Color DNA
                   </div>
                   <p className="text-xs text-foreground/70 mt-0.5">
-                    Upload a client photo and click 5 spots to auto-sample, or click any circle to
-                    pick a color.
+                    Click any of the client&apos;s 3 photos to sample skin, hair, eyes (use Close-Up
+                    for iris!), and lip flush.
                   </p>
                 </div>
                 <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#8B1538] text-[#8B1538] text-xs font-semibold tracking-wider uppercase cursor-pointer hover:bg-[#8B1538] hover:text-white transition-colors">
                   <Pipette aria-hidden="true" className="w-3.5 h-3.5" />
-                  {photoUrl ? 'Swap Photo' : 'Upload Client Photo'}
+                  {clientPhotos.length > 0 ? 'Add / Upload Photos' : 'Upload 1–3 Photos'}
                   <input
                     type="file"
                     accept="image/*"
-                    onChange={handlePhotoUpload}
+                    multiple
+                    onChange={handleUploadPhotos}
                     className="hidden"
                   />
                 </label>
               </div>
+
+              {clientPhotos.length > 1 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {clientPhotos.map((p, idx) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setActivePhotoIndex(idx)}
+                      className={`inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-xl border text-xs transition-all ${
+                        idx === activePhotoIndex
+                          ? 'border-[#8B1538] bg-[#FFF5F0] text-[#8B1538] font-semibold'
+                          : 'border-foreground/12 bg-[#FFFBF5] text-foreground/75 hover:border-foreground/30'
+                      }`}
+                    >
+                      <img
+                        src={p.url}
+                        alt={p.label}
+                        className="w-6 h-6 rounded-lg object-cover object-top"
+                      />
+                      <span>{p.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
 
               <div className={photoUrl ? 'grid lg:grid-cols-12 gap-5 items-start' : ''}>
                 {photoUrl && (
@@ -990,6 +1195,28 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
               </div>
             </section>
 
+            {/* CARD 3–5: Season-Specific Palette Picks & Guidance (unlocked only after typing!) */}
+            {!season || !sisterSeason ? (
+              <section className="rounded-2xl bg-white/80 border border-dashed border-foreground/20 p-8 text-center space-y-3">
+                <div className="text-xs font-semibold uppercase tracking-[0.18em] text-[#B45309]">
+                  Awaiting Color Type Assignment
+                </div>
+                <p className="text-sm text-foreground/75 max-w-md mx-auto">
+                  Select a Color Type above — or analyze all 3 headshots privately in{' '}
+                  <strong>Color Demos</strong> first — to unlock Power 5 picks, Anchor Neutrals,
+                  Closet Guidance, and Color Profile export.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTab('drape')}
+                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#2E1A1F] text-[#FFFBF5] text-xs font-semibold uppercase tracking-wider hover:bg-[#42252C] transition-colors"
+                >
+                  <Sparkles aria-hidden="true" className="w-3.5 h-3.5 text-[#FFB84D]" />
+                  Open Color Demos
+                </button>
+              </section>
+            ) : (
+              <>
             {/* CARD 3: Click-to-Select Swatches (Power 5, Anchor Neutrals, Sister Borrows) */}
             <section className="rounded-2xl bg-white border border-foreground/10 p-6 space-y-6">
               <div>
@@ -1301,35 +1528,94 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                 </div>
               )}
             </div>
+              </>
+            )}
           </div>
         )}
 
-        {/* TAB 2: LIVE DOSSIER PREVIEW */}
-        {tab === 'dossier' && <PersonalizedDossier data={sheet} />}
+        {/* TAB 2: LIVE COLOR PROFILE PREVIEW */}
+        {tab === 'dossier' &&
+          (season ? (
+            <PersonalizedDossier data={sheet} />
+          ) : (
+            <div className="rounded-3xl bg-white border border-foreground/12 p-12 text-center max-w-xl mx-auto space-y-4">
+              <div className="text-xs font-semibold uppercase tracking-[0.2em] text-[#B45309]">
+                Not Yet Typed
+              </div>
+              <h2 className="text-3xl text-foreground" style={{ fontWeight: 500 }}>
+                Assign a Color Type First
+              </h2>
+              <p className="text-sm text-foreground/75">
+                Once you finish your private color demos and assign a season, the client&apos;s
+                printable Personal Color Profile will generate here automatically.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setTab('drape')}
+                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#2E1A1F] text-[#FFFBF5] text-xs font-semibold uppercase tracking-wider hover:bg-[#42252C]"
+                >
+                  <Sparkles aria-hidden="true" className="w-3.5 h-3.5 text-[#FFB84D]" />
+                  Go to Color Demos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('build')}
+                  className="px-5 py-2.5 rounded-xl border border-foreground/20 text-xs font-semibold uppercase tracking-wider text-foreground hover:border-[#8B1538]"
+                >
+                  Choose in Build Profile
+                </button>
+              </div>
+            </div>
+          ))}
 
         {/* TAB 3: LIVE PHONE CARD PREVIEW */}
-        {tab === 'phone' && (
-          <div className="flex flex-col items-center gap-6 py-4">
-            <PhoneSwatchCardPreview data={sheet} />
-            <button
-              type="button"
-              disabled={exportingPng}
-              onClick={handleDownloadPhoneCard}
-              className="inline-flex items-center gap-2 px-7 py-4 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white text-sm font-semibold tracking-wider uppercase shadow-xl transition-all disabled:opacity-50"
-            >
-              <Download aria-hidden="true" className="w-4 h-4" />
-              {exportingPng
-                ? 'Rendering 1080×1920 PNG...'
-                : 'Download 1080×1920 Pocket Swatch Card PNG'}
-            </button>
-          </div>
-        )}
+        {tab === 'phone' &&
+          (season ? (
+            <div className="flex flex-col items-center gap-6 py-4">
+              <PhoneSwatchCardPreview data={sheet} />
+              <button
+                type="button"
+                disabled={exportingPng}
+                onClick={handleDownloadPhoneCard}
+                className="inline-flex items-center gap-2 px-7 py-4 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white text-sm font-semibold tracking-wider uppercase shadow-xl transition-all disabled:opacity-50"
+              >
+                <Download aria-hidden="true" className="w-4 h-4" />
+                {exportingPng
+                  ? 'Rendering 1080×1920 PNG...'
+                  : 'Download 1080×1920 Pocket Swatch Card PNG'}
+              </button>
+            </div>
+          ) : (
+            <div className="rounded-3xl bg-white border border-foreground/12 p-12 text-center max-w-xl mx-auto space-y-4">
+              <div className="text-xs font-semibold uppercase tracking-[0.2em] text-[#B45309]">
+                Not Yet Typed
+              </div>
+              <h2 className="text-3xl text-foreground" style={{ fontWeight: 500 }}>
+                Assign a Color Type First
+              </h2>
+              <p className="text-sm text-foreground/75">
+                Assign a season in Color Demos or Build Profile to preview and export this
+                client&apos;s 9:16 Phone Swatch Card.
+              </p>
+              <button
+                type="button"
+                onClick={() => setTab('drape')}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#2E1A1F] text-[#FFFBF5] text-xs font-semibold uppercase tracking-wider hover:bg-[#42252C]"
+              >
+                <Sparkles aria-hidden="true" className="w-3.5 h-3.5 text-[#FFB84D]" />
+                Go to Color Demos
+              </button>
+            </div>
+          ))}
       </div>
 
-      {/* PRINT-ONLY DOSSIER */}
-      <div className="hidden print:block max-w-5xl mx-auto">
-        <PersonalizedDossier data={sheet} />
-      </div>
+      {/* PRINT-ONLY COLOR PROFILE */}
+      {season && (
+        <div className="hidden print:block max-w-5xl mx-auto">
+          <PersonalizedDossier data={sheet} />
+        </div>
+      )}
     </div>
   );
 }
