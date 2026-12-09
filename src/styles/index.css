@@ -36,6 +36,26 @@ select.appearance-none::-ms-expand {
   textarea {
     cursor: text;
   }
+
+  /* Restore normal system pointers inside the private /studio Sheet Builder */
+  [data-studio='true'],
+  [data-studio='true'] * {
+    cursor: auto;
+  }
+  [data-studio='true'] a,
+  [data-studio='true'] button,
+  [data-studio='true'] select,
+  [data-studio='true'] label {
+    cursor: pointer;
+  }
+  [data-studio='true'] input[type='text'],
+  [data-studio='true'] input[type='password'],
+  [data-studio='true'] textarea {
+    cursor: text;
+  }
+  [data-studio='true'] canvas {
+    cursor: crosshair;
+  }
 }
 
 /* Respect reduced-motion preference for smooth scrolling */
@@ -72,4 +92,17 @@ select.appearance-none::-ms-expand {
 ::-moz-selection {
   background-color: var(--coral);
   color: #ffffff;
+}
+
+/* Preserve exact swatch & header colors when exporting Dossier to PDF via Print */
+@media print {
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    cursor: auto !important;
+  }
+
+  @page {
+    margin: 0.45in;
+  }
 }

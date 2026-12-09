@@ -28,6 +28,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Build
+        env:
+          VITE_BOOKING_API_URL: https://wakerobin-booking-api.theperipetycompany.workers.dev
+          VITE_STUDIO_PASSCODE: ${{ secrets.VITE_STUDIO_PASSCODE }}
         run: npm run build
       - name: Setup Pages
         uses: actions/configure-pages@v5

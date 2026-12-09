@@ -1,225 +1,529 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Send, Calendar, Sparkles, ChevronDown } from 'lucide-react';
+import {
+  AlertCircle,
+  Calendar,
+  Camera,
+  Check,
+  Clock,
+  CreditCard,
+  FileText,
+  Lock,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  DEFAULT_AVAILABILITY,
+  formatDisplayDate,
+  formatTime24To12,
+  getTimezoneShortLabel,
+  type AvailabilityConfig,
+  type NaturalHairStatus,
+  type ReservedSlot,
+} from '@/data/booking';
+import {
+  createBookingCheckout,
+  fetchPublicAvailability,
+  isLiveBookingApiEnabled,
+  verifyStripeCheckoutSession,
+} from '@/app/utils/bookingApi';
+import { BookingCalendar } from '@/app/components/BookingCalendar';
 
-const services = [
-  { name: 'Color Analysis', duration: '90 min', price: '$350' },
-  { name: 'Makeup Consultation', duration: '60 min', price: '$250' },
-  { name: 'Style Consultation', duration: '120 min', price: '$450' },
-  { name: 'Complete Transformation', duration: '180 min', price: '$750' },
-];
+const HEADSHOT_SLOTS = [
+  {
+    id: 0,
+    title: '1 · Natural Daylight',
+    hint: 'Facing a window, bare skin, hair down',
+  },
+  {
+    id: 1,
+    title: '2 · Hair Pulled Back',
+    hint: 'Hair off face so jawline & ears show',
+  },
+  {
+    id: 2,
+    title: '3 · Close-Up Features',
+    hint: 'Closer view of your eyes & features',
+  },
+] as const;
 
-const timeSlots = [
-  '9:00 AM', '10:00 AM', '11:00 AM', '12:00 PM',
-  '1:00 PM', '2:00 PM', '3:00 PM', '4:00 PM', '5:00 PM',
-];
+const MIN_HEADSHOT_PX = 600;
+const MAX_HEADSHOT_BYTES = 15 * 1024 * 1024; // 15 MB per photo
 
-function getLocalTodayString(): string {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+interface HeadshotUpload {
+  file: File;
+  previewUrl: string;
+  width: number | null;
+  height: number | null;
+  lowRes: boolean;
 }
 
-interface ConnectProps {
-  selectedService?: string;
+interface ConfirmedBookingSummary {
+  date: string;
+  time: string;
+  timezone: string;
+  clientName?: string;
+  mode: 'live' | 'preview';
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function readImageDimensions(url: string): Promise<{ width: number; height: number } | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
 }
 
 const inputBaseClass =
-  'w-full px-6 py-4 bg-white/90 backdrop-blur-sm rounded-2xl border-2 border-[#2E1A1F]/12 text-foreground placeholder:text-foreground/55 focus:border-[#8B1538] focus-visible:ring-2 focus-visible:ring-[#8B1538]/30 transition-all duration-300 outline-none';
+  'w-full px-5 py-3.5 bg-white/90 backdrop-blur-sm rounded-2xl border-2 border-[#2E1A1F]/12 text-foreground placeholder:text-foreground/50 focus:border-[#8B1538] focus-visible:ring-2 focus-visible:ring-[#8B1538]/30 transition-all duration-300 outline-none';
 
-export function Connect({ selectedService = '' }: ConnectProps) {
-  const [activeTab, setActiveTab] = useState<'message' | 'booking'>('booking');
-  const [submittedType, setSubmittedType] = useState<'message' | 'booking' | null>(null);
+const fieldLabelClass =
+  'block text-[11px] font-medium uppercase tracking-[0.16em] text-foreground/70 mb-1.5 pl-1';
+
+export function Connect() {
+  const [activeTab, setActiveTab] = useState<'booking' | 'message'>('booking');
+  const [submittedType, setSubmittedType] = useState<'booking' | 'message' | null>(null);
+  const [confirmedBooking, setConfirmedBooking] = useState<ConfirmedBookingSummary | null>(null);
+  const [checkoutBanner, setCheckoutBanner] = useState<string | null>(null);
   const resetTimerRef = useRef<number | null>(null);
 
-  // Contact form state
+  // Live or local-preview studio availability
+  const [availabilityConfig, setAvailabilityConfig] =
+    useState<AvailabilityConfig>(DEFAULT_AVAILABILITY);
+  const [reservedSlots, setReservedSlots] = useState<ReservedSlot[]>([]);
+  const [loadingAvailability, setLoadingAvailability] = useState(true);
+
   const [contactData, setContactData] = useState({
     name: '',
     email: '',
     message: '',
   });
 
-  // Booking form state
   const [bookingData, setBookingData] = useState({
     name: '',
     email: '',
     phone: '',
-    service: selectedService,
     date: '',
     time: '',
+    naturalHairStatus: '' as '' | NaturalHairStatus,
+    naturalHairDetail: '',
     notes: '',
   });
 
-  const [focusedField, setFocusedField] = useState<string | null>(null);
+  const [headshots, setHeadshots] = useState<
+    [HeadshotUpload | null, HeadshotUpload | null, HeadshotUpload | null]
+  >([null, null, null]);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [draggingSlot, setDraggingSlot] = useState<number | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const headshotsRef = useRef(headshots);
+  headshotsRef.current = headshots;
+
+  const refreshAvailability = useCallback(async () => {
+    try {
+      const res = await fetchPublicAvailability();
+      setAvailabilityConfig(res.config);
+      setReservedSlots(res.reservedSlots);
+    } catch {
+      // Fallback safely to default schedule if API is momentarily unreachable
+    } finally {
+      setLoadingAvailability(false);
+    }
+  }, []);
 
   useEffect(() => {
-    if (selectedService) {
-      setActiveTab('booking');
-      setBookingData((prev) => ({ ...prev, service: selectedService }));
+    void refreshAvailability();
+
+    // Sync availability immediately if Chiara edits hours in another /studio tab
+    const onFocus = () => void refreshAvailability();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [refreshAvailability]);
+
+  // Handle return from Stripe Checkout (?booking=success&session_id=... or ?booking=cancelled)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const status = params.get('booking');
+    const sessionId = params.get('session_id');
+    if (!status) return;
+
+    if (status === 'cancelled') {
+      setCheckoutBanner(
+        'Your Stripe payment was cancelled — your selected time slot has been released. You can pick another time whenever you are ready.',
+      );
+    } else if (status === 'success' && sessionId) {
+      void verifyStripeCheckoutSession(sessionId).then((verified) => {
+        if (verified && verified.status === 'paid') {
+          setConfirmedBooking({
+            date: verified.date ?? '',
+            time: verified.time ?? '',
+            timezone: verified.timezone ?? availabilityConfig.timezone,
+            clientName: verified.clientName,
+            mode: 'live',
+          });
+          setSubmittedType('booking');
+          void refreshAvailability();
+        }
+      });
     }
-  }, [selectedService]);
+
+    // Clean query params while preserving hash
+    const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+    window.history.replaceState(null, '', cleanUrl);
+  }, [availabilityConfig.timezone, refreshAvailability]);
 
   useEffect(() => {
     return () => {
       if (resetTimerRef.current !== null) {
         window.clearTimeout(resetTimerRef.current);
       }
+      headshotsRef.current.forEach((h) => {
+        if (h) URL.revokeObjectURL(h.previewUrl);
+      });
     };
   }, []);
 
-  const scheduleReset = (clearFn: () => void) => {
-    if (resetTimerRef.current !== null) {
-      window.clearTimeout(resetTimerRef.current);
-    }
-    resetTimerRef.current = window.setTimeout(() => {
-      setSubmittedType(null);
-      clearFn();
-      resetTimerRef.current = null;
-    }, 4000);
+  const clearHeadshots = () => {
+    setHeadshots((prev) => {
+      prev.forEach((h) => {
+        if (h) URL.revokeObjectURL(h.previewUrl);
+      });
+      return [null, null, null];
+    });
+    setFormError(null);
   };
+
+  const assignFilesToSlots = async (startSlot: number, files: FileList | File[]) => {
+    const fileArr = Array.from(files);
+    if (fileArr.length === 0) return;
+    setFormError(null);
+
+    const validated: Array<{ slot: number; upload: HeadshotUpload }> = [];
+    const currentSlots = [...headshotsRef.current];
+
+    for (let i = 0; i < fileArr.length; i++) {
+      const file = fileArr[i];
+      const isHeic = /\.(heic|heif)$/i.test(file.name);
+      if (!file.type.startsWith('image/') && !isHeic) {
+        setFormError(
+          `"${file.name}" is not a supported image file. Please upload JPG, PNG, WebP, or HEIC photos.`,
+        );
+        continue;
+      }
+      if (file.size > MAX_HEADSHOT_BYTES) {
+        setFormError(
+          `"${file.name}" exceeds 15 MB. Please upload a smaller high-resolution photo.`,
+        );
+        continue;
+      }
+
+      const targetSlot = i === 0 ? startSlot : currentSlots.findIndex((s) => s === null);
+      if (targetSlot === -1) break;
+
+      const previewUrl = URL.createObjectURL(file);
+      const dims = await readImageDimensions(previewUrl);
+      const lowRes = dims
+        ? Math.min(dims.width, dims.height) < MIN_HEADSHOT_PX
+        : file.size < 150 * 1024;
+
+      const upload: HeadshotUpload = {
+        file,
+        previewUrl,
+        width: dims?.width ?? null,
+        height: dims?.height ?? null,
+        lowRes,
+      };
+      currentSlots[targetSlot] = upload;
+      validated.push({ slot: targetSlot, upload });
+    }
+
+    if (validated.length > 0) {
+      setHeadshots((prev) => {
+        const next: [HeadshotUpload | null, HeadshotUpload | null, HeadshotUpload | null] = [
+          ...prev,
+        ];
+        for (const { slot, upload } of validated) {
+          if (next[slot]) URL.revokeObjectURL(next[slot]!.previewUrl);
+          next[slot] = upload;
+        }
+        return next;
+      });
+    }
+  };
+
+  const removeHeadshot = (slotIndex: number) => {
+    setFormError(null);
+    setHeadshots((prev) => {
+      const next: [HeadshotUpload | null, HeadshotUpload | null, HeadshotUpload | null] = [
+        ...prev,
+      ];
+      if (next[slotIndex]) {
+        URL.revokeObjectURL(next[slotIndex]!.previewUrl);
+        next[slotIndex] = null;
+      }
+      return next;
+    });
+  };
+
+  const uploadedCount = headshots.filter(Boolean).length;
+  const hasLowRes = headshots.some((h) => h?.lowRes);
+  const tzShort = getTimezoneShortLabel(availabilityConfig.timezone);
+  const liveApiEnabled = isLiveBookingApiEnabled();
 
   const handleContactSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setSubmittedType('message');
-    scheduleReset(() => setContactData({ name: '', email: '', message: '' }));
+    if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
+    resetTimerRef.current = window.setTimeout(() => {
+      setSubmittedType(null);
+      setContactData({ name: '', email: '', message: '' });
+      resetTimerRef.current = null;
+    }, 4500);
   };
 
-  const handleBookingSubmit = (e: React.FormEvent) => {
+  const handleBookingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmittedType('booking');
-    scheduleReset(() =>
-      setBookingData({ name: '', email: '', phone: '', service: '', date: '', time: '', notes: '' }),
-    );
+    setCheckoutBanner(null);
+
+    if (!bookingData.date || !bookingData.time) {
+      setFormError('Please select an available date and time slot on the calendar above.');
+      return;
+    }
+
+    if (uploadedCount < 3) {
+      setFormError(
+        `Please upload all 3 natural-light headshot photos (${uploadedCount} of 3 uploaded).`,
+      );
+      return;
+    }
+
+    if (hasLowRes) {
+      setFormError(
+        `One or more photos are under ${MIN_HEADSHOT_PX}px. Please swap any flagged photo with an original high-resolution camera photo.`,
+      );
+      return;
+    }
+
+    if (!bookingData.naturalHairStatus) {
+      setFormError('Please let Chiara know whether the hair in your photos is your natural color.');
+      return;
+    }
+
+    if (bookingData.naturalHairStatus === 'colored' && !bookingData.naturalHairDetail.trim()) {
+      setFormError('Please briefly describe your natural hair color so Chiara has full context.');
+      return;
+    }
+
+    setFormError(null);
+    setSubmitting(true);
+
+    try {
+      const result = await createBookingCheckout({
+        name: bookingData.name.trim(),
+        email: bookingData.email.trim(),
+        phone: bookingData.phone.trim(),
+        date: bookingData.date,
+        time: bookingData.time,
+        timezone: availabilityConfig.timezone,
+        naturalHairStatus: bookingData.naturalHairStatus,
+        naturalHairDetail: bookingData.naturalHairDetail.trim(),
+        notes: bookingData.notes.trim(),
+        headshots: [headshots[0]!.file, headshots[1]!.file, headshots[2]!.file],
+      });
+
+      if (result.mode === 'live' && result.checkoutUrl) {
+        window.location.href = result.checkoutUrl;
+        return;
+      }
+
+      // Preview mode completed locally — show verified confirmation card & lock slot
+      setConfirmedBooking({
+        date: result.booking.date,
+        time: result.booking.time,
+        timezone: result.booking.timezone,
+        clientName: result.booking.clientName,
+        mode: 'preview',
+      });
+      setSubmittedType('booking');
+      setBookingData({
+        name: '',
+        email: '',
+        phone: '',
+        date: '',
+        time: '',
+        naturalHairStatus: '',
+        naturalHairDetail: '',
+        notes: '',
+      });
+      clearHeadshots();
+      void refreshAvailability();
+      document.getElementById('book')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'Could not start checkout right now. Please try again or email hello@wakerobinbeauty.com.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleContactChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    setContactData({
-      ...contactData,
-      [e.target.name]: e.target.value,
-    });
+    setContactData({ ...contactData, [e.target.name]: e.target.value });
   };
 
   const handleBookingChange = (
-    e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>,
+    e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
   ) => {
-    setBookingData({
-      ...bookingData,
-      [e.target.name]: e.target.value,
-    });
+    setBookingData({ ...bookingData, [e.target.name]: e.target.value });
   };
-
-  const minDate = getLocalTodayString();
 
   return (
     <section
-      id="connect"
-      className="relative min-h-screen flex items-center justify-center py-32 px-4 overflow-hidden"
+      id="book"
+      className="relative py-28 sm:py-36 px-4 overflow-hidden"
       style={{
         background: 'linear-gradient(135deg, #FFFBF5 0%, #FFF5F0 50%, #FFFBF5 100%)',
       }}
     >
-      {/* Decorative elements */}
+      {/* Decorative ambient glows */}
       <div aria-hidden="true" className="absolute inset-0 pointer-events-none">
         <motion.div
           className="absolute top-1/4 left-1/4 w-[28rem] h-[28rem] rounded-full"
           style={{
-            background: 'radial-gradient(circle, rgba(255, 107, 107, 0.2) 0%, rgba(255, 107, 107, 0) 70%)',
+            background: 'radial-gradient(circle, rgba(255, 107, 107, 0.18) 0%, rgba(255, 107, 107, 0) 70%)',
           }}
-          animate={{
-            scale: [1, 1.2, 1],
-            x: [0, 50, 0],
-            y: [0, -30, 0],
-          }}
+          animate={{ scale: [1, 1.2, 1], x: [0, 40, 0], y: [0, -24, 0] }}
           transition={{ duration: 15, repeat: Infinity }}
         />
         <motion.div
           className="absolute bottom-1/4 right-1/4 w-[28rem] h-[28rem] rounded-full"
           style={{
-            background: 'radial-gradient(circle, rgba(255, 184, 77, 0.22) 0%, rgba(255, 184, 77, 0) 70%)',
+            background: 'radial-gradient(circle, rgba(255, 184, 77, 0.2) 0%, rgba(255, 184, 77, 0) 70%)',
           }}
-          animate={{
-            scale: [1, 1.3, 1],
-            x: [0, -50, 0],
-            y: [0, 30, 0],
-          }}
+          animate={{ scale: [1, 1.25, 1], x: [0, -40, 0], y: [0, 24, 0] }}
           transition={{ duration: 12, repeat: Infinity }}
         />
       </div>
 
-      <div className="relative z-10 max-w-5xl mx-auto w-full">
+      <div className="relative z-10 max-w-4xl mx-auto w-full">
         <motion.div
-          initial={{ opacity: 0, y: 50 }}
+          initial={{ opacity: 0, y: 36 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, amount: 0.2 }}
-          transition={{ duration: 1 }}
-          className="text-center mb-16"
+          transition={{ duration: 0.9 }}
+          className="text-center mb-12"
         >
-          <div className="text-sm font-medium tracking-widest uppercase text-[#C83E4D] mb-6">
-            Let's Connect
+          <div className="text-sm font-medium tracking-widest uppercase text-[#C83E4D] mb-5">
+            Book Now
           </div>
           <h2
-            className="text-6xl md:text-8xl mb-8 text-foreground"
+            className="text-5xl md:text-7xl mb-6 text-foreground"
             style={{ fontWeight: 500, letterSpacing: '0.01em' }}
           >
-            Begin Your
-            <br />
+            Reserve Your{' '}
             <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#C83E4D] via-[#B8286B] to-[#B45309]">
-              Transformation
+              Color Analysis
             </span>
           </h2>
           <p
             className="text-xl text-foreground/80 max-w-2xl mx-auto italic"
             style={{ fontWeight: 400, fontFamily: 'Cormorant Garamond, serif' }}
           >
-            Every journey starts with a conversation. Book your session or send me a message.
+            Choose an open time, upload your 3 daylight headshots, and complete checkout to lock in
+            your 1-hour session.
           </p>
         </motion.div>
 
+        {/* Single-offering summary card */}
+        <div className="max-w-3xl mx-auto mb-10 rounded-2xl border border-[#2E1A1F]/12 bg-white/80 backdrop-blur-sm px-6 py-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div>
+            <div className="text-xs font-medium tracking-[0.18em] uppercase text-[#C83E4D] mb-1">
+              Analysis Details
+            </div>
+            <div className="text-2xl text-foreground display-text font-semibold">
+              Personal Color Analysis
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-foreground/75">
+              <span className="inline-flex items-center gap-1.5">
+                <Clock aria-hidden="true" className="w-4 h-4 text-[#B45309]" />
+                60 Minutes (Virtual)
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <FileText aria-hidden="true" className="w-4 h-4 text-[#006D77]" />
+                Personal Color Profile
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Camera aria-hidden="true" className="w-4 h-4 text-[#8B1538]" />
+                3 Daylight Headshots Required
+              </span>
+            </div>
+          </div>
+          <div className="sm:text-right shrink-0">
+            <div className="text-3xl font-semibold text-[#8B1538] display-text">$100</div>
+            <div className="text-xs uppercase tracking-wider text-foreground/65">Paid at Booking</div>
+          </div>
+        </div>
+
         {/* Tab Switcher */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ delay: 0.2, duration: 0.8 }}
-          className="flex justify-center mb-12"
-        >
+        <div className="flex justify-center mb-10">
           <div
             role="tablist"
-            aria-label="Contact options"
-            className="inline-flex gap-2 p-2 rounded-full bg-white/85 backdrop-blur-sm border border-[#2E1A1F]/10 shadow-lg"
+            aria-label="Booking or general inquiry"
+            className="inline-flex gap-1.5 p-1.5 rounded-xl bg-white/85 backdrop-blur-sm border border-[#2E1A1F]/12 shadow-sm"
           >
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === 'booking'}
               onClick={() => setActiveTab('booking')}
-              className={`px-6 sm:px-8 py-3 rounded-full text-xs sm:text-sm font-medium tracking-wider uppercase transition-all duration-300 focus-visible:outline-2 focus-visible:outline-[#8B1538] ${
+              className={`px-6 py-2.5 rounded-lg text-xs sm:text-sm font-medium tracking-wider uppercase transition-all duration-300 focus-visible:outline-2 focus-visible:outline-[#8B1538] ${
                 activeTab === 'booking'
-                  ? 'bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] text-white shadow-lg'
+                  ? 'bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] text-white shadow-md'
                   : 'text-foreground/80 hover:text-foreground'
               }`}
             >
               <Calendar aria-hidden="true" className="inline-block w-4 h-4 mr-2" />
-              Book a Session
+              Book Now
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === 'message'}
               onClick={() => setActiveTab('message')}
-              className={`px-6 sm:px-8 py-3 rounded-full text-xs sm:text-sm font-medium tracking-wider uppercase transition-all duration-300 focus-visible:outline-2 focus-visible:outline-[#8B1538] ${
+              className={`px-6 py-2.5 rounded-lg text-xs sm:text-sm font-medium tracking-wider uppercase transition-all duration-300 focus-visible:outline-2 focus-visible:outline-[#8B1538] ${
                 activeTab === 'message'
-                  ? 'bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] text-white shadow-lg'
+                  ? 'bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] text-white shadow-md'
                   : 'text-foreground/80 hover:text-foreground'
               }`}
             >
               <Send aria-hidden="true" className="inline-block w-4 h-4 mr-2" />
-              Send Message
+              Ask a Question
             </button>
           </div>
-        </motion.div>
+        </div>
+
+        {checkoutBanner && (
+          <div
+            role="status"
+            className="max-w-3xl mx-auto mb-6 rounded-2xl bg-[#FFF5F0] border border-[#C83E4D]/30 px-5 py-4 text-sm text-[#8B1538] flex items-start gap-2.5"
+          >
+            <AlertCircle aria-hidden="true" className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{checkoutBanner}</span>
+          </div>
+        )}
 
         {/* Forms */}
         <AnimatePresence mode="wait">
@@ -227,255 +531,481 @@ export function Connect({ selectedService = '' }: ConnectProps) {
             <motion.div
               key={activeTab}
               role="tabpanel"
-              initial={{ opacity: 0, x: activeTab === 'booking' ? -50 : 50 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: activeTab === 'booking' ? 50 : -50 }}
-              transition={{ duration: 0.3 }}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -12 }}
+              transition={{ duration: 0.25 }}
             >
               {activeTab === 'booking' ? (
-                // Booking Form
                 <form onSubmit={handleBookingSubmit} className="space-y-6 max-w-3xl mx-auto">
-                  <div className="grid md:grid-cols-2 gap-6">
-                    {/* Name */}
-                    <div className="relative">
-                      <label htmlFor="booking-name" className="sr-only">
-                        Your Name
-                      </label>
-                      <input
-                        id="booking-name"
-                        type="text"
-                        name="name"
-                        autoComplete="name"
-                        required
-                        value={bookingData.name}
-                        onChange={handleBookingChange}
-                        onFocus={() => setFocusedField('booking-name')}
-                        onBlur={() => setFocusedField(null)}
-                        className={inputBaseClass}
-                        placeholder="Your Name"
-                      />
-                      {focusedField === 'booking-name' && (
-                        <motion.div
-                          layoutId="booking-focus"
-                          className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#8B1538]/15 to-[#C83E4D]/15 -z-10"
-                          initial={{ opacity: 0 }}
-                          animate={{ opacity: 1 }}
-                          exit={{ opacity: 0 }}
-                        />
-                      )}
-                    </div>
+                  {/* STEP 1: Interactive Availability Calendar + Time Slot Picker */}
+                  <BookingCalendar
+                    config={availabilityConfig}
+                    reservedSlots={reservedSlots}
+                    selectedDate={bookingData.date}
+                    selectedTime={bookingData.time}
+                    onSelectDate={(date) => {
+                      setBookingData((prev) => ({ ...prev, date }));
+                      setFormError(null);
+                    }}
+                    onSelectTime={(time) => {
+                      setBookingData((prev) => ({ ...prev, time }));
+                      setFormError(null);
+                    }}
+                    loading={loadingAvailability}
+                  />
 
-                    {/* Email */}
-                    <div className="relative">
-                      <label htmlFor="booking-email" className="sr-only">
-                        Email Address
-                      </label>
-                      <input
-                        id="booking-email"
-                        type="email"
-                        name="email"
-                        autoComplete="email"
-                        required
-                        value={bookingData.email}
-                        onChange={handleBookingChange}
-                        onFocus={() => setFocusedField('booking-email')}
-                        onBlur={() => setFocusedField(null)}
-                        className={inputBaseClass}
-                        placeholder="Email Address"
-                      />
-                      {focusedField === 'booking-email' && (
-                        <motion.div
-                          layoutId="booking-focus"
-                          className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#8B1538]/15 to-[#C83E4D]/15 -z-10"
-                          initial={{ opacity: 0 }}
-                          animate={{ opacity: 1 }}
-                          exit={{ opacity: 0 }}
-                        />
-                      )}
-                    </div>
+                  {/* STEP 2: Client Contact Details + 3 Headshot Photos */}
+                  <div className="rounded-2xl bg-white/90 backdrop-blur-sm border-2 border-[#2E1A1F]/12 p-5 sm:p-6 space-y-5">
+                    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-foreground/10">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#8B1538]">
+                          <Camera aria-hidden="true" className="w-3.5 h-3.5" />
+                          Step 2 · Your Details &amp; 3 Headshot Photos
+                        </div>
+                        <p className="text-xs text-foreground/70 mt-0.5">
+                          Used for your color analysis and personalized demos during our session.
+                        </p>
+                      </div>
 
-                    {/* Phone */}
-                    <div className="relative">
-                      <label htmlFor="booking-phone" className="sr-only">
-                        Phone Number
-                      </label>
-                      <input
-                        id="booking-phone"
-                        type="tel"
-                        name="phone"
-                        autoComplete="tel"
-                        required
-                        value={bookingData.phone}
-                        onChange={handleBookingChange}
-                        onFocus={() => setFocusedField('booking-phone')}
-                        onBlur={() => setFocusedField(null)}
-                        className={inputBaseClass}
-                        placeholder="Phone Number"
-                      />
-                      {focusedField === 'booking-phone' && (
-                        <motion.div
-                          layoutId="booking-focus"
-                          className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#8B1538]/15 to-[#C83E4D]/15 -z-10"
-                          initial={{ opacity: 0 }}
-                          animate={{ opacity: 1 }}
-                          exit={{ opacity: 0 }}
-                        />
-                      )}
-                    </div>
-
-                    {/* Service */}
-                    <div className="relative">
-                      <label htmlFor="booking-service" className="sr-only">
-                        Select a Service
-                      </label>
-                      <select
-                        id="booking-service"
-                        name="service"
-                        required
-                        value={bookingData.service}
-                        onChange={handleBookingChange}
-                        onFocus={() => setFocusedField('booking-service')}
-                        onBlur={() => setFocusedField(null)}
-                        className={`${inputBaseClass} pr-12 appearance-none ${
-                          bookingData.service ? 'text-foreground' : 'text-foreground/60'
+                      <span
+                        className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${
+                          uploadedCount === 3 && !hasLowRes
+                            ? 'bg-[#006D77]/12 text-[#006D77]'
+                            : 'bg-[#2E1A1F]/8 text-foreground/75'
                         }`}
                       >
-                        <option value="">Select a Service</option>
-                        {services.map((service) => (
-                          <option key={service.name} value={service.name} className="text-foreground">
-                            {service.name} — {service.duration} — {service.price}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown
-                        aria-hidden="true"
-                        className="w-5 h-5 text-foreground/60 pointer-events-none absolute right-5 top-1/2 -translate-y-1/2"
-                      />
-                      {focusedField === 'booking-service' && (
-                        <motion.div
-                          layoutId="booking-focus"
-                          className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#8B1538]/15 to-[#C83E4D]/15 -z-10"
-                          initial={{ opacity: 0 }}
-                          animate={{ opacity: 1 }}
-                          exit={{ opacity: 0 }}
+                        {uploadedCount === 3 && !hasLowRes && (
+                          <Check aria-hidden="true" className="w-3.5 h-3.5" />
+                        )}
+                        {uploadedCount} / 3 Photos
+                      </span>
+                    </div>
+
+                    {/* Contact Info */}
+                    <div className="grid md:grid-cols-3 gap-4">
+                      <div>
+                        <label htmlFor="booking-name" className={fieldLabelClass}>
+                          Your Name
+                        </label>
+                        <input
+                          id="booking-name"
+                          type="text"
+                          name="name"
+                          autoComplete="name"
+                          required
+                          value={bookingData.name}
+                          onChange={handleBookingChange}
+                          className={inputBaseClass}
+                          placeholder="Claire Bennett"
                         />
+                      </div>
+
+                      <div>
+                        <label htmlFor="booking-email" className={fieldLabelClass}>
+                          Email Address
+                        </label>
+                        <input
+                          id="booking-email"
+                          type="email"
+                          name="email"
+                          autoComplete="email"
+                          required
+                          value={bookingData.email}
+                          onChange={handleBookingChange}
+                          className={inputBaseClass}
+                          placeholder="you@example.com"
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor="booking-phone" className={fieldLabelClass}>
+                          Phone Number
+                        </label>
+                        <input
+                          id="booking-phone"
+                          type="tel"
+                          name="phone"
+                          autoComplete="tel"
+                          required
+                          value={bookingData.phone}
+                          onChange={handleBookingChange}
+                          className={inputBaseClass}
+                          placeholder="(555) 123-4567"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Compact Natural-Light Photo Guidelines */}
+                    <div className="rounded-xl bg-[#FFFBF5] border border-[#2E1A1F]/10 px-4 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-foreground/80">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-[#B45309]">
+                        <Sun aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+                        Tips:
+                      </span>
+                      <span>Indirect daylight</span>
+                      <span aria-hidden="true" className="text-foreground/30">·</span>
+                      <span>Bare skin, no filters</span>
+                      <span aria-hidden="true" className="text-foreground/30">·</span>
+                      <span>High-res original (min. {MIN_HEADSHOT_PX}px, up to 15 MB)</span>
+                    </div>
+
+                    {/* 3 Visual Dropzone Slots */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      {HEADSHOT_SLOTS.map((slot) => {
+                        const upload = headshots[slot.id];
+                        const isDragging = draggingSlot === slot.id;
+
+                        return (
+                          <div
+                            key={slot.id}
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              setDraggingSlot(slot.id);
+                            }}
+                            onDragLeave={() =>
+                              setDraggingSlot((cur) => (cur === slot.id ? null : cur))
+                            }
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              setDraggingSlot(null);
+                              if (e.dataTransfer.files?.length) {
+                                void assignFilesToSlots(slot.id, e.dataTransfer.files);
+                              }
+                            }}
+                            className={`relative rounded-xl overflow-hidden border-2 transition-all ${
+                              upload?.lowRes
+                                ? 'border-[#C83E4D] bg-[#FFF5F5]'
+                                : isDragging
+                                  ? 'border-[#8B1538] bg-[#FFF5F0] scale-[1.01]'
+                                  : upload
+                                    ? 'border-[#006D77]/40 bg-[#FFFBF5]'
+                                    : 'border-dashed border-[#2E1A1F]/20 bg-[#FFFBF5]/70 hover:border-[#8B1538]/55'
+                            }`}
+                          >
+                            {upload ? (
+                              <div className="flex flex-col h-full">
+                                <div className="relative aspect-[4/5] w-full bg-foreground/5 overflow-hidden">
+                                  {upload.width ? (
+                                    <img
+                                      src={upload.previewUrl}
+                                      alt={`${slot.title} preview`}
+                                      className="w-full h-full object-cover object-top"
+                                    />
+                                  ) : (
+                                    <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center text-xs text-foreground/70">
+                                      <Camera
+                                        aria-hidden="true"
+                                        className="w-7 h-7 mb-2 text-[#8B1538]"
+                                      />
+                                      <span className="font-medium truncate max-w-full">
+                                        {upload.file.name}
+                                      </span>
+                                      <span className="text-[11px] opacity-70 mt-0.5">
+                                        HEIC photo attached
+                                      </span>
+                                    </div>
+                                  )}
+
+                                  <span
+                                    className={`absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold backdrop-blur-sm ${
+                                      upload.lowRes
+                                        ? 'bg-[#C83E4D] text-white'
+                                        : 'bg-[#1F1A1D]/80 text-[#FFFBF5]'
+                                    }`}
+                                  >
+                                    {upload.lowRes ? (
+                                      <>
+                                        <AlertCircle aria-hidden="true" className="w-3 h-3" />
+                                        Low Res
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Check aria-hidden="true" className="w-3 h-3 text-[#2EC4B6]" />
+                                        High Res
+                                      </>
+                                    )}
+                                  </span>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => removeHeadshot(slot.id)}
+                                    aria-label={`Remove ${slot.title}`}
+                                    className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-[#1F1A1D]/80 hover:bg-[#8B1538] text-white flex items-center justify-center transition-colors"
+                                  >
+                                    <X aria-hidden="true" className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+
+                                <div className="p-3 flex items-center justify-between gap-2 text-left">
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-semibold text-foreground truncate">
+                                      {slot.title}
+                                    </div>
+                                    <div className="text-[11px] text-foreground/65 truncate">
+                                      {upload.width && upload.height
+                                        ? `${upload.width}×${upload.height} · `
+                                        : ''}
+                                      {formatFileSize(upload.file.size)}
+                                    </div>
+                                  </div>
+
+                                  <label className="cursor-hover shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[#8B1538] hover:underline cursor-pointer">
+                                    Swap
+                                    <input
+                                      type="file"
+                                      accept="image/*,.heic,.heif"
+                                      onChange={(e) => {
+                                        if (e.target.files?.length) {
+                                          void assignFilesToSlots(slot.id, e.target.files);
+                                        }
+                                        e.target.value = '';
+                                      }}
+                                      className="hidden"
+                                    />
+                                  </label>
+                                </div>
+                              </div>
+                            ) : (
+                              <label
+                                htmlFor={`booking-headshot-${slot.id}`}
+                                className="cursor-hover flex flex-col items-center justify-center text-center aspect-[4/4.6] sm:aspect-[4/5] p-5 cursor-pointer group"
+                              >
+                                <div className="w-11 h-11 rounded-full bg-[#8B1538]/10 text-[#8B1538] group-hover:bg-[#8B1538] group-hover:text-white flex items-center justify-center mb-3 transition-colors">
+                                  <Upload aria-hidden="true" className="w-5 h-5" />
+                                </div>
+                                <div className="text-xs font-semibold text-foreground mb-1">
+                                  {slot.title}
+                                </div>
+                                <div className="text-[11px] text-foreground/65 leading-snug mb-3">
+                                  {slot.hint}
+                                </div>
+                                <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#8B1538]">
+                                  Choose or Drop Photo
+                                </span>
+                                <input
+                                  id={`booking-headshot-${slot.id}`}
+                                  type="file"
+                                  accept="image/*,.heic,.heif"
+                                  multiple
+                                  onChange={(e) => {
+                                    if (e.target.files?.length) {
+                                      void assignFilesToSlots(slot.id, e.target.files);
+                                    }
+                                    e.target.value = '';
+                                  }}
+                                  className="hidden"
+                                />
+                              </label>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Natural Hair Color Question */}
+                    <div className="rounded-xl bg-[#FFFBF5] border border-[#2E1A1F]/10 p-4 space-y-3">
+                      <div>
+                        <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-foreground/75">
+                          Is the hair in your photos your natural hair color?
+                        </div>
+                        <p className="text-xs text-foreground/65 mt-0.5">
+                          Helpful context if your hair is colored, highlighted, or naturally greying.
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        {(
+                          [
+                            { id: 'natural', label: 'Yes — Natural Color' },
+                            { id: 'colored', label: 'No — Dyed / Highlighted' },
+                            { id: 'grey', label: 'Naturally Grey / Silver' },
+                          ] as const
+                        ).map((opt) => {
+                          const selected = bookingData.naturalHairStatus === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              aria-pressed={selected}
+                              onClick={() => {
+                                setBookingData((prev) => ({
+                                  ...prev,
+                                  naturalHairStatus: opt.id,
+                                  naturalHairDetail: opt.id === 'natural' ? '' : prev.naturalHairDetail,
+                                }));
+                                setFormError(null);
+                              }}
+                              className={`px-3.5 py-2 rounded-xl text-xs font-medium border transition-all ${
+                                selected
+                                  ? 'border-[#8B1538] bg-[#8B1538] text-white shadow-xs'
+                                  : 'border-[#2E1A1F]/15 bg-white text-foreground/80 hover:border-[#8B1538]/50'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {(bookingData.naturalHairStatus === 'colored' ||
+                        bookingData.naturalHairStatus === 'grey') && (
+                        <div>
+                          <label htmlFor="booking-natural-hair" className={fieldLabelClass}>
+                            {bookingData.naturalHairStatus === 'colored'
+                              ? 'What is your natural hair color?'
+                              : 'Natural hair color before greying (Optional)'}
+                          </label>
+                          <input
+                            id="booking-natural-hair"
+                            type="text"
+                            name="naturalHairDetail"
+                            required={bookingData.naturalHairStatus === 'colored'}
+                            value={bookingData.naturalHairDetail}
+                            onChange={handleBookingChange}
+                            className={inputBaseClass}
+                            placeholder={
+                              bookingData.naturalHairStatus === 'colored'
+                                ? 'e.g. Medium ash brown, dark espresso, golden blonde'
+                                : 'e.g. Dark brown, warm auburn'
+                            }
+                          />
+                        </div>
                       )}
                     </div>
 
-                    {/* Date */}
-                    <div className="relative">
-                      <label htmlFor="booking-date" className="sr-only">
-                        Preferred Date
+                    {/* Optional Notes */}
+                    <div>
+                      <label htmlFor="booking-notes" className={fieldLabelClass}>
+                        Color History or Questions (Optional)
                       </label>
-                      <input
-                        id="booking-date"
-                        type="date"
-                        name="date"
-                        required
-                        value={bookingData.date}
+                      <textarea
+                        id="booking-notes"
+                        name="notes"
+                        value={bookingData.notes}
                         onChange={handleBookingChange}
-                        onFocus={() => setFocusedField('booking-date')}
-                        onBlur={() => setFocusedField(null)}
-                        min={minDate}
-                        className={`${inputBaseClass} ${
-                          bookingData.date ? 'text-foreground' : 'text-foreground/60'
-                        }`}
+                        rows={3}
+                        className={`${inputBaseClass} resize-none`}
+                        placeholder="Have you explored color theory before, or anything you want Chiara to know?"
                       />
-                      {focusedField === 'booking-date' && (
-                        <motion.div
-                          layoutId="booking-focus"
-                          className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#8B1538]/15 to-[#C83E4D]/15 -z-10"
-                          initial={{ opacity: 0 }}
-                          animate={{ opacity: 1 }}
-                          exit={{ opacity: 0 }}
-                        />
-                      )}
-                    </div>
-
-                    {/* Time */}
-                    <div className="relative">
-                      <label htmlFor="booking-time" className="sr-only">
-                        Preferred Time
-                      </label>
-                      <select
-                        id="booking-time"
-                        name="time"
-                        required
-                        value={bookingData.time}
-                        onChange={handleBookingChange}
-                        onFocus={() => setFocusedField('booking-time')}
-                        onBlur={() => setFocusedField(null)}
-                        className={`${inputBaseClass} pr-12 appearance-none ${
-                          bookingData.time ? 'text-foreground' : 'text-foreground/60'
-                        }`}
-                      >
-                        <option value="">Select Time</option>
-                        {timeSlots.map((time) => (
-                          <option key={time} value={time} className="text-foreground">
-                            {time}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown
-                        aria-hidden="true"
-                        className="w-5 h-5 text-foreground/60 pointer-events-none absolute right-5 top-1/2 -translate-y-1/2"
-                      />
-                      {focusedField === 'booking-time' && (
-                        <motion.div
-                          layoutId="booking-focus"
-                          className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#8B1538]/15 to-[#C83E4D]/15 -z-10"
-                          initial={{ opacity: 0 }}
-                          animate={{ opacity: 1 }}
-                          exit={{ opacity: 0 }}
-                        />
-                      )}
                     </div>
                   </div>
 
-                  {/* Notes */}
-                  <div className="relative">
-                    <label htmlFor="booking-notes" className="sr-only">
-                      Special Requests or Questions
-                    </label>
-                    <textarea
-                      id="booking-notes"
-                      name="notes"
-                      value={bookingData.notes}
-                      onChange={handleBookingChange}
-                      onFocus={() => setFocusedField('booking-notes')}
-                      onBlur={() => setFocusedField(null)}
-                      rows={4}
-                      className={`${inputBaseClass} resize-none`}
-                      placeholder="Any special requests or questions? (Optional)"
-                    />
-                    {focusedField === 'booking-notes' && (
-                      <motion.div
-                        layoutId="booking-focus"
-                        className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#8B1538]/15 to-[#C83E4D]/15 -z-10"
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                      />
+                  {/* STEP 3: PCI-Compliant Stripe $100 Checkout Summary */}
+                  <div className="rounded-2xl bg-gradient-to-br from-[#2E1A1F] to-[#1A0D12] text-[#FFFBF5] p-6 sm:p-7 shadow-xl space-y-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/12">
+                      <div>
+                        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#FFB84D]">
+                          <CreditCard aria-hidden="true" className="w-3.5 h-3.5" />
+                          Step 3 · Review &amp; Secure Payment
+                        </div>
+                        <p className="text-xs text-[#FFFBF5]/75 mt-1">
+                          Card, Apple Pay, and Google Pay processed securely via Stripe Checkout.
+                        </p>
+                      </div>
+
+                      <div className="inline-flex items-center gap-1.5 text-[11px] text-[#2EC4B6] font-medium">
+                        <ShieldCheck aria-hidden="true" className="w-4 h-4" />
+                        256-Bit Encrypted · Stripe
+                      </div>
+                    </div>
+
+                    {/* Summary Rows */}
+                    <div className="space-y-2.5 text-sm">
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="text-[#FFFBF5]/70">Service</span>
+                        <span className="font-medium text-right">
+                          Personal Color Analysis (60 min virtual)
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="text-[#FFFBF5]/70">Selected Time</span>
+                        <span
+                          className={`font-medium text-right ${
+                            bookingData.date && bookingData.time
+                              ? 'text-[#FFFBF5]'
+                              : 'text-[#FFB84D]'
+                          }`}
+                        >
+                          {bookingData.date && bookingData.time
+                            ? `${formatDisplayDate(bookingData.date)} · ${formatTime24To12(bookingData.time)} ${tzShort}`
+                            : 'Select a date & time in Step 1'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="text-[#FFFBF5]/70">Daylight Headshots</span>
+                        <span
+                          className={`font-medium ${
+                            uploadedCount === 3 && !hasLowRes
+                              ? 'text-[#2EC4B6]'
+                              : 'text-[#FFB84D]'
+                          }`}
+                        >
+                          {uploadedCount === 3 && !hasLowRes
+                            ? '3 / 3 Ready ✓'
+                            : `${uploadedCount} / 3 Uploaded`}
+                        </span>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-4 pt-3 mt-2 border-t border-white/12">
+                        <span className="text-xs uppercase tracking-[0.18em] text-[#FFFBF5]/70">
+                          Total Due at Booking
+                        </span>
+                        <span className="text-3xl font-semibold display-text text-[#FFFBF5]">
+                          $100.00
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Accepted Payment Methods */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#FFFBF5]/65">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {['Visa', 'Mastercard', 'Amex', 'Apple Pay', 'Google Pay'].map((brand) => (
+                          <span
+                            key={brand}
+                            className="px-2.5 py-1 rounded-md bg-white/[0.08] border border-white/12 text-[#FFFBF5]/85 font-medium"
+                          >
+                            {brand}
+                          </span>
+                        ))}
+                      </div>
+                      {!liveApiEnabled && (
+                        <span className="text-[#FFB84D]/85">
+                          Local preview mode · Connects to live Stripe on deploy
+                        </span>
+                      )}
+                    </div>
+
+                    {formError && (
+                      <div
+                        role="alert"
+                        className="flex items-start gap-2 rounded-xl bg-[#C83E4D]/25 border border-[#FF8FB3]/40 px-4 py-3 text-xs text-[#FFFBF5]"
+                      >
+                        <AlertCircle aria-hidden="true" className="w-4 h-4 shrink-0 mt-0.5 text-[#FFB84D]" />
+                        <span>{formError}</span>
+                      </div>
                     )}
-                  </div>
 
-                  {/* Submit Button */}
-                  <motion.button
-                    type="submit"
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.98 }}
-                    className="w-full px-8 py-5 bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white rounded-2xl shadow-2xl transition-all duration-300 text-lg tracking-wider uppercase font-semibold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#8B1538]"
-                  >
-                    <Sparkles aria-hidden="true" className="inline-block w-5 h-5 mr-3" />
-                    Confirm Booking
-                  </motion.button>
+                    <motion.button
+                      type="submit"
+                      disabled={submitting}
+                      whileHover={{ scale: 1.01 }}
+                      whileTap={{ scale: 0.99 }}
+                      className="w-full px-8 py-4.5 bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 disabled:opacity-60 text-white rounded-xl shadow-xl transition-all duration-300 text-sm sm:text-base tracking-wider uppercase font-semibold flex items-center justify-center gap-2.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FFB84D]"
+                    >
+                      <Lock aria-hidden="true" className="w-4 h-4" />
+                      {submitting
+                        ? liveApiEnabled
+                          ? 'Uploading Photos & Opening Stripe...'
+                          : 'Confirming Preview Booking...'
+                        : liveApiEnabled
+                          ? 'Continue to Stripe Payment — $100'
+                          : 'Pay $100 & Confirm Booking'}
+                    </motion.button>
+                  </div>
                 </form>
               ) : (
-                // Contact Form
-                <form onSubmit={handleContactSubmit} className="space-y-6 max-w-2xl mx-auto">
-                  {/* Name */}
-                  <div className="relative">
-                    <label htmlFor="contact-name" className="sr-only">
+                <form onSubmit={handleContactSubmit} className="space-y-5 max-w-2xl mx-auto">
+                  <div>
+                    <label htmlFor="contact-name" className={fieldLabelClass}>
                       Your Name
                     </label>
                     <input
@@ -486,25 +1016,13 @@ export function Connect({ selectedService = '' }: ConnectProps) {
                       required
                       value={contactData.name}
                       onChange={handleContactChange}
-                      onFocus={() => setFocusedField('contact-name')}
-                      onBlur={() => setFocusedField(null)}
                       className={inputBaseClass}
-                      placeholder="Your Name"
+                      placeholder="Claire Bennett"
                     />
-                    {focusedField === 'contact-name' && (
-                      <motion.div
-                        layoutId="contact-focus"
-                        className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#8B1538]/15 to-[#C83E4D]/15 -z-10"
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                      />
-                    )}
                   </div>
 
-                  {/* Email */}
-                  <div className="relative">
-                    <label htmlFor="contact-email" className="sr-only">
+                  <div>
+                    <label htmlFor="contact-email" className={fieldLabelClass}>
                       Email Address
                     </label>
                     <input
@@ -515,25 +1033,13 @@ export function Connect({ selectedService = '' }: ConnectProps) {
                       required
                       value={contactData.email}
                       onChange={handleContactChange}
-                      onFocus={() => setFocusedField('contact-email')}
-                      onBlur={() => setFocusedField(null)}
                       className={inputBaseClass}
-                      placeholder="Email Address"
+                      placeholder="you@example.com"
                     />
-                    {focusedField === 'contact-email' && (
-                      <motion.div
-                        layoutId="contact-focus"
-                        className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#8B1538]/15 to-[#C83E4D]/15 -z-10"
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                      />
-                    )}
                   </div>
 
-                  {/* Message */}
-                  <div className="relative">
-                    <label htmlFor="contact-message" className="sr-only">
+                  <div>
+                    <label htmlFor="contact-message" className={fieldLabelClass}>
                       Your Message
                     </label>
                     <textarea
@@ -542,76 +1048,91 @@ export function Connect({ selectedService = '' }: ConnectProps) {
                       required
                       value={contactData.message}
                       onChange={handleContactChange}
-                      onFocus={() => setFocusedField('contact-message')}
-                      onBlur={() => setFocusedField(null)}
-                      rows={6}
+                      rows={5}
                       className={`${inputBaseClass} resize-none`}
-                      placeholder="Tell me your story..."
+                      placeholder="Ask me anything about color analysis..."
                     />
-                    {focusedField === 'contact-message' && (
-                      <motion.div
-                        layoutId="contact-focus"
-                        className="absolute inset-0 rounded-2xl bg-gradient-to-r from-[#8B1538]/15 to-[#C83E4D]/15 -z-10"
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                      />
-                    )}
                   </div>
 
-                  {/* Submit Button */}
                   <motion.button
                     type="submit"
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.98 }}
-                    className="w-full px-8 py-5 bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white rounded-2xl shadow-2xl transition-all duration-300 text-lg tracking-wider uppercase font-semibold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#8B1538]"
+                    whileHover={{ scale: 1.015 }}
+                    whileTap={{ scale: 0.985 }}
+                    className="w-full px-8 py-5 bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white rounded-2xl shadow-xl transition-all duration-300 text-base sm:text-lg tracking-wider uppercase font-semibold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#8B1538]"
                   >
-                    <Send aria-hidden="true" className="inline-block w-5 h-5 mr-3" />
+                    <Send aria-hidden="true" className="inline-block w-5 h-5 mr-2.5" />
                     Send Message
                   </motion.button>
                 </form>
               )}
             </motion.div>
           ) : (
-            // Success Message
             <motion.div
               key="success"
               role="status"
               aria-live="polite"
-              initial={{ opacity: 0, scale: 0.8 }}
+              initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.8 }}
-              className="text-center py-20"
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="max-w-2xl mx-auto rounded-3xl bg-white border border-foreground/12 shadow-xl text-center p-10 sm:p-12"
             >
               <motion.div
-                className="w-24 h-24 mx-auto mb-8 rounded-full bg-gradient-to-br from-[#8B1538] to-[#C83E4D] flex items-center justify-center"
-                animate={{
-                  scale: [1, 1.2, 1],
-                  rotate: [0, 360],
-                }}
-                transition={{ duration: 2 }}
+                className="w-20 h-20 mx-auto mb-6 rounded-full bg-gradient-to-br from-[#8B1538] to-[#C83E4D] flex items-center justify-center"
+                animate={{ scale: [1, 1.1, 1] }}
+                transition={{ duration: 1.5 }}
               >
-                <Sparkles aria-hidden="true" className="w-12 h-12 text-white" />
+                <Sparkles aria-hidden="true" className="w-10 h-10 text-white" />
               </motion.div>
-              <h3 className="text-4xl md:text-5xl mb-6 text-foreground" style={{ fontWeight: 700 }}>
-                {submittedType === 'booking' ? 'Booking Received!' : 'Message Received!'}
+              <h3 className="text-4xl md:text-5xl mb-4 text-foreground" style={{ fontWeight: 600 }}>
+                {submittedType === 'booking' ? 'Color Analysis Booked!' : 'Message Received!'}
               </h3>
-              <p className="text-xl text-foreground/80" style={{ fontWeight: 300 }}>
-                {submittedType === 'booking'
-                  ? "I'll confirm your session within 24 hours. Check your email for details."
-                  : "I'll be in touch within 24 hours. Excited to connect with you."}
-              </p>
+
+              {submittedType === 'booking' && confirmedBooking ? (
+                <div className="space-y-4">
+                  <p className="text-base sm:text-lg text-foreground/80 max-w-lg mx-auto">
+                    Your <strong>$100 Personal Color Analysis</strong> is confirmed and your 3
+                    daylight headshots have been delivered to Chiara.
+                  </p>
+                  {confirmedBooking.date && confirmedBooking.time && (
+                    <div className="inline-flex flex-wrap items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#FFFBF5] border border-foreground/12 text-sm font-semibold text-foreground">
+                      <Calendar aria-hidden="true" className="w-4 h-4 text-[#8B1538]" />
+                      <span>
+                        {formatDisplayDate(confirmedBooking.date)} at{' '}
+                        {formatTime24To12(confirmedBooking.time)}{' '}
+                        {getTimezoneShortLabel(confirmedBooking.timezone)}
+                      </span>
+                    </div>
+                  )}
+                  {confirmedBooking.mode === 'preview' && (
+                    <p className="text-xs text-[#006D77] bg-[#006D77]/8 border border-[#006D77]/20 rounded-xl px-4 py-2.5 max-w-md mx-auto">
+                      Preview mode: booking &amp; 3 headshots saved locally into{' '}
+                      <strong>/studio → Schedule</strong> (live Stripe Checkout &amp; SMS alerts
+                      activate once the Cloudflare Worker is deployed).
+                    </p>
+                  )}
+                  <div className="pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSubmittedType(null);
+                        setConfirmedBooking(null);
+                      }}
+                      className="text-xs font-semibold uppercase tracking-wider text-[#8B1538] hover:underline"
+                    >
+                      Book Another Session
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-lg text-foreground/80 max-w-lg mx-auto">
+                  I&apos;ll be in touch within 24 hours. Excited to connect with you.
+                </p>
+              )}
             </motion.div>
           )}
         </AnimatePresence>
 
-        <motion.div
-          initial={{ opacity: 0 }}
-          whileInView={{ opacity: 1 }}
-          viewport={{ once: true }}
-          transition={{ delay: 0.8, duration: 1 }}
-          className="mt-16 text-center text-foreground/80 text-sm"
-        >
+        <div className="mt-14 text-center text-foreground/80 text-sm">
           <p>
             <a
               href="mailto:hello@wakerobinbeauty.com"
@@ -620,8 +1141,8 @@ export function Connect({ selectedService = '' }: ConnectProps) {
               hello@wakerobinbeauty.com
             </a>
           </p>
-          <p className="mt-2 text-foreground/75">Virtual consultations worldwide</p>
-        </motion.div>
+          <p className="mt-2 text-foreground/75">Virtual color analysis worldwide</p>
+        </div>
       </div>
     </section>
   );

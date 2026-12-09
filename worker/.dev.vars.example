@@ -1,0 +1,10 @@
+# Copy this file to .dev.vars for local `npm run dev` (never commit .dev.vars!)
+# In production, set every value with: npx wrangler secret put <KEY>
+
+STRIPE_SECRET_KEY=sk_test_replace_me
+STRIPE_WEBHOOK_SECRET=whsec_replace_me
+STUDIO_PASSCODE=wakerobin2026
+TWILIO_ACCOUNT_SID=ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+TWILIO_AUTH_TOKEN=replace_me
+TWILIO_FROM_NUMBER=+15550001111
+CHIARA_PHONE_NUMBER=+15550002222

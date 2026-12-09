@@ -1,0 +1,593 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Calendar,
+  CalendarOff,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Mail,
+  MessageSquare,
+  Phone,
+  RefreshCw,
+  Save,
+  Sparkles,
+  UserCheck,
+} from 'lucide-react';
+import {
+  ALL_HOUR_SLOTS,
+  DEFAULT_AVAILABILITY,
+  STUDIO_TIMEZONE_OPTIONS,
+  WEEKDAY_NAMES,
+  formatDateKey,
+  formatDisplayDate,
+  formatTime24To12,
+  getTimezoneShortLabel,
+  type AvailabilityConfig,
+  type BookingRecord,
+  type WeekdayIndex,
+} from '@/data/booking';
+import {
+  fetchAdminBookings,
+  fetchAdminPhotoBlobUrl,
+  fetchPublicAvailability,
+  isLiveBookingApiEnabled,
+  saveAdminAvailability,
+} from '@/app/utils/bookingApi';
+
+interface StudioScheduleProps {
+  studioPasscode: string;
+  onToast: (msg: string) => void;
+  onLoadBookingIntoStudio: (booking: BookingRecord, firstPhotoUrl: string | null) => void;
+}
+
+export function StudioSchedule({
+  studioPasscode,
+  onToast,
+  onLoadBookingIntoStudio,
+}: StudioScheduleProps) {
+  const [config, setConfig] = useState<AvailabilityConfig>(DEFAULT_AVAILABILITY);
+  const [bookings, setBookings] = useState<BookingRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [loadingPhotoId, setLoadingPhotoId] = useState<string | null>(null);
+  const [resolvedThumbnails, setResolvedThumbnails] = useState<Record<string, string>>({});
+
+  const today = useMemo(() => new Date(), []);
+  const [calYear, setCalYear] = useState(today.getFullYear());
+  const [calMonth, setCalMonth] = useState(today.getMonth());
+
+  const liveMode = isLiveBookingApiEnabled();
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [availRes, bookingsRes] = await Promise.all([
+        fetchPublicAvailability(),
+        fetchAdminBookings(studioPasscode),
+      ]);
+      setConfig(availRes.config);
+      setBookings(bookingsRes.bookings);
+
+      // Resolve inline previews immediately
+      const map: Record<string, string> = {};
+      for (const b of bookingsRes.bookings) {
+        for (const h of b.headshots) {
+          if (h.previewUrl) map[h.key] = h.previewUrl;
+        }
+      }
+      setResolvedThumbnails((prev) => ({ ...prev, ...map }));
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not load schedule');
+    } finally {
+      setLoading(false);
+    }
+  }, [studioPasscode, onToast]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  const toggleWeeklySlot = (weekday: WeekdayIndex, time24: string) => {
+    setConfig((prev) => {
+      const current = prev.weeklySlots[weekday] ?? [];
+      const nextDay = current.includes(time24)
+        ? current.filter((t) => t !== time24)
+        : [...current, time24].sort();
+      return {
+        ...prev,
+        weeklySlots: {
+          ...prev.weeklySlots,
+          [weekday]: nextDay,
+        },
+      };
+    });
+  };
+
+  const clearWeekday = (weekday: WeekdayIndex) => {
+    setConfig((prev) => ({
+      ...prev,
+      weeklySlots: {
+        ...prev.weeklySlots,
+        [weekday]: [],
+      },
+    }));
+  };
+
+  const toggleBlockedDate = (dateKey: string) => {
+    setConfig((prev) => {
+      const exists = prev.blockedDates.includes(dateKey);
+      const next = exists
+        ? prev.blockedDates.filter((d) => d !== dateKey)
+        : [...prev.blockedDates, dateKey].sort();
+      return { ...prev, blockedDates: next };
+    });
+  };
+
+  const handleSaveAvailability = async () => {
+    setSaving(true);
+    try {
+      const res = await saveAdminAvailability(config, studioPasscode);
+      onToast(
+        res.mode === 'live'
+          ? 'Saved availability to live booking calendar'
+          : 'Saved availability (updates local /#book calendar immediately)',
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to save availability');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleOpenClientInStudio = async (booking: BookingRecord) => {
+    setLoadingPhotoId(booking.id);
+    try {
+      let firstUrl: string | null = null;
+      const firstPhoto = booking.headshots[0];
+      if (firstPhoto) {
+        firstUrl =
+          resolvedThumbnails[firstPhoto.key] ||
+          (await fetchAdminPhotoBlobUrl(firstPhoto, studioPasscode));
+        if (firstUrl) {
+          setResolvedThumbnails((prev) => ({ ...prev, [firstPhoto.key]: firstUrl! }));
+        }
+      }
+      onLoadBookingIntoStudio(booking, firstUrl);
+    } finally {
+      setLoadingPhotoId(null);
+    }
+  };
+
+  const handleRevealBookingPhotos = async (booking: BookingRecord) => {
+    setLoadingPhotoId(booking.id);
+    try {
+      const updates: Record<string, string> = {};
+      for (const h of booking.headshots) {
+        if (!resolvedThumbnails[h.key]) {
+          const url = await fetchAdminPhotoBlobUrl(h, studioPasscode);
+          if (url) updates[h.key] = url;
+        }
+      }
+      if (Object.keys(updates).length > 0) {
+        setResolvedThumbnails((prev) => ({ ...prev, ...updates }));
+      }
+    } finally {
+      setLoadingPhotoId(null);
+    }
+  };
+
+  const blockCalCells = useMemo(() => {
+    const first = new Date(calYear, calMonth, 1);
+    const startDay = first.getDay();
+    const totalDays = new Date(calYear, calMonth + 1, 0).getDate();
+    const cells: Array<{ key: string | null; day: number | null; isPast: boolean }> = [];
+    const todayMid = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+
+    for (let i = 0; i < startDay; i++) {
+      cells.push({ key: null, day: null, isPast: true });
+    }
+    for (let d = 1; d <= totalDays; d++) {
+      const dt = new Date(calYear, calMonth, d);
+      cells.push({ key: formatDateKey(dt), day: d, isPast: dt < todayMid });
+    }
+    return cells;
+  }, [calYear, calMonth, today]);
+
+  const monthLabel = new Date(calYear, calMonth, 1).toLocaleDateString('en-US', {
+    month: 'long',
+    year: 'numeric',
+  });
+
+  return (
+    <div className="space-y-6">
+      {/* Status Banner */}
+      <div className="rounded-2xl bg-white border border-foreground/10 p-5 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C83E4D]">
+            Calendar Availability &amp; Paid Bookings
+          </div>
+          <p className="text-xs text-foreground/70 mt-1">
+            {liveMode
+              ? 'Connected to live Cloudflare Worker (R2 headshots · Stripe $100 Checkout · Twilio SMS alerts).'
+              : 'Preview Mode: edits immediately update the public calendar at /#book in this browser. Deploy the Cloudflare Worker in /worker to enable live Stripe payments and SMS texts.'}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void loadAll()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-foreground/15 text-xs font-medium text-foreground/80 hover:border-[#8B1538]"
+          >
+            <RefreshCw aria-hidden="true" className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+
+          <button
+            type="button"
+            disabled={saving}
+            onClick={handleSaveAvailability}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white text-xs font-semibold uppercase tracking-wider shadow-sm disabled:opacity-60"
+          >
+            <Save aria-hidden="true" className="w-3.5 h-3.5" />
+            {saving ? 'Saving...' : 'Save Availability'}
+          </button>
+        </div>
+      </div>
+
+      {/* Availability Editor Grid */}
+      <div className="grid lg:grid-cols-12 gap-6">
+        {/* Left 7 cols: Weekly Hours + Timezone */}
+        <section className="lg:col-span-7 rounded-2xl bg-white border border-foreground/10 p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-foreground/10">
+            <div>
+              <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#8B1538]">
+                <Clock aria-hidden="true" className="w-3.5 h-3.5" />
+                Weekly Open Hours
+              </div>
+              <p className="text-xs text-foreground/65 mt-0.5">
+                Click any time to open or close a 1-hour slot on the client calendar.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative inline-flex items-center">
+                <select
+                  aria-label="Studio timezone"
+                  value={config.timezone}
+                  onChange={(e) => setConfig({ ...config, timezone: e.target.value })}
+                  className="appearance-none pl-3 pr-8 py-1.5 rounded-lg bg-[#FFFBF5] border border-foreground/15 text-xs font-medium text-foreground focus:border-[#8B1538] outline-none"
+                >
+                  {STUDIO_TIMEZONE_OPTIONS.map((tz) => (
+                    <option key={tz.value} value={tz.value}>
+                      {tz.label}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-2.5 w-3.5 h-3.5 text-foreground/60"
+                />
+              </div>
+
+              <div className="relative inline-flex items-center">
+                <select
+                  aria-label="Minimum notice hours"
+                  value={config.minNoticeHours}
+                  onChange={(e) =>
+                    setConfig({ ...config, minNoticeHours: Number(e.target.value) })
+                  }
+                  className="appearance-none pl-3 pr-8 py-1.5 rounded-lg bg-[#FFFBF5] border border-foreground/15 text-xs font-medium text-foreground focus:border-[#8B1538] outline-none"
+                >
+                  <option value={12}>12h notice</option>
+                  <option value={24}>24h notice</option>
+                  <option value={48}>48h notice</option>
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-2.5 w-3.5 h-3.5 text-foreground/60"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {WEEKDAY_NAMES.map(({ index, short, full }) => {
+              const slots = config.weeklySlots[index] ?? [];
+              return (
+                <div
+                  key={index}
+                  className="flex flex-col sm:flex-row sm:items-center gap-2.5 pb-3 border-b border-foreground/8 last:border-b-0 last:pb-0"
+                >
+                  <div className="w-24 shrink-0 flex items-center justify-between sm:block">
+                    <div className="text-xs font-semibold text-foreground">{full}</div>
+                    <button
+                      type="button"
+                      onClick={() => clearWeekday(index)}
+                      className="text-[10px] text-foreground/50 hover:text-[#C83E4D] transition-colors"
+                    >
+                      {slots.length > 0 ? 'Set Off' : 'Day Off'}
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5 flex-1">
+                    {ALL_HOUR_SLOTS.map((time24) => {
+                      const active = slots.includes(time24);
+                      return (
+                        <button
+                          key={`${short}-${time24}`}
+                          type="button"
+                          onClick={() => toggleWeeklySlot(index, time24)}
+                          aria-pressed={active}
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
+                            active
+                              ? 'border-[#2E1A1F] bg-[#2E1A1F] text-[#FFFBF5]'
+                              : 'border-foreground/12 bg-[#FFFBF5] text-foreground/65 hover:border-[#8B1538]/40'
+                          }`}
+                        >
+                          {formatTime24To12(time24).replace(':00 ', '')}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Right 5 cols: Block Specific Dates Calendar */}
+        <section className="lg:col-span-5 rounded-2xl bg-white border border-foreground/10 p-6 space-y-4">
+          <div className="pb-3 border-b border-foreground/10">
+            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#006D77]">
+              <CalendarOff aria-hidden="true" className="w-3.5 h-3.5" />
+              Block Specific Dates (Days Off)
+            </div>
+            <p className="text-xs text-foreground/65 mt-0.5">
+              Click any date below to block or unblock it on the client calendar.
+            </p>
+          </div>
+
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-semibold text-foreground">{monthLabel}</span>
+            <div className="flex gap-1">
+              <button
+                type="button"
+                aria-label="Previous month"
+                onClick={() => {
+                  const d = new Date(calYear, calMonth - 1, 1);
+                  setCalYear(d.getFullYear());
+                  setCalMonth(d.getMonth());
+                }}
+                className="p-1.5 rounded-lg border border-foreground/12 hover:border-[#8B1538]"
+              >
+                <ChevronLeft aria-hidden="true" className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Next month"
+                onClick={() => {
+                  const d = new Date(calYear, calMonth + 1, 1);
+                  setCalYear(d.getFullYear());
+                  setCalMonth(d.getMonth());
+                }}
+                className="p-1.5 rounded-lg border border-foreground/12 hover:border-[#8B1538]"
+              >
+                <ChevronRight aria-hidden="true" className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-7 gap-1 text-center">
+            {WEEKDAY_NAMES.map((w) => (
+              <div key={w.index} className="text-[10px] font-semibold text-foreground/50 py-1">
+                {w.short}
+              </div>
+            ))}
+            {blockCalCells.map((cell, idx) => {
+              if (!cell.key || cell.day === null) {
+                return <div key={`b-empty-${idx}`} className="aspect-square" />;
+              }
+              const blocked = config.blockedDates.includes(cell.key);
+              return (
+                <button
+                  key={cell.key}
+                  type="button"
+                  disabled={cell.isPast}
+                  onClick={() => toggleBlockedDate(cell.key!)}
+                  className={`aspect-square rounded-lg text-xs font-medium transition-colors ${
+                    blocked
+                      ? 'bg-[#C83E4D] text-white line-through'
+                      : cell.isPast
+                        ? 'text-foreground/25 cursor-not-allowed'
+                        : 'bg-[#FFFBF5] text-foreground border border-foreground/10 hover:border-[#C83E4D]'
+                  }`}
+                >
+                  {cell.day}
+                </button>
+              );
+            })}
+          </div>
+
+          {config.blockedDates.length > 0 && (
+            <div className="pt-3 border-t border-foreground/10">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-foreground/60 mb-2">
+                Blocked Dates ({config.blockedDates.length})
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {config.blockedDates.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => toggleBlockedDate(d)}
+                    className="px-2.5 py-1 rounded-full bg-[#C83E4D]/10 text-[#C83E4D] text-[11px] font-medium hover:bg-[#C83E4D] hover:text-white transition-colors"
+                  >
+                    {d} ×
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Paid Client Bookings Inbox */}
+      <section className="rounded-2xl bg-white border border-foreground/10 p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-foreground/10">
+          <div>
+            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C83E4D]">
+              <UserCheck aria-hidden="true" className="w-3.5 h-3.5" />
+              Upcoming Client Bookings ({bookings.length})
+            </div>
+            <p className="text-xs text-foreground/65 mt-0.5">
+              Each paid booking includes the client&apos;s 3 daylight headshots — load them straight
+              into Color Demos with one click.
+            </p>
+          </div>
+        </div>
+
+        {bookings.length === 0 ? (
+          <div className="rounded-xl bg-[#FFFBF5] border border-foreground/10 p-8 text-center">
+            <Calendar aria-hidden="true" className="w-7 h-7 text-foreground/35 mx-auto mb-2" />
+            <div className="text-sm font-medium text-foreground">No bookings yet</div>
+            <p className="text-xs text-foreground/65 mt-1 max-w-md mx-auto">
+              Test booking a slot with 3 headshots on the public <strong>Book Now</strong> section
+              to see it arrive here instantly.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {bookings.map((b) => {
+              const tzShort = getTimezoneShortLabel(b.timezone);
+              const hasLoadedPhotos = b.headshots.some((h) => Boolean(resolvedThumbnails[h.key]));
+
+              return (
+                <div
+                  key={b.id}
+                  className="rounded-2xl border border-foreground/12 bg-[#FFFBF5] p-5 space-y-4"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-xl font-semibold text-foreground display-text">
+                          {b.clientName}
+                        </h3>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider ${
+                            b.status === 'paid'
+                              ? 'bg-[#006D77]/12 text-[#006D77]'
+                              : 'bg-[#B45309]/12 text-[#B45309]'
+                          }`}
+                        >
+                          <Check aria-hidden="true" className="w-3 h-3" />
+                          {b.status === 'paid' ? `Paid $${(b.amountCents / 100).toFixed(0)}` : 'Pending'}
+                        </span>
+                        {b.smsSent && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2E1A1F]/8 text-foreground/70 text-[10px] font-medium">
+                            <MessageSquare aria-hidden="true" className="w-3 h-3" />
+                            SMS Sent
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-foreground/75">
+                        <span className="font-semibold text-[#8B1538]">
+                          {formatDisplayDate(b.date)} · {formatTime24To12(b.time)} {tzShort}
+                        </span>
+                        <a
+                          href={`mailto:${b.clientEmail}`}
+                          className="inline-flex items-center gap-1 hover:text-[#8B1538]"
+                        >
+                          <Mail aria-hidden="true" className="w-3 h-3" />
+                          {b.clientEmail}
+                        </a>
+                        <a
+                          href={`tel:${b.clientPhone}`}
+                          className="inline-flex items-center gap-1 hover:text-[#8B1538]"
+                        >
+                          <Phone aria-hidden="true" className="w-3 h-3" />
+                          {b.clientPhone}
+                        </a>
+                      </div>
+
+                      {b.naturalHairStatus && (
+                        <div className="mt-2 text-xs text-foreground/80">
+                          <span className="font-semibold text-foreground">Hair in photos:</span>{' '}
+                          {b.naturalHairStatus === 'natural'
+                            ? 'Natural color'
+                            : b.naturalHairStatus === 'colored'
+                              ? `Dyed / Highlighted${b.naturalHairDetail ? ` (Natural: ${b.naturalHairDetail})` : ''}`
+                              : `Naturally Grey / Silver${b.naturalHairDetail ? ` (Previously: ${b.naturalHairDetail})` : ''}`}
+                        </div>
+                      )}
+
+                      {b.notes && (
+                        <p className="mt-2 text-xs text-foreground/75 italic">
+                          &ldquo;{b.notes}&rdquo;
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!hasLoadedPhotos && b.headshots.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={loadingPhotoId === b.id}
+                          onClick={() => void handleRevealBookingPhotos(b)}
+                          className="px-3 py-2 rounded-xl border border-foreground/15 bg-white text-xs font-medium text-foreground/80 hover:border-[#8B1538]"
+                        >
+                          {loadingPhotoId === b.id ? 'Loading...' : 'View 3 Photos'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={loadingPhotoId === b.id}
+                        onClick={() => void handleOpenClientInStudio(b)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2E1A1F] text-[#FFFBF5] text-xs font-semibold uppercase tracking-wider hover:bg-[#42252C] transition-colors disabled:opacity-60"
+                      >
+                        <Sparkles aria-hidden="true" className="w-3.5 h-3.5 text-[#FFB84D]" />
+                        Open in Color Demos
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 3 Headshots Strip */}
+                  {b.headshots.length > 0 && hasLoadedPhotos && (
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5 pt-3 border-t border-foreground/8">
+                      {b.headshots.map((h, i) => {
+                        const url = resolvedThumbnails[h.key];
+                        return (
+                          <div
+                            key={h.key}
+                            className="rounded-xl overflow-hidden border border-foreground/10 bg-white"
+                          >
+                            {url ? (
+                              <img
+                                src={url}
+                                alt={`${b.clientName} headshot ${i + 1}`}
+                                className="aspect-[4/5] w-full object-cover object-top"
+                              />
+                            ) : (
+                              <div className="aspect-[4/5] flex items-center justify-center text-[10px] text-foreground/45 p-2 text-center">
+                                Photo {i + 1}
+                              </div>
+                            )}
+                            <div className="px-2 py-1 text-[10px] text-foreground/65 truncate">
+                              Photo {i + 1}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

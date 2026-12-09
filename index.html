@@ -7,7 +7,7 @@
     <title>Wakerobin Beauty — Chiara Hamilton</title>
     <meta
       name="description"
-      content="Connect with Chiara Hamilton for personalized virtual beauty consultations, color theory analysis, makeup mastery, and bespoke style guidance."
+      content="One-hour virtual Personal Color Analysis ($100) with Chiara Hamilton. Discover your 12-season palette through personalized color demos and receive a custom Color Profile."
     />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="canonical" href="https://wakerobinbeauty.com/" />
@@ -18,14 +18,14 @@
     <meta property="og:title" content="Wakerobin Beauty — Chiara Hamilton" />
     <meta
       property="og:description"
-      content="Connect with Chiara Hamilton for personalized virtual beauty consultations, color theory analysis, makeup mastery, and bespoke style guidance."
+      content="One-hour virtual Personal Color Analysis ($100) with Chiara Hamilton. Discover your 12-season palette through personalized color demos and receive a custom Color Profile."
     />
     <meta property="og:image" content="https://wakerobinbeauty.com/og-image.jpg" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Wakerobin Beauty — Chiara Hamilton" />
     <meta
       name="twitter:description"
-      content="Connect with Chiara Hamilton for personalized virtual beauty consultations, color theory analysis, makeup mastery, and bespoke style guidance."
+      content="One-hour virtual Personal Color Analysis ($100) with Chiara Hamilton. Discover your 12-season palette through personalized color demos and receive a custom Color Profile."
     />
     <meta name="twitter:image" content="https://wakerobinbeauty.com/og-image.jpg" />
 
@@ -47,6 +47,17 @@
         height: 100%;
       }
     </style>
+    <script>
+      (function () {
+        var redirect = sessionStorage.getItem('wakerobin:redirect');
+        if (redirect) {
+          sessionStorage.removeItem('wakerobin:redirect');
+          if (redirect !== '/' && redirect.startsWith('/')) {
+            window.history.replaceState(null, '', redirect);
+          }
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

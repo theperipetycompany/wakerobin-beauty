@@ -2,18 +2,21 @@ import { motion } from 'motion/react';
 import { WakerobinLogo } from '@/app/components/WakerobinLogo';
 
 const footerLinks = [
-  { label: 'Enter', href: '#home', hoverColor: 'hover:text-[#FF6B6B]' },
-  { label: 'Philosophy', href: '#philosophy', hoverColor: 'hover:text-[#FFB84D]' },
-  { label: 'About', href: '#about', hoverColor: 'hover:text-[#FF8FB3]' },
-  { label: 'Offerings', href: '#offerings', hoverColor: 'hover:text-[#2EC4B6]' },
-  { label: 'Connect', href: '#connect', hoverColor: 'hover:text-[#FFB84D]' },
+  { label: 'Home', href: '/#home', hoverColor: 'hover:text-[#FF6B6B]' },
+  { label: 'About Me', href: '/#about', hoverColor: 'hover:text-[#FFB84D]' },
+  { label: 'The Types', href: '/types', hoverColor: 'hover:text-[#2EC4B6]' },
+  { label: 'Book Now', href: '/#book', hoverColor: 'hover:text-[#FF8FB3]' },
 ];
 
-export function Footer() {
+interface FooterProps {
+  navigate: (to: string) => void;
+}
+
+export function Footer({ navigate }: FooterProps) {
   const currentYear = new Date().getFullYear();
 
   return (
-    <footer className="relative py-24 px-4 overflow-hidden bg-gradient-to-b from-[#2E1A1F] to-[#12090D]">
+    <footer className="relative py-24 px-4 overflow-hidden bg-gradient-to-b from-[#2E1A1F] to-[#12090D] print:hidden">
       {/* Subtle ambient glow */}
       <div aria-hidden="true" className="absolute inset-0 pointer-events-none">
         <div
@@ -36,22 +39,19 @@ export function Footer() {
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true }}
           transition={{ duration: 0.8 }}
-          className="text-center mb-12"
+          className="text-center mb-10"
         >
           <a
-            href="#home"
-            aria-label="Wakerobin Beauty — Back to top"
-            className="inline-block w-52 sm:w-64 mb-6 text-[#FFFBF5] hover:opacity-90 transition-opacity focus-visible:outline-2 focus-visible:outline-offset-8 focus-visible:outline-[#FFB84D] rounded-lg"
+            href="/#home"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate('/#home');
+            }}
+            aria-label="Wakerobin Beauty — Back to home"
+            className="inline-block w-52 sm:w-64 text-[#FFFBF5] hover:opacity-90 transition-opacity focus-visible:outline-2 focus-visible:outline-offset-8 focus-visible:outline-[#FFB84D] rounded-lg"
           >
             <WakerobinLogo aria-hidden="true" className="w-full h-auto" />
           </a>
-
-          <p
-            className="text-[#FFFBF5]/85 text-xl sm:text-2xl italic max-w-xl mx-auto leading-relaxed"
-            style={{ fontWeight: 300, fontFamily: 'Cormorant Garamond, serif' }}
-          >
-            Where color meets soul, and beauty becomes personal
-          </p>
         </motion.div>
 
         <div
@@ -65,12 +65,16 @@ export function Footer() {
           whileInView={{ opacity: 1 }}
           viewport={{ once: true }}
           transition={{ delay: 0.25, duration: 0.8 }}
-          className="flex flex-wrap justify-center items-center gap-x-7 gap-y-3 mb-14 text-[#FFFBF5]/80 text-xs font-medium tracking-[0.2em] uppercase"
+          className="flex flex-wrap justify-center items-center gap-x-8 gap-y-3 mb-14 text-[#FFFBF5]/80 text-xs font-medium tracking-[0.2em] uppercase"
         >
           {footerLinks.map((link) => (
             <a
               key={link.label}
               href={link.href}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate(link.href);
+              }}
               className={`py-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FFB84D] ${link.hoverColor}`}
             >
               {link.label}
@@ -92,7 +96,7 @@ export function Footer() {
           >
             hello@wakerobinbeauty.com
           </a>
-          <p className="text-[#FFFBF5]/65">Virtual Consultations Worldwide</p>
+          <p className="text-[#FFFBF5]/65">Virtual Color Analysis Worldwide</p>
         </motion.div>
       </div>
     </footer>

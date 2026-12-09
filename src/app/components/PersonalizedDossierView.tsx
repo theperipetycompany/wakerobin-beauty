@@ -1,0 +1,513 @@
+import { useState } from 'react';
+import { Ban, Gem, Heart, Scissors, Shirt } from 'lucide-react';
+import { COLOR_TYPES, getColorTypeBySlug } from '@/data/colorTypes';
+import type { PersonalizedSheetData } from '@/data/sheetDefaults';
+import { WakerobinLogo } from '@/app/components/WakerobinLogo';
+
+function getReadableTextOnHex(hex: string): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return '#2E1A1F';
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  return lum > 0.36 ? '#2E1A1F' : '#FFFBF5';
+}
+
+export function PersonalizedDossier({ data }: { data: PersonalizedSheetData }) {
+  const [copiedHex, setCopiedHex] = useState<string | null>(null);
+  const season = getColorTypeBySlug(data.seasonSlug) ?? COLOR_TYPES[0];
+
+  const handleCopyHex = (hex: string) => {
+    navigator.clipboard?.writeText(hex).catch(() => {});
+    setCopiedHex(hex);
+    window.setTimeout(() => {
+      setCopiedHex((prev) => (prev === hex ? null : prev));
+    }, 1500);
+  };
+
+  const displayName = data.clientName.trim() || 'Client Name';
+  const ribbonColors = (
+    data.powerFive.length > 0 ? data.powerFive.map((c) => c.hex) : season.previewHexes
+  ).slice(0, 5);
+
+  return (
+    <article className="dossier-printable rounded-3xl overflow-hidden bg-[#FFFBF5] border border-foreground/12 shadow-2xl print:shadow-none print:border-0 print:rounded-none">
+      {/* Cover Header */}
+      <header className="relative bg-gradient-to-br from-[#2E1A1F] to-[#170B10] text-[#FFFBF5] px-8 py-10 sm:px-14 sm:py-12 print:px-10 print:py-9">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-6 mb-8">
+          <div className="w-36 sm:w-44 text-[#FFFBF5]">
+            <WakerobinLogo aria-hidden="true" className="w-full h-auto" />
+          </div>
+          <div className="sm:text-right text-xs tracking-[0.2em] uppercase text-[#FFFBF5]/70 space-y-1">
+            <div>Personal Color Profile</div>
+            <div className="text-[#FFB84D]">{data.sessionDate || 'Personal Color Analysis'}</div>
+          </div>
+        </div>
+
+        <div className="max-w-3xl">
+          <div className="text-xs font-medium tracking-[0.22em] uppercase text-[#FFFBF5]/65 mb-2">
+            Prepared Exclusively For
+          </div>
+          <h1
+            className="text-4xl sm:text-6xl text-[#FFFBF5] mb-3 leading-none"
+            style={{ fontWeight: 500 }}
+          >
+            {displayName}
+          </h1>
+          <p
+            className="text-2xl sm:text-3xl italic text-[#F2A3B8]"
+            style={{ fontFamily: 'Cormorant Garamond, serif' }}
+          >
+            {data.subPlacement || season.name}
+          </p>
+        </div>
+
+        {/* Signature Client Palette Bar */}
+        <div className="grid grid-cols-5 h-3 rounded-full overflow-hidden mt-8">
+          {ribbonColors.map((hex, i) => (
+            <div key={`${hex}-${i}`} style={{ backgroundColor: hex }} />
+          ))}
+        </div>
+      </header>
+
+      <div className="px-6 py-10 sm:px-14 sm:py-12 space-y-12 print:px-10 print:py-8 print:space-y-8">
+        {/* SECTION 1: Personal Color DNA + Exact Wheel Placement */}
+        <section className="break-inside-avoid">
+          <div className="text-xs font-medium tracking-[0.2em] uppercase text-[#C83E4D] mb-2">
+            01 · Your Personal Color DNA
+          </div>
+          <h2 className="text-3xl sm:text-4xl text-foreground mb-6" style={{ fontWeight: 500 }}>
+            Sampled From Your Natural Coloring
+          </h2>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3.5 mb-7">
+            {data.colorDna.map((dna, i) => (
+              <div
+                key={`${dna.feature}-${i}`}
+                className={`rounded-xl overflow-hidden bg-white border border-foreground/10 ${
+                  i === data.colorDna.length - 1 && data.colorDna.length % 2 === 1
+                    ? 'col-span-2 sm:col-span-1'
+                    : ''
+                }`}
+              >
+                <div className="h-14 sm:h-16 w-full" style={{ backgroundColor: dna.hex }} />
+                <div className="p-3">
+                  <div className="text-[10px] uppercase tracking-wider text-foreground/60">
+                    {dna.feature}
+                  </div>
+                  <div className="text-xs font-semibold text-foreground mt-0.5 leading-snug">
+                    {dna.label}
+                  </div>
+                  <div className="text-[10px] font-mono text-foreground/55 mt-0.5 uppercase">
+                    {dna.hex}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid md:grid-cols-2 gap-5">
+            <div className="rounded-2xl border border-foreground/10 bg-white p-5 sm:p-6">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#4F6D9A] mb-2">
+                Your Exact Wheel Placement
+              </div>
+              <p className="text-sm text-foreground/85 leading-relaxed mb-4">{data.wheelNote}</p>
+              {data.borrowFromSister.length > 0 && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-3 border-t border-foreground/8">
+                  <span className="text-[11px] uppercase tracking-wider text-foreground/60">
+                    Safe Sister Borrows:
+                  </span>
+                  {data.borrowFromSister.map((b, i) => (
+                    <span
+                      key={`${b.hex}-${i}`}
+                      className="inline-flex items-center gap-1.5 text-xs text-foreground/85"
+                    >
+                      <span
+                        className="w-3.5 h-3.5 rounded-full border border-black/10"
+                        style={{ backgroundColor: b.hex }}
+                      />
+                      {b.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-foreground/10 bg-white p-5 sm:p-6">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#8B1538] mb-2">
+                Personal Contrast: {data.contrastLevel}
+              </div>
+              <p className="text-sm text-foreground/85 leading-relaxed">{data.contrastNote}</p>
+            </div>
+          </div>
+        </section>
+
+        {/* SECTION 2: Your Power 5 + 3 Anchor Neutrals */}
+        <section className="pt-10 border-t border-foreground/10 break-inside-avoid">
+          <div className="text-xs font-medium tracking-[0.2em] uppercase text-[#C83E4D] mb-2">
+            02 · Chosen During Your Color Demos
+          </div>
+          <h2 className="text-3xl sm:text-4xl text-foreground mb-2" style={{ fontWeight: 500 }}>
+            Your Power 5 &amp; Anchor Neutrals
+          </h2>
+          <p className="text-sm text-foreground/75 mb-6 print:hidden">
+            If you only remember eight shades while shopping, start here. Click any swatch to copy
+            its hex code.
+          </p>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3.5 mb-6">
+            {data.powerFive.map((color, i) => {
+              const textColor = getReadableTextOnHex(color.hex);
+              const isCopied = copiedHex === color.hex;
+              return (
+                <button
+                  key={`${color.hex}-${i}`}
+                  type="button"
+                  onClick={() => handleCopyHex(color.hex)}
+                  className="group text-left rounded-2xl overflow-hidden bg-white border border-foreground/10 shadow-xs hover:shadow-md transition-all"
+                >
+                  <div
+                    className={`p-3 flex flex-col justify-between ${color.why.trim() ? 'h-22 sm:h-24' : 'h-28 sm:h-32'}`}
+                    style={{ backgroundColor: color.hex, color: textColor }}
+                  >
+                    <span className="text-[10px] font-mono uppercase tracking-wider opacity-85">
+                      {isCopied ? 'Copied!' : color.hex}
+                    </span>
+                    <span className="text-sm font-semibold leading-tight">{color.name}</span>
+                  </div>
+                  {color.why.trim() && (
+                    <div className="p-3 text-xs text-foreground/80 leading-relaxed">{color.why}</div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid sm:grid-cols-3 gap-4">
+            {data.anchorNeutrals.map((neutral, i) => (
+              <button
+                key={`${neutral.hex}-${i}`}
+                type="button"
+                onClick={() => handleCopyHex(neutral.hex)}
+                className="flex items-center gap-3.5 p-4 rounded-xl bg-white border border-foreground/10 text-left hover:border-[#8B1538]/40 transition-colors"
+              >
+                <div
+                  className="w-12 h-12 rounded-lg shrink-0 border border-black/10"
+                  style={{ backgroundColor: neutral.hex }}
+                />
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-foreground truncate">
+                    {neutral.name}
+                  </div>
+                  <div className="text-xs text-foreground/75 truncate">{neutral.role}</div>
+                  <div className="text-[11px] font-mono text-foreground/55 mt-0.5 uppercase">
+                    {copiedHex === neutral.hex ? 'Copied!' : neutral.hex}
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {/* SECTION 3: Full 24-Color Seasonal Palette + Shades to Avoid */}
+        <section className="pt-10 border-t border-foreground/10 break-inside-avoid">
+          <div className="text-xs font-medium tracking-[0.2em] uppercase text-[#C83E4D] mb-2">
+            03 · Complete {season.name} Reference Swatches
+          </div>
+          <h2 className="text-3xl sm:text-4xl text-foreground mb-6" style={{ fontWeight: 500 }}>
+            Your Full 24-Color Palette &amp; Shades to Avoid
+          </h2>
+
+          <div className="grid grid-cols-3 sm:grid-cols-6 md:grid-cols-8 gap-2.5 mb-6">
+            {[
+              ...season.palette.lightNeutrals,
+              ...season.palette.darkNeutrals,
+              ...season.palette.signatureColors,
+              ...season.palette.accents,
+            ].map((s) => (
+              <button
+                key={`${s.name}-${s.hex}`}
+                type="button"
+                onClick={() => handleCopyHex(s.hex)}
+                title={`${s.name} (${s.hex})`}
+                className="group text-left rounded-lg overflow-hidden bg-white border border-foreground/10 hover:shadow-sm transition-all"
+              >
+                <div className="h-11 sm:h-12 w-full" style={{ backgroundColor: s.hex }} />
+                <div className="px-2 py-1.5">
+                  <div className="text-[10px] font-medium text-foreground truncate">{s.name}</div>
+                  <div className="text-[9px] font-mono text-foreground/60">
+                    {copiedHex === s.hex ? 'Copied' : s.hex}
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+
+          <div className="rounded-2xl border border-foreground/12 bg-white/75 p-5 flex flex-col md:flex-row md:items-center gap-5">
+            <div className="flex flex-wrap items-start gap-3 shrink-0">
+              {season.palette.avoid.map((av) => (
+                <div key={av.hex} className="w-[68px] text-center flex flex-col items-center">
+                  <div
+                    className="w-11 h-11 rounded-lg flex items-center justify-center border border-black/10"
+                    style={{ backgroundColor: av.hex }}
+                  >
+                    <Ban
+                      aria-hidden="true"
+                      className="w-4 h-4 opacity-70"
+                      style={{ color: getReadableTextOnHex(av.hex) }}
+                    />
+                  </div>
+                  <div className="text-[10px] text-foreground/75 mt-1.5 leading-tight">
+                    {av.name}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="text-sm text-foreground/80 leading-relaxed">
+              <strong className="text-foreground">Shades to Keep Away From Your Face:</strong>{' '}
+              {season.avoidSummary}
+            </div>
+          </div>
+        </section>
+
+        {/* SECTION 4: Makeup Color Families */}
+        <section className="pt-10 border-t border-foreground/10 break-inside-avoid">
+          <div className="text-xs font-medium tracking-[0.2em] uppercase text-[#C83E4D] mb-2">
+            04 · Makeup Color Direction
+          </div>
+          <h2 className="text-3xl sm:text-4xl text-foreground mb-6" style={{ fontWeight: 500 }}>
+            Your Best Makeup Color Families
+          </h2>
+
+          <div className="grid md:grid-cols-2 gap-4">
+            {data.makeupColors.map((m, i) => (
+              <div
+                key={`${m.category}-${i}`}
+                className="rounded-2xl bg-white border border-foreground/10 p-5 flex gap-4"
+              >
+                <div
+                  className="w-12 h-12 rounded-full shrink-0 border border-black/10 shadow-inner mt-0.5"
+                  style={{ backgroundColor: m.hex }}
+                />
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#8B1538]">
+                    {m.category}
+                  </div>
+                  <div className="text-sm font-semibold text-foreground mt-1 leading-snug">
+                    {m.tone}
+                  </div>
+                  <p className="text-xs text-foreground/75 mt-1.5 leading-relaxed">{m.tip}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* SECTION 5: Color Pairing Formulas, Hair Undertone, Jewelry & Closet Notes */}
+        <section className="pt-10 border-t border-foreground/10 space-y-8">
+          <div className="break-inside-avoid">
+            <div className="text-xs font-medium tracking-[0.2em] uppercase text-[#C83E4D] mb-2">
+              05 · Clothing, Jewelry &amp; Undertone Guide
+            </div>
+            <h2 className="text-3xl sm:text-4xl text-foreground mb-6" style={{ fontWeight: 500 }}>
+              Color-Pairing Formulas for Your Contrast
+            </h2>
+
+            <div className="grid md:grid-cols-3 gap-4">
+              {data.colorFormulas.map((o, i) => (
+                <div
+                  key={`${o.label}-${i}`}
+                  className="rounded-2xl bg-white border border-foreground/10 p-5 flex flex-col justify-between"
+                >
+                  <div>
+                    <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-foreground/70 mb-2">
+                      <Shirt aria-hidden="true" className="w-4 h-4 text-[#4F6D9A]" />
+                      {o.label}
+                    </div>
+                    <p className="text-sm text-foreground/85 leading-relaxed mb-4">{o.formula}</p>
+                  </div>
+                  <div className="flex gap-1.5 pt-3 border-t border-foreground/8">
+                    {o.swatches.map((hex, idx) => (
+                      <span
+                        key={`${hex}-${idx}`}
+                        className="h-5 flex-1 rounded-md border border-black/10"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid md:grid-cols-2 gap-4 break-inside-avoid">
+            <div className="rounded-2xl bg-white border border-foreground/10 p-5 sm:p-6">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#8B1538] mb-2.5">
+                <Scissors aria-hidden="true" className="w-4 h-4" />
+                Hair Undertone Direction
+              </div>
+              <p className="text-sm text-foreground/85 leading-relaxed">{data.hairUndertone}</p>
+            </div>
+
+            <div className="rounded-2xl bg-white border border-foreground/10 p-5 sm:p-6">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#4F6D9A] mb-2.5">
+                <Gem aria-hidden="true" className="w-4 h-4" />
+                Jewelry Metals &amp; Stone Tones
+              </div>
+              <p className="text-sm text-foreground/85 leading-relaxed mb-2">
+                <strong>Best Metals:</strong> {data.metals}
+              </p>
+              <p className="text-sm text-foreground/80 leading-relaxed">
+                <strong>Stone Tones:</strong> {data.gemstones}
+              </p>
+            </div>
+          </div>
+
+          {data.closetNotes.length > 0 && (
+            <div className="break-inside-avoid">
+              <h3 className="text-2xl text-foreground mb-4" style={{ fontWeight: 600 }}>
+                Notes on Your Current Closet &amp; Color History
+              </h3>
+              <div className="space-y-3">
+                {data.closetNotes.map((n, i) => (
+                  <div
+                    key={`${n.topic}-${i}`}
+                    className="rounded-xl bg-white border-l-4 border-[#4F6D9A] px-5 py-4 shadow-2xs"
+                  >
+                    <div className="text-sm font-semibold text-foreground mb-1">{n.topic}</div>
+                    <p className="text-sm text-foreground/80 leading-relaxed">{n.guidance}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Personal Closing Note */}
+        {data.chiaraNote.trim() && (
+          <section className="pt-10 border-t border-foreground/10 break-inside-avoid">
+            <div className="rounded-2xl bg-[#F5ECE2] px-6 py-7 sm:px-9 sm:py-8">
+              <div className="inline-flex items-center gap-2 text-xs font-medium tracking-[0.2em] uppercase text-[#8B1538] mb-3">
+                <Heart aria-hidden="true" className="w-3.5 h-3.5" />
+                A Note From Chiara
+              </div>
+              <p
+                className="text-xl sm:text-2xl italic text-foreground/90 leading-relaxed mb-4"
+                style={{ fontFamily: 'Cormorant Garamond, serif' }}
+              >
+                "{data.chiaraNote}"
+              </p>
+              <div className="text-xs font-semibold tracking-[0.18em] uppercase text-foreground/70">
+                — Chiara Hamilton · Wakerobin Beauty
+              </div>
+            </div>
+          </section>
+        )}
+      </div>
+    </article>
+  );
+}
+
+export function PhoneSwatchCardPreview({ data }: { data: PersonalizedSheetData }) {
+  const season = getColorTypeBySlug(data.seasonSlug) ?? COLOR_TYPES[0];
+  const displayName = data.clientName.trim() || 'Your Personal Palette';
+
+  return (
+    <div className="w-[340px] sm:w-[375px] rounded-[2.6rem] bg-[#1A0E13] p-3.5 shadow-2xl border-4 border-[#2E1A1F]">
+      <div className="w-24 h-5 bg-[#1A0E13] rounded-full mx-auto -mb-2 relative z-10" />
+
+      <div className="rounded-[2rem] overflow-hidden bg-[#FFFBF5] text-foreground">
+        <div className="bg-[#2E1A1F] text-[#FFFBF5] px-5 pt-7 pb-5 text-center">
+          <div className="text-[10px] tracking-[0.24em] uppercase text-[#FFFBF5]/65 mb-1">
+            Wakerobin Beauty · Pocket Palette
+          </div>
+          <div className="display-text text-2xl font-medium truncate">{displayName}</div>
+          <div
+            className="text-xs italic text-[#F2A3B8] mt-0.5 truncate"
+            style={{ fontFamily: 'Cormorant Garamond, serif' }}
+          >
+            {data.subPlacement || season.name}
+          </div>
+        </div>
+
+        <div className="p-5 space-y-4">
+          <div>
+            <div className="text-[10px] font-semibold tracking-[0.2em] uppercase text-[#8B1538] mb-2">
+              Power 5 Hero Colors
+            </div>
+            <div className="grid grid-cols-5 gap-1.5">
+              {data.powerFive.slice(0, 5).map((c, i) => (
+                <div key={`${c.hex}-${i}`}>
+                  <div
+                    className="h-14 rounded-lg shadow-xs border border-black/5"
+                    style={{ backgroundColor: c.hex }}
+                  />
+                  <div className="text-[9px] text-foreground/85 mt-1 leading-tight text-center break-words">
+                    {c.shortName || c.name}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-[10px] font-semibold tracking-[0.2em] uppercase text-foreground/65 mb-2">
+              3 Everyday Neutrals
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {data.anchorNeutrals.slice(0, 3).map((n, i) => (
+                <div
+                  key={`${n.hex}-${i}`}
+                  className="rounded-lg overflow-hidden border border-foreground/10"
+                >
+                  <div className="h-8" style={{ backgroundColor: n.hex }} />
+                  <div className="px-1.5 py-1 text-[9px] font-medium text-center bg-white truncate">
+                    {n.name}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-[10px] font-semibold tracking-[0.2em] uppercase text-foreground/65 mb-2">
+              Full {season.name} Palette
+            </div>
+            <div className="grid grid-cols-6 gap-1 rounded-xl overflow-hidden">
+              {[
+                ...season.palette.lightNeutrals.slice(0, 2),
+                ...season.palette.darkNeutrals.slice(0, 2),
+                ...season.palette.signatureColors,
+                ...season.palette.accents.slice(0, 4),
+              ].map((s) => (
+                <div
+                  key={`mob-${s.hex}`}
+                  title={`${s.name} (${s.hex})`}
+                  className="h-9 w-full"
+                  style={{ backgroundColor: s.hex }}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-[#F5ECE2] p-3 text-[11px] space-y-1">
+            <div className="flex justify-between gap-2">
+              <span className="font-semibold text-foreground/75">Metals:</span>
+              <span className="text-foreground text-right truncate">{data.pocketMetals}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="font-semibold text-foreground/75">Best Lip:</span>
+              <span className="text-foreground text-right truncate">{data.pocketLips}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="font-semibold text-foreground/75">Skip:</span>
+              <span className="text-foreground text-right truncate">{data.pocketSkip}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,43 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "wakerobin-booking-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-09",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // Production observability: Workers Logs + Traces
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+
+  // Private R2 bucket storing client daylight headshot photos
+  "r2_buckets": [
+    {
+      "binding": "HEADSHOTS_BUCKET",
+      "bucket_name": "wakerobin-headshots"
+    }
+  ],
+
+  // KV namespace storing Chiara's weekly schedule, blocked dates, and paid bookings
+  "kv_namespaces": [
+    {
+      "binding": "BOOKING_KV",
+      "id": "1e4c0380a4d54c45bff4ef87ab622218"
+    }
+  ],
+
+  // Non-secret runtime configuration (secrets are set via `wrangler secret put`)
+  "vars": {
+    "ALLOWED_ORIGIN": "https://wakerobinbeauty.com",
+    "STUDIO_TIMEZONE": "America/New_York",
+    "CONSULTATION_PRICE_CENTS": "10000"
+  }
+}
