@@ -85,7 +85,7 @@ function getCorsHeaders(request: Request, env: RuntimeEnv): Record<string, strin
   const allowOrigin = allowed.includes(origin) ? origin : env.ALLOWED_ORIGIN;
   return {
     'Access-Control-Allow-Origin': allowOrigin,
-    'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, X-Studio-Passcode',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
@@ -1211,9 +1211,10 @@ async function handleCreateCheckout(request: Request, env: RuntimeEnv): Promise<
 
   const amountCents = Number(env.CONSULTATION_PRICE_CENTS) || 10000;
 
-  // Create Stripe Checkout Session via REST API (cards + Apple Pay + Google Pay)
+  // Create Stripe Checkout Session via REST API (cards + Apple Pay + Google Pay + promo codes)
   const stripeParams = new URLSearchParams({
     mode: 'payment',
+    allow_promotion_codes: 'true',
     customer_email: email,
     success_url: `${returnOrigin}/?booking=success&session_id={CHECKOUT_SESSION_ID}#book`,
     cancel_url: `${returnOrigin}/?booking=cancelled#book`,
@@ -1434,7 +1435,10 @@ async function handleVerifyCheckout(
     );
     if (stripeRes.ok) {
       const session = (await stripeRes.json()) as { payment_status?: string };
-      if (session.payment_status === 'paid') {
+      if (
+        session.payment_status === 'paid' ||
+        session.payment_status === 'no_payment_required'
+      ) {
         booking = await finalizePaidBooking(env, booking, ctx);
       }
     }
@@ -1543,6 +1547,50 @@ export default {
         if (request.method === 'GET' && pathname === '/api/admin/bookings') {
           const bookings = await listBookings(env);
           return jsonResponse({ bookings }, request, env);
+        }
+
+        if (request.method === 'DELETE' && pathname.startsWith('/api/admin/bookings/')) {
+          const bookingId = decodeURIComponent(pathname.slice('/api/admin/bookings/'.length)).trim();
+          if (!bookingId) {
+            return jsonResponse({ error: 'Missing booking ID' }, request, env, 400);
+          }
+          const existing = await env.BOOKING_KV.get<BookingRecord>(`booking:${bookingId}`, 'json');
+          if (!existing) {
+            return jsonResponse({ error: 'Booking not found' }, request, env, 404);
+          }
+
+          // Release time slot lock if still held by this booking
+          const lockKey = slotLockKey(existing.date, existing.time);
+          const lockOwner = await env.BOOKING_KV.get(lockKey);
+          if (!lockOwner || lockOwner === bookingId) {
+            await env.BOOKING_KV.delete(lockKey);
+          }
+
+          // Delete private headshots from R2
+          await Promise.all(
+            (existing.headshots ?? []).map((h) =>
+              env.HEADSHOTS_BUCKET.delete(h.key).catch(() => undefined),
+            ),
+          );
+
+          // Remove booking record, Stripe session pointer, and index entry
+          await env.BOOKING_KV.delete(`booking:${bookingId}`);
+          if (existing.stripeSessionId) {
+            await env.BOOKING_KV.delete(`stripe-session:${existing.stripeSessionId}`);
+          }
+          const existingIds = (await env.BOOKING_KV.get<string[]>(BOOKINGS_INDEX_KEY, 'json')) ?? [];
+          const nextIds = existingIds.filter((id) => id !== bookingId);
+          await env.BOOKING_KV.put(BOOKINGS_INDEX_KEY, JSON.stringify(nextIds));
+
+          console.log(
+            JSON.stringify({
+              message: 'booking_cancelled_and_released',
+              bookingId,
+              date: existing.date,
+              time: existing.time,
+            }),
+          );
+          return jsonResponse({ ok: true, id: bookingId }, request, env);
         }
 
         if (request.method === 'GET' && pathname.startsWith('/api/admin/photos/')) {

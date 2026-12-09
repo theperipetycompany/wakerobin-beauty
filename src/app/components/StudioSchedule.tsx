@@ -16,6 +16,7 @@ import {
   RefreshCw,
   Save,
   Sparkles,
+  Trash2,
   UserCheck,
   Video,
 } from 'lucide-react';
@@ -34,6 +35,7 @@ import {
   type WeekdayIndex,
 } from '@/data/booking';
 import {
+  deleteAdminBooking,
   fetchAdminBookings,
   fetchAdminPhotoBlobUrl,
   fetchPublicAvailability,
@@ -57,6 +59,8 @@ export function StudioSchedule({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadingPhotoId, setLoadingPhotoId] = useState<string | null>(null);
+  const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [resolvedThumbnails, setResolvedThumbnails] = useState<Record<string, string>>({});
 
   const today = useMemo(() => new Date(), []);
@@ -143,6 +147,22 @@ export function StudioSchedule({
       onToast(err instanceof Error ? err.message : 'Failed to save availability');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleCancelBooking = async (booking: BookingRecord) => {
+    setCancellingId(booking.id);
+    try {
+      await deleteAdminBooking(booking.id, studioPasscode);
+      setBookings((prev) => prev.filter((item) => item.id !== booking.id));
+      setConfirmCancelId(null);
+      onToast(
+        `Cancelled ${booking.clientName}'s booking & reopened ${formatDisplayDate(booking.date)} at ${formatTime24To12(booking.time)}`,
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not cancel booking');
+    } finally {
+      setCancellingId(null);
     }
   };
 
@@ -606,6 +626,36 @@ export function StudioSchedule({
                         <Sparkles aria-hidden="true" className="w-3.5 h-3.5 text-[#FFB84D]" />
                         Open in Color Demos
                       </button>
+                      {confirmCancelId === b.id ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={cancellingId === b.id}
+                            onClick={() => void handleCancelBooking(b)}
+                            className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-[#C83E4D] hover:bg-[#A82E3C] text-white text-xs font-semibold uppercase tracking-wider transition-colors disabled:opacity-60"
+                          >
+                            {cancellingId === b.id ? 'Releasing...' : 'Confirm Cancel'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={cancellingId === b.id}
+                            onClick={() => setConfirmCancelId(null)}
+                            className="px-2.5 py-2 rounded-xl border border-foreground/15 bg-white text-xs text-foreground/70 hover:text-foreground"
+                          >
+                            Keep
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmCancelId(b.id)}
+                          title="Cancel booking, remove headshots, and reopen time slot"
+                          className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-foreground/15 bg-white text-xs font-medium text-foreground/65 hover:border-[#C83E4D] hover:text-[#C83E4D] transition-colors"
+                        >
+                          <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
+                          Release Slot
+                        </button>
+                      )}
                     </div>
                   </div>
 

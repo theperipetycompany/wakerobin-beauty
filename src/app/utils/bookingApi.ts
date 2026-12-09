@@ -148,6 +148,30 @@ export async function fetchAdminBookings(
   return { bookings: readLocalBookings(), mode: 'preview' };
 }
 
+export async function deleteAdminBooking(
+  bookingId: string,
+  studioPasscode: string,
+): Promise<{ mode: 'live' | 'preview' }> {
+  if (BOOKING_API_BASE) {
+    const res = await fetch(
+      `${BOOKING_API_BASE}/api/admin/bookings/${encodeURIComponent(bookingId)}`,
+      {
+        method: 'DELETE',
+        headers: { 'X-Studio-Passcode': studioPasscode },
+      },
+    );
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'Could not cancel booking');
+    }
+    return { mode: 'live' };
+  }
+
+  const next = readLocalBookings().filter((b) => b.id !== bookingId);
+  writeLocalBookings(next);
+  return { mode: 'preview' };
+}
+
 export async function fetchAdminPhotoBlobUrl(
   photo: StoredHeadshotMeta,
   studioPasscode: string,
