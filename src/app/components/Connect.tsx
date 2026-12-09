@@ -35,7 +35,6 @@ import {
   fetchPublicAvailability,
   isLiveBookingApiEnabled,
   sendContactInquiry,
-  verifyStripeCheckoutSession,
 } from '@/app/utils/bookingApi';
 import { BookingCalendar } from '@/app/components/BookingCalendar';
 
@@ -162,40 +161,19 @@ export function Connect() {
     return () => window.removeEventListener('focus', onFocus);
   }, [refreshAvailability]);
 
-  // Handle return from Stripe Checkout (?booking=success&session_id=... or ?booking=cancelled)
+  // Handle return from cancelled Stripe Checkout (?booking=cancelled#book)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const status = params.get('booking');
-    const sessionId = params.get('session_id');
-    if (!status) return;
+    if (params.get('booking') !== 'cancelled') return;
 
-    if (status === 'cancelled') {
-      setCheckoutBanner(
-        'Your Stripe payment was cancelled — your selected time slot has been released. You can pick another time whenever you are ready.',
-      );
-    } else if (status === 'success' && sessionId) {
-      void verifyStripeCheckoutSession(sessionId).then((verified) => {
-        if (verified && verified.status === 'paid') {
-          setConfirmedBooking({
-            id: verified.id,
-            date: verified.date ?? '',
-            time: verified.time ?? '',
-            timezone: verified.timezone ?? availabilityConfig.timezone,
-            clientName: verified.clientName,
-            videoRoomUrl: verified.videoRoomUrl,
-            calendarUrl: verified.calendarUrl,
-            mode: 'live',
-          });
-          setSubmittedType('booking');
-          void refreshAvailability();
-        }
-      });
-    }
+    setCheckoutBanner(
+      'Your Stripe payment was cancelled — your selected time slot has been released. You can pick another time whenever you are ready.',
+    );
 
     // Clean query params while preserving hash
     const cleanUrl = `${window.location.pathname}${window.location.hash}`;
     window.history.replaceState(null, '', cleanUrl);
-  }, [availabilityConfig.timezone, refreshAvailability]);
+  }, []);
 
   useEffect(() => {
     return () => {

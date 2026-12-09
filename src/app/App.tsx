@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { MotionConfig } from 'motion/react';
 import { useRouter } from '@/app/router';
 import { getColorTypeBySlug } from '@/data/colorTypes';
@@ -7,6 +7,7 @@ import { Hero } from '@/app/components/Hero';
 import { AboutMe } from '@/app/components/AboutMe';
 import { Consultation } from '@/app/components/Consultation';
 import { Connect } from '@/app/components/Connect';
+import { BookingConfirmationPage } from '@/app/components/BookingConfirmationPage';
 import { Footer } from '@/app/components/Footer';
 import { CustomCursor } from '@/app/components/CustomCursor';
 
@@ -47,13 +48,46 @@ function RouteFallback() {
 
 export default function App() {
   const { route, navigate } = useRouter();
+  const [confirmedSessionId, setConfirmedSessionId] = useState<string | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('booking') === 'success') {
+      return params.get('session_id')?.trim() || null;
+    }
+    return null;
+  });
+
+  // Scroll to initial #hash target (e.g. /#book or ?booking=cancelled#book) after React mounts
+  useEffect(() => {
+    if (confirmedSessionId || route.page !== 'home') return;
+    const hash = window.location.hash.replace(/^#/, '');
+    if (!hash) return;
+    const timer = window.setTimeout(() => {
+      document.getElementById(hash)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [confirmedSessionId, route.page]);
+
+  const handleDismissConfirmation = (targetPath = '/') => {
+    setConfirmedSessionId(null);
+    window.history.replaceState(null, '', targetPath);
+    navigate(targetPath);
+  };
+
+  const handleNavigate = (to: string) => {
+    if (confirmedSessionId) {
+      setConfirmedSessionId(null);
+    }
+    navigate(to);
+  };
 
   useEffect(() => {
     let title = 'Wakerobin Beauty — Chiara Hamilton';
     let description = DEFAULT_DESCRIPTION;
     let canonicalPath = '/';
 
-    if (route.page === 'types') {
+    if (confirmedSessionId) {
+      title = 'Booking Confirmed — Wakerobin Beauty';
+    } else if (route.page === 'types') {
       title = 'The 12 Color Types — Wakerobin Beauty';
       description =
         'Explore all 12 seasonal color types across Spring, Summer, Autumn, and Winter — palettes, color dimensions, and natural harmony previews by Chiara Hamilton.';
@@ -90,7 +124,7 @@ export default function App() {
       updateMetaTag('link[rel="canonical"]', 'href', url);
       updateMetaTag('meta[property="og:url"]', 'content', url);
     }
-  }, [route]);
+  }, [confirmedSessionId, route]);
 
   const isStudio = route.page === 'studio';
 
@@ -101,34 +135,43 @@ export default function App() {
         className="relative min-h-screen overflow-x-clip"
       >
         {!isStudio && <CustomCursor />}
-        {!isStudio && <Navigation route={route} navigate={navigate} />}
+        {!isStudio && <Navigation route={route} navigate={handleNavigate} />}
 
         <main className="relative">
-          {route.page === 'home' && (
+          {confirmedSessionId ? (
+            <BookingConfirmationPage
+              sessionId={confirmedSessionId}
+              onDismiss={handleDismissConfirmation}
+            />
+          ) : (
             <>
-              <Hero />
-              <AboutMe />
-              <Consultation navigate={navigate} />
-              <Connect />
+              {route.page === 'home' && (
+                <>
+                  <Hero />
+                  <AboutMe />
+                  <Consultation navigate={handleNavigate} />
+                  <Connect />
+                </>
+              )}
+
+              <Suspense fallback={<RouteFallback />}>
+                {route.page === 'types' && <ColorTypesPage navigate={handleNavigate} />}
+
+                {route.page === 'type-detail' && (
+                  <ColorTypeSheet slug={route.slug} navigate={handleNavigate} />
+                )}
+
+                {route.page === 'sample-sheet' && (
+                  <SamplePersonalizedSheet navigate={handleNavigate} />
+                )}
+
+                {route.page === 'studio' && <SheetBuilder navigate={handleNavigate} />}
+              </Suspense>
             </>
           )}
-
-          <Suspense fallback={<RouteFallback />}>
-            {route.page === 'types' && <ColorTypesPage navigate={navigate} />}
-
-            {route.page === 'type-detail' && (
-              <ColorTypeSheet slug={route.slug} navigate={navigate} />
-            )}
-
-            {route.page === 'sample-sheet' && (
-              <SamplePersonalizedSheet navigate={navigate} />
-            )}
-
-            {route.page === 'studio' && <SheetBuilder navigate={navigate} />}
-          </Suspense>
         </main>
 
-        {!isStudio && <Footer navigate={navigate} />}
+        {!isStudio && <Footer navigate={handleNavigate} />}
       </div>
     </MotionConfig>
   );

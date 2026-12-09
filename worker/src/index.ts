@@ -1216,7 +1216,7 @@ async function handleCreateCheckout(request: Request, env: RuntimeEnv): Promise<
     mode: 'payment',
     allow_promotion_codes: 'true',
     customer_email: email,
-    success_url: `${returnOrigin}/?booking=success&session_id={CHECKOUT_SESSION_ID}#book`,
+    success_url: `${returnOrigin}/?booking=success&session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${returnOrigin}/?booking=cancelled#book`,
     'line_items[0][quantity]': '1',
     'line_items[0][price_data][currency]': 'usd',
@@ -1314,6 +1314,8 @@ async function finalizePaidBooking(
   const guardKey = `finalizing:${booking.id}`;
   const alreadyFinalizing = await env.BOOKING_KV.get(guardKey);
   if (alreadyFinalizing) {
+    // Wait briefly so concurrent webhook can finish writing paid status + videoRoomUrl
+    await new Promise((resolve) => setTimeout(resolve, 800));
     const fresh = await env.BOOKING_KV.get<BookingRecord>(`booking:${booking.id}`, 'json');
     return fresh ?? booking;
   }
