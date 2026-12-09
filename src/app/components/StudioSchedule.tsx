@@ -2,11 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   CalendarOff,
+  CalendarPlus,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Copy,
+  ExternalLink,
   Mail,
   MessageSquare,
   Phone,
@@ -14,12 +17,14 @@ import {
   Save,
   Sparkles,
   UserCheck,
+  Video,
 } from 'lucide-react';
 import {
   ALL_HOUR_SLOTS,
   DEFAULT_AVAILABILITY,
   STUDIO_TIMEZONE_OPTIONS,
   WEEKDAY_NAMES,
+  downloadBookingIcsFile,
   formatDateKey,
   formatDisplayDate,
   formatTime24To12,
@@ -210,8 +215,8 @@ export function StudioSchedule({
           </div>
           <p className="text-xs text-foreground/70 mt-1">
             {liveMode
-              ? 'Connected to live Cloudflare Worker (R2 headshots · Stripe $100 Checkout · Twilio SMS alerts).'
-              : 'Preview Mode: edits immediately update the public calendar at /#book in this browser. Deploy the Cloudflare Worker in /worker to enable live Stripe payments and SMS texts.'}
+              ? 'Connected to live Cloudflare Worker (R2 headshots · Stripe $100 · Daily.co video rooms · Email/.ics invites · Twilio SMS).'
+              : 'Preview Mode: edits immediately update the public calendar at /#book in this browser. Deploy the Cloudflare Worker in /worker to enable live Stripe payments, Daily.co rooms, and SMS texts.'}
           </p>
         </div>
 
@@ -490,6 +495,12 @@ export function StudioSchedule({
                             SMS Sent
                           </span>
                         )}
+                        {b.emailSent && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2E1A1F]/8 text-foreground/70 text-[10px] font-medium">
+                            <Mail aria-hidden="true" className="w-3 h-3" />
+                            Email + .ics Sent
+                          </span>
+                        )}
                       </div>
 
                       <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-foreground/75">
@@ -531,6 +542,51 @@ export function StudioSchedule({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      {(b.videoHostUrl || b.videoRoomUrl) && (
+                        <a
+                          href={b.videoHostUrl || b.videoRoomUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#006D77] hover:bg-[#005860] text-white text-xs font-semibold uppercase tracking-wider transition-colors"
+                        >
+                          <Video aria-hidden="true" className="w-3.5 h-3.5" />
+                          Join Video (Host)
+                          <ExternalLink aria-hidden="true" className="w-3 h-3 opacity-80" />
+                        </a>
+                      )}
+                      {b.videoRoomUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!b.videoRoomUrl) return;
+                            void navigator.clipboard?.writeText(b.videoRoomUrl).then(() => {
+                              onToast(`Copied client video link for ${b.clientName}`);
+                            });
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-foreground/15 bg-white text-xs font-medium text-foreground/80 hover:border-[#8B1538]"
+                        >
+                          <Copy aria-hidden="true" className="w-3.5 h-3.5" />
+                          Client Link
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadBookingIcsFile({
+                            id: b.id,
+                            date: b.date,
+                            time: b.time,
+                            timezone: b.timezone,
+                            clientName: b.clientName,
+                            videoUrl: b.videoHostUrl || b.videoRoomUrl,
+                            role: 'host',
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-foreground/15 bg-white text-xs font-medium text-foreground/80 hover:border-[#8B1538]"
+                      >
+                        <CalendarPlus aria-hidden="true" className="w-3.5 h-3.5" />
+                        .ics
+                      </button>
                       {!hasLoadedPhotos && b.headshots.length > 0 && (
                         <button
                           type="button"

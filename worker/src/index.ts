@@ -30,6 +30,11 @@ interface BookingRecord {
   status: 'pending_payment' | 'paid' | 'cancelled';
   stripeSessionId?: string;
   smsSent?: boolean;
+  emailSent?: boolean;
+  videoRoomName?: string;
+  videoRoomUrl?: string;
+  /** Host-only Daily.co join link with owner token — returned only to /api/admin/* and Chiara's SMS/email */
+  videoHostUrl?: string;
   headshots: StoredHeadshotMeta[];
 }
 
@@ -41,6 +46,10 @@ interface WorkerSecrets {
   TWILIO_AUTH_TOKEN?: string;
   TWILIO_FROM_NUMBER?: string;
   CHIARA_PHONE_NUMBER?: string;
+  DAILY_API_KEY?: string;
+  RESEND_API_KEY?: string;
+  EMAIL_FROM?: string;
+  CHIARA_EMAIL?: string;
 }
 
 type RuntimeEnv = Env & WorkerSecrets;
@@ -159,6 +168,456 @@ function formatTime12(time24: string): string {
   return `${hr}:${String(m).padStart(2, '0')} ${suffix}`;
 }
 
+function formatReadableDate(dateStr: string): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return dateStr;
+  return new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+function getTimezoneShort(ianaTz: string, refDate: Date): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: ianaTz,
+      timeZoneName: 'short',
+    }).formatToParts(refDate);
+    return parts.find((p) => p.type === 'timeZoneName')?.value ?? ianaTz;
+  } catch {
+    return ianaTz;
+  }
+}
+
+/** Convert a wall-clock YYYY-MM-DD + HH:MM in an IANA timezone into an exact UTC Date (DST-safe). */
+function zonedWallTimeToUtc(dateStr: string, timeStr: string, timeZone: string): Date {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const [hh, mm] = timeStr.split(':').map(Number);
+  const guessUtcMs = Date.UTC(y, (m || 1) - 1, d || 1, hh || 0, mm || 0, 0);
+
+  const getOffsetMs = (utcMs: number): number => {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      }).formatToParts(new Date(utcMs));
+      const map: Record<string, string> = {};
+      for (const p of parts) {
+        if (p.type !== 'literal') map[p.type] = p.value;
+      }
+      const hourNum = map.hour === '24' ? 0 : Number(map.hour);
+      const asUtc = Date.UTC(
+        Number(map.year),
+        Number(map.month) - 1,
+        Number(map.day),
+        hourNum,
+        Number(map.minute),
+        Number(map.second),
+      );
+      return asUtc - utcMs;
+    } catch {
+      return 0;
+    }
+  };
+
+  const firstPass = guessUtcMs - getOffsetMs(guessUtcMs);
+  return new Date(guessUtcMs - getOffsetMs(firstPass));
+}
+
+function toIcsUtcStamp(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    `${date.getUTCFullYear()}` +
+    `${pad(date.getUTCMonth() + 1)}` +
+    `${pad(date.getUTCDate())}T` +
+    `${pad(date.getUTCHours())}` +
+    `${pad(date.getUTCMinutes())}` +
+    `${pad(date.getUTCSeconds())}Z`
+  );
+}
+
+function escapeIcsText(input: string): string {
+  return input
+    .replace(/\\/g, '\\\\')
+    .replace(/\r?\n/g, '\\n')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,');
+}
+
+function escapeHtml(input: string): string {
+  return input
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function utf8ToBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+/** Build an RFC 5545 .ics calendar invite for either the client or Chiara (host). */
+function buildBookingIcs(booking: BookingRecord, role: 'client' | 'host' = 'client'): string {
+  const startUtc = zonedWallTimeToUtc(booking.date, booking.time, booking.timezone);
+  const endUtc = new Date(startUtc.getTime() + 60 * 60 * 1000);
+  const nowUtc = new Date();
+
+  const joinUrl =
+    role === 'host' ? booking.videoHostUrl || booking.videoRoomUrl : booking.videoRoomUrl;
+
+  const summary =
+    role === 'host'
+      ? `Personal Color Analysis — ${booking.clientName}`
+      : 'Personal Color Analysis — Wakerobin Beauty';
+
+  const descLines =
+    role === 'host'
+      ? [
+          `Client: ${booking.clientName} (${booking.clientEmail} · ${booking.clientPhone})`,
+          joinUrl ? `Host Video Link (opens in browser): ${joinUrl}` : '',
+          `Headshots & Color Demos Studio: https://wakerobinbeauty.com/studio`,
+          booking.notes ? `Client notes: ${booking.notes}` : '',
+        ]
+      : [
+          `Your 1-hour virtual Personal Color Analysis with Chiara Hamilton (Wakerobin Beauty).`,
+          joinUrl
+            ? `Join your private video room (no download required, opens 15 min early): ${joinUrl}`
+            : 'Chiara will send your private video consultation link before your appointment.',
+          'Before we meet: sit near soft natural daylight if possible, and have any favorite jewelry or lip colors nearby if you would like to ask about them.',
+          'Questions? Reply to hello@wakerobinbeauty.com',
+        ];
+
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Wakerobin Beauty//Personal Color Analysis//EN',
+    'CALSCALE:GREGORIAN',
+    'METHOD:REQUEST',
+    'BEGIN:VEVENT',
+    `UID:${booking.id}@wakerobinbeauty.com`,
+    `DTSTAMP:${toIcsUtcStamp(nowUtc)}`,
+    `DTSTART:${toIcsUtcStamp(startUtc)}`,
+    `DTEND:${toIcsUtcStamp(endUtc)}`,
+    `SUMMARY:${escapeIcsText(summary)}`,
+    `LOCATION:${escapeIcsText(joinUrl || 'Virtual Video Consultation (Wakerobin Beauty)')}`,
+    `DESCRIPTION:${escapeIcsText(descLines.filter(Boolean).join('\n\n'))}`,
+    ...(joinUrl ? [`URL:${joinUrl}`] : []),
+    'STATUS:CONFIRMED',
+    'BEGIN:VALARM',
+    'TRIGGER:-PT30M',
+    'ACTION:DISPLAY',
+    'DESCRIPTION:Your Wakerobin Beauty Personal Color Analysis starts in 30 minutes.',
+    'END:VALARM',
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ];
+
+  return `${lines.join('\r\n')}\r\n`;
+}
+
+/** Create a unique private Daily.co video room + owner host token for Chiara. */
+async function createDailyConsultationRoom(
+  env: RuntimeEnv,
+  booking: BookingRecord,
+): Promise<{ roomName: string; roomUrl: string; hostUrl: string } | null> {
+  if (!env.DAILY_API_KEY) {
+    console.log(
+      JSON.stringify({ message: 'daily_not_configured_skipping_room', bookingId: booking.id }),
+    );
+    return null;
+  }
+
+  const startUtc = zonedWallTimeToUtc(booking.date, booking.time, booking.timezone);
+  const startEpoch = Math.floor(startUtc.getTime() / 1000);
+  // Open 15 minutes early; keep valid 2.5 hours past start so sessions never cut off unexpectedly
+  const nbf = startEpoch - 15 * 60;
+  const exp = startEpoch + 150 * 60;
+  const roomName = `wakerobin-${booking.date}-${booking.id.slice(0, 8)}`.toLowerCase();
+
+  const roomRes = await fetch('https://api.daily.co/v1/rooms', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${env.DAILY_API_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: roomName,
+      privacy: 'private',
+      properties: {
+        nbf,
+        exp,
+        enable_screenshare: true,
+        enable_knocking: true,
+        enable_chat: true,
+        max_participants: 4,
+      },
+    }),
+  });
+
+  if (!roomRes.ok) {
+    const errText = await roomRes.text().catch(() => '');
+    console.error(
+      JSON.stringify({
+        message: 'daily_room_creation_failed',
+        bookingId: booking.id,
+        status: roomRes.status,
+        error: errText.slice(0, 300),
+      }),
+    );
+    return null;
+  }
+
+  const roomData = (await roomRes.json()) as { name: string; url: string };
+  let hostUrl = roomData.url;
+
+  // Issue an owner meeting token so Chiara joins straight in and admits the client from the lobby
+  const tokenRes = await fetch('https://api.daily.co/v1/meeting-tokens', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${env.DAILY_API_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      properties: {
+        room_name: roomData.name,
+        is_owner: true,
+        user_name: 'Chiara Hamilton',
+        exp,
+      },
+    }),
+  });
+
+  if (tokenRes.ok) {
+    const tokenData = (await tokenRes.json()) as { token?: string };
+    if (tokenData.token) {
+      hostUrl = `${roomData.url}?t=${encodeURIComponent(tokenData.token)}`;
+    }
+  } else {
+    const errText = await tokenRes.text().catch(() => '');
+    console.error(
+      JSON.stringify({
+        message: 'daily_owner_token_failed',
+        bookingId: booking.id,
+        status: tokenRes.status,
+        error: errText.slice(0, 200),
+      }),
+    );
+  }
+
+  console.log(
+    JSON.stringify({
+      message: 'daily_room_created',
+      bookingId: booking.id,
+      roomName: roomData.name,
+    }),
+  );
+
+  return {
+    roomName: roomData.name,
+    roomUrl: roomData.url,
+    hostUrl,
+  };
+}
+
+/** Send branded client confirmation email + .ics invite via Resend (and optional host invite to Chiara). */
+async function sendConfirmationEmails(env: RuntimeEnv, booking: BookingRecord): Promise<boolean> {
+  if (!env.RESEND_API_KEY) {
+    console.log(
+      JSON.stringify({ message: 'resend_not_configured_skipping_email', bookingId: booking.id }),
+    );
+    return false;
+  }
+
+  const fromAddress = env.EMAIL_FROM?.trim() || env.DEFAULT_EMAIL_FROM;
+  const replyTo = env.REPLY_TO_EMAIL || 'hello@wakerobinbeauty.com';
+  const startUtc = zonedWallTimeToUtc(booking.date, booking.time, booking.timezone);
+  const readableDate = formatReadableDate(booking.date);
+  const readableTime = `${formatTime12(booking.time)} ${getTimezoneShort(booking.timezone, startUtc)}`;
+  const amountText = `$${(booking.amountCents / 100).toFixed(0)}`;
+  const firstName = booking.clientName.split(/\s+/)[0] || booking.clientName;
+
+  const clientIcs = buildBookingIcs(booking, 'client');
+  const clientHtml = `
+<!DOCTYPE html>
+<html lang="en">
+<body style="margin:0;padding:0;background-color:#FFFBF5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#2E1A1F;">
+  <div style="max-width:580px;margin:0 auto;padding:36px 20px;">
+    <div style="background:#FFFFFF;border:1px solid #EDE2D8;border-radius:20px;padding:36px 32px;">
+      <div style="font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#C83E4D;font-weight:600;margin-bottom:8px;">
+        Wakerobin Beauty
+      </div>
+      <h1 style="margin:0 0 12px;font-family:Georgia,'Times New Roman',serif;font-size:30px;font-weight:600;color:#2E1A1F;">
+        Your Color Analysis Is Confirmed
+      </h1>
+      <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#543B42;">
+        Hi ${escapeHtml(firstName)}, thank you for booking your 1-hour Personal Color Analysis with Chiara. Your ${amountText} payment and 3 daylight headshots have been received.
+      </p>
+
+      <div style="background:#FFFBF5;border:1px solid #EDE2D8;border-radius:14px;padding:20px 22px;margin-bottom:24px;">
+        <div style="font-size:11px;letter-spacing:0.16em;text-transform:uppercase;color:#8B1538;font-weight:600;margin-bottom:6px;">
+          Appointment Details
+        </div>
+        <div style="font-size:17px;font-weight:600;color:#2E1A1F;margin-bottom:4px;">
+          ${escapeHtml(readableDate)}
+        </div>
+        <div style="font-size:15px;color:#543B42;">
+          ${escapeHtml(readableTime)} · 60 Minutes (Virtual)
+        </div>
+      </div>
+
+      ${
+        booking.videoRoomUrl
+          ? `<div style="text-align:center;margin:28px 0;">
+        <a href="${escapeHtml(booking.videoRoomUrl)}" style="display:inline-block;background:#8B1538;color:#FFFFFF;text-decoration:none;font-size:13px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;padding:15px 28px;border-radius:12px;">
+          Join Your Private Video Room
+        </a>
+        <p style="margin:12px 0 0;font-size:12px;color:#755A62;">
+          Opens directly in Safari or Chrome — no app download required. The room opens 15 minutes before your appointment.
+        </p>
+        <p style="margin:6px 0 0;font-size:12px;word-break:break-all;color:#8B1538;">
+          ${escapeHtml(booking.videoRoomUrl)}
+        </p>
+      </div>`
+          : `<p style="font-size:14px;color:#543B42;margin:20px 0;">
+        Chiara will send your private video link prior to your session.
+      </p>`
+      }
+
+      <div style="border-top:1px solid #EFE5DC;padding-top:20px;margin-top:24px;font-size:13px;line-height:1.65;color:#543B42;">
+        <strong style="color:#2E1A1F;">Quick prep for our call:</strong><br/>
+        • A calendar invite (<code>wakerobin-color-analysis.ics</code>) is attached to this email so you can add it to Apple, Google, or Outlook Calendar.<br/>
+        • During our hour together, Chiara will walk through your color theory overview, side-by-side color demos using your photos, and guidance for clothing, jewelry, and makeup — followed by your custom Personal Color Profile.
+      </div>
+    </div>
+
+    <p style="text-align:center;font-size:12px;color:#8A7279;margin-top:20px;">
+      Need to reschedule? Reply directly to this email or write to <a href="mailto:${escapeHtml(replyTo)}" style="color:#8B1538;">${escapeHtml(replyTo)}</a>.
+    </p>
+  </div>
+</body>
+</html>`.trim();
+
+  const clientText = [
+    `Hi ${firstName},`,
+    '',
+    `Your 1-hour Personal Color Analysis with Chiara Hamilton (Wakerobin Beauty) is confirmed!`,
+    `Payment received: ${amountText} · 3 daylight headshots received.`,
+    '',
+    `Date & Time: ${readableDate} at ${readableTime}`,
+    booking.videoRoomUrl
+      ? `Private Video Room (opens in browser, no download needed): ${booking.videoRoomUrl}`
+      : 'Chiara will follow up with your video room link shortly.',
+    '',
+    'A calendar invite (wakerobin-color-analysis.ics) is attached to this email.',
+    `Questions or need to reschedule? Reply to ${replyTo}.`,
+  ].join('\n');
+
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: fromAddress,
+      to: [booking.clientEmail],
+      reply_to: replyTo,
+      subject: `Confirmed: Your Personal Color Analysis on ${readableDate}`,
+      html: clientHtml,
+      text: clientText,
+      attachments: [
+        {
+          filename: 'wakerobin-color-analysis.ics',
+          content: utf8ToBase64(clientIcs),
+          content_type: 'text/calendar; charset=utf-8; method=REQUEST',
+        },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    console.error(
+      JSON.stringify({
+        message: 'resend_client_email_failed',
+        bookingId: booking.id,
+        status: res.status,
+        error: errText.slice(0, 300),
+      }),
+    );
+    return false;
+  }
+
+  console.log(JSON.stringify({ message: 'resend_client_email_sent', bookingId: booking.id }));
+
+  // Optionally also email Chiara a host copy with her owner join link + .ics calendar invite
+  if (env.CHIARA_EMAIL?.trim()) {
+    const hostIcs = buildBookingIcs(booking, 'host');
+    const hostLink = booking.videoHostUrl || booking.videoRoomUrl || '';
+    const hostRes = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromAddress,
+        to: [env.CHIARA_EMAIL.trim()],
+        reply_to: booking.clientEmail,
+        subject: `New Paid Booking (${amountText}): ${booking.clientName} — ${readableDate}`,
+        text: [
+          `New Personal Color Analysis booked & paid (${amountText})`,
+          `Client: ${booking.clientName}`,
+          `Email: ${booking.clientEmail}`,
+          `Phone: ${booking.clientPhone}`,
+          `When: ${readableDate} at ${readableTime}`,
+          hostLink ? `Host Video Room (admits client automatically): ${hostLink}` : '',
+          `Open Studio & 3 Headshots: ${env.ALLOWED_ORIGIN}/studio`,
+          booking.notes ? `Notes: ${booking.notes}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        attachments: [
+          {
+            filename: 'wakerobin-host-session.ics',
+            content: utf8ToBase64(hostIcs),
+            content_type: 'text/calendar; charset=utf-8; method=REQUEST',
+          },
+        ],
+      }),
+    });
+    if (!hostRes.ok) {
+      const errText = await hostRes.text().catch(() => '');
+      console.error(
+        JSON.stringify({
+          message: 'resend_host_email_failed',
+          bookingId: booking.id,
+          status: hostRes.status,
+          error: errText.slice(0, 200),
+        }),
+      );
+    }
+  }
+
+  return true;
+}
+
 /** Verify Stripe Webhook `Stripe-Signature` header using Web Crypto HMAC-SHA256 */
 async function verifyStripeWebhookSignature(
   payload: string,
@@ -224,6 +683,8 @@ async function sendChiaraSms(env: RuntimeEnv, booking: BookingRecord): Promise<b
           ? 'Hair: Natural color'
           : '';
 
+  const hostLink = booking.videoHostUrl || booking.videoRoomUrl;
+
   const bodyText = [
     `New Wakerobin Color Analysis booked & paid ($${(booking.amountCents / 100).toFixed(0)})!`,
     `Client: ${booking.clientName}`,
@@ -231,6 +692,7 @@ async function sendChiaraSms(env: RuntimeEnv, booking: BookingRecord): Promise<b
     `Phone: ${booking.clientPhone}`,
     `Email: ${booking.clientEmail}`,
     hairSummary,
+    hostLink ? `Video (Host): ${hostLink}` : '',
     `3 headshots are ready in ${env.ALLOWED_ORIGIN}/studio`,
   ]
     .filter(Boolean)
@@ -454,6 +916,7 @@ async function handleCreateCheckout(request: Request, env: RuntimeEnv): Promise<
     status: 'pending_payment',
     stripeSessionId: session.id,
     smsSent: false,
+    emailSent: false,
     headshots: uploadedHeadshots,
   };
 
@@ -471,6 +934,73 @@ async function handleCreateCheckout(request: Request, env: RuntimeEnv): Promise<
   );
 
   return jsonResponse({ checkoutUrl: session.url, booking }, request, env, 201);
+}
+
+/**
+ * Idempotently finalize a paid booking:
+ * 1) Permanently lock the slot in KV
+ * 2) Provision a private Daily.co video room + owner host link (if DAILY_API_KEY is set)
+ * 3) Persist paid status & video links
+ * 4) Send Twilio SMS to Chiara + Resend confirmation email (.ics invite) asynchronously
+ */
+async function finalizePaidBooking(
+  env: RuntimeEnv,
+  booking: BookingRecord,
+  ctx: ExecutionContext,
+): Promise<BookingRecord> {
+  if (booking.status === 'paid') return booking;
+
+  // Lightweight KV guard to prevent duplicate room/SMS/email if webhook & verify redirect race
+  const guardKey = `finalizing:${booking.id}`;
+  const alreadyFinalizing = await env.BOOKING_KV.get(guardKey);
+  if (alreadyFinalizing) {
+    const fresh = await env.BOOKING_KV.get<BookingRecord>(`booking:${booking.id}`, 'json');
+    return fresh ?? booking;
+  }
+  await env.BOOKING_KV.put(guardKey, '1', { expirationTtl: 120 });
+
+  let roomInfo: { roomName: string; roomUrl: string; hostUrl: string } | null = null;
+  if (!booking.videoRoomUrl) {
+    roomInfo = await createDailyConsultationRoom(env, booking);
+  }
+
+  const updated: BookingRecord = {
+    ...booking,
+    status: 'paid',
+    videoRoomName: roomInfo?.roomName ?? booking.videoRoomName,
+    videoRoomUrl: roomInfo?.roomUrl ?? booking.videoRoomUrl,
+    videoHostUrl: roomInfo?.hostUrl ?? booking.videoHostUrl,
+  };
+
+  // Permanently lock the booked time slot and persist updated booking
+  await env.BOOKING_KV.put(slotLockKey(booking.date, booking.time), booking.id);
+  await saveBookingRecord(env, updated);
+
+  // Dispatch Twilio SMS + Resend email asynchronously so Stripe/client get an instant response
+  ctx.waitUntil(
+    Promise.all([
+      booking.smsSent ? Promise.resolve(true) : sendChiaraSms(env, updated),
+      booking.emailSent ? Promise.resolve(true) : sendConfirmationEmails(env, updated),
+    ]).then(async ([smsOk, emailOk]) => {
+      if (smsOk !== updated.smsSent || emailOk !== updated.emailSent) {
+        await saveBookingRecord(env, {
+          ...updated,
+          smsSent: smsOk || updated.smsSent,
+          emailSent: emailOk || updated.emailSent,
+        });
+      }
+    }),
+  );
+
+  console.log(
+    JSON.stringify({
+      message: 'booking_paid_confirmed',
+      bookingId: booking.id,
+      hasVideoRoom: Boolean(updated.videoRoomUrl),
+    }),
+  );
+
+  return updated;
 }
 
 async function handleStripeWebhook(
@@ -504,21 +1034,7 @@ async function handleStripeWebhook(
   if (!booking) return new Response('OK', { status: 200 });
 
   if (event.type === 'checkout.session.completed' && booking.status !== 'paid') {
-    const updated: BookingRecord = { ...booking, status: 'paid' };
-    // Permanently lock the booked time slot
-    await env.BOOKING_KV.put(slotLockKey(booking.date, booking.time), booking.id);
-    await saveBookingRecord(env, updated);
-
-    // Send Twilio SMS to Chiara asynchronously so Stripe gets an instant 200 OK
-    ctx.waitUntil(
-      sendChiaraSms(env, updated).then(async (sent) => {
-        if (sent) {
-          await saveBookingRecord(env, { ...updated, smsSent: true });
-        }
-      }),
-    );
-
-    console.log(JSON.stringify({ message: 'booking_paid_confirmed', bookingId }));
+    await finalizePaidBooking(env, booking, ctx);
   } else if (event.type === 'checkout.session.expired' && booking.status === 'pending_payment') {
     await env.BOOKING_KV.delete(slotLockKey(booking.date, booking.time));
     await saveBookingRecord(env, { ...booking, status: 'cancelled' });
@@ -528,7 +1044,11 @@ async function handleStripeWebhook(
   return new Response('OK', { status: 200 });
 }
 
-async function handleVerifyCheckout(request: Request, env: RuntimeEnv): Promise<Response> {
+async function handleVerifyCheckout(
+  request: Request,
+  env: RuntimeEnv,
+  ctx: ExecutionContext,
+): Promise<Response> {
   const url = new URL(request.url);
   const sessionId = url.searchParams.get('session_id')?.trim();
   if (!sessionId) {
@@ -540,22 +1060,72 @@ async function handleVerifyCheckout(request: Request, env: RuntimeEnv): Promise<
     return jsonResponse({ status: 'unknown' }, request, env, 404);
   }
 
-  const booking = await env.BOOKING_KV.get<BookingRecord>(`booking:${bookingId}`, 'json');
+  let booking = await env.BOOKING_KV.get<BookingRecord>(`booking:${bookingId}`, 'json');
   if (!booking) {
     return jsonResponse({ status: 'unknown' }, request, env, 404);
   }
 
+  // Fallback check with Stripe in case redirect arrived slightly before webhook completed
+  if (booking.status === 'pending_payment' && env.STRIPE_SECRET_KEY) {
+    const stripeRes = await fetch(
+      `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`,
+      {
+        headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}` },
+      },
+    );
+    if (stripeRes.ok) {
+      const session = (await stripeRes.json()) as { payment_status?: string };
+      if (session.payment_status === 'paid') {
+        booking = await finalizePaidBooking(env, booking, ctx);
+      }
+    }
+  }
+
+  const apiOrigin = new URL(request.url).origin;
   return jsonResponse(
     {
       status: booking.status,
+      id: booking.id,
       date: booking.date,
       time: booking.time,
       timezone: booking.timezone,
       clientName: booking.clientName,
+      videoRoomUrl: booking.videoRoomUrl,
+      calendarUrl:
+        booking.status === 'paid'
+          ? `${apiOrigin}/api/bookings/calendar.ics?session_id=${encodeURIComponent(sessionId)}`
+          : undefined,
     },
     request,
     env,
   );
+}
+
+async function handleDownloadCalendarIcs(request: Request, env: RuntimeEnv): Promise<Response> {
+  const url = new URL(request.url);
+  const sessionId = url.searchParams.get('session_id')?.trim();
+  if (!sessionId) {
+    return new Response('Missing session_id', { status: 400 });
+  }
+
+  const bookingId = await env.BOOKING_KV.get(`stripe-session:${sessionId}`);
+  if (!bookingId) return new Response('Not found', { status: 404 });
+
+  const booking = await env.BOOKING_KV.get<BookingRecord>(`booking:${bookingId}`, 'json');
+  if (!booking || booking.status !== 'paid') {
+    return new Response('Booking not confirmed', { status: 404 });
+  }
+
+  const ics = buildBookingIcs(booking, 'client');
+  return new Response(ics, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/calendar; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="wakerobin-color-analysis.ics"',
+      'Cache-Control': 'private, no-store',
+      ...getCorsHeaders(request, env),
+    },
+  });
 }
 
 export default {
@@ -578,7 +1148,11 @@ export default {
       }
 
       if (request.method === 'GET' && pathname === '/api/bookings/verify') {
-        return await handleVerifyCheckout(request, env);
+        return await handleVerifyCheckout(request, env, ctx);
+      }
+
+      if (request.method === 'GET' && pathname === '/api/bookings/calendar.ics') {
+        return await handleDownloadCalendarIcs(request, env);
       }
 
       if (request.method === 'POST' && pathname === '/api/webhooks/stripe') {

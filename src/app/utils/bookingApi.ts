@@ -255,10 +255,13 @@ export async function createBookingCheckout(
 
 export async function verifyStripeCheckoutSession(sessionId: string): Promise<{
   status: string;
+  id?: string;
   date?: string;
   time?: string;
   timezone?: string;
   clientName?: string;
+  videoRoomUrl?: string;
+  calendarUrl?: string;
 } | null> {
   if (!BOOKING_API_BASE) return null;
   const res = await fetch(
@@ -267,9 +270,12 @@ export async function verifyStripeCheckoutSession(sessionId: string): Promise<{
   if (!res.ok) return null;
   return (await res.json()) as {
     status: string;
+    id?: string;
     date?: string;
     time?: string;
     timezone?: string;
     clientName?: string;
+    videoRoomUrl?: string;
+    calendarUrl?: string;
   };
 }

@@ -3,10 +3,13 @@ import { motion, AnimatePresence } from 'motion/react';
 import {
   AlertCircle,
   Calendar,
+  CalendarPlus,
   Camera,
   Check,
   Clock,
+  Copy,
   CreditCard,
+  ExternalLink,
   FileText,
   Lock,
   Send,
@@ -14,10 +17,12 @@ import {
   Sparkles,
   Sun,
   Upload,
+  Video,
   X,
 } from 'lucide-react';
 import {
   DEFAULT_AVAILABILITY,
+  downloadBookingIcsFile,
   formatDisplayDate,
   formatTime24To12,
   getTimezoneShortLabel,
@@ -63,10 +68,13 @@ interface HeadshotUpload {
 }
 
 interface ConfirmedBookingSummary {
+  id?: string;
   date: string;
   time: string;
   timezone: string;
   clientName?: string;
+  videoRoomUrl?: string;
+  calendarUrl?: string;
   mode: 'live' | 'preview';
 }
 
@@ -94,6 +102,7 @@ export function Connect() {
   const [activeTab, setActiveTab] = useState<'booking' | 'message'>('booking');
   const [submittedType, setSubmittedType] = useState<'booking' | 'message' | null>(null);
   const [confirmedBooking, setConfirmedBooking] = useState<ConfirmedBookingSummary | null>(null);
+  const [copiedVideoLink, setCopiedVideoLink] = useState(false);
   const [checkoutBanner, setCheckoutBanner] = useState<string | null>(null);
   const resetTimerRef = useRef<number | null>(null);
 
@@ -166,10 +175,13 @@ export function Connect() {
       void verifyStripeCheckoutSession(sessionId).then((verified) => {
         if (verified && verified.status === 'paid') {
           setConfirmedBooking({
+            id: verified.id,
             date: verified.date ?? '',
             time: verified.time ?? '',
             timezone: verified.timezone ?? availabilityConfig.timezone,
             clientName: verified.clientName,
+            videoRoomUrl: verified.videoRoomUrl,
+            calendarUrl: verified.calendarUrl,
             mode: 'live',
           });
           setSubmittedType('booking');
@@ -349,10 +361,12 @@ export function Connect() {
 
       // Preview mode completed locally — show verified confirmation card & lock slot
       setConfirmedBooking({
+        id: result.booking.id,
         date: result.booking.date,
         time: result.booking.time,
         timezone: result.booking.timezone,
         clientName: result.booking.clientName,
+        videoRoomUrl: result.booking.videoRoomUrl,
         mode: 'preview',
       });
       setSubmittedType('booking');
@@ -932,6 +946,12 @@ export function Connect() {
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-4">
+                        <span className="text-[#FFFBF5]/70">Video Consultation</span>
+                        <span className="font-medium text-right text-[#FFFBF5]/90">
+                          Private browser room · No app download
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-4">
                         <span className="text-[#FFFBF5]/70">Daylight Headshots</span>
                         <span
                           className={`font-medium ${
@@ -1088,11 +1108,12 @@ export function Connect() {
               </h3>
 
               {submittedType === 'booking' && confirmedBooking ? (
-                <div className="space-y-4">
+                <div className="space-y-5">
                   <p className="text-base sm:text-lg text-foreground/80 max-w-lg mx-auto">
                     Your <strong>$100 Personal Color Analysis</strong> is confirmed and your 3
                     daylight headshots have been delivered to Chiara.
                   </p>
+
                   {confirmedBooking.date && confirmedBooking.time && (
                     <div className="inline-flex flex-wrap items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#FFFBF5] border border-foreground/12 text-sm font-semibold text-foreground">
                       <Calendar aria-hidden="true" className="w-4 h-4 text-[#8B1538]" />
@@ -1103,19 +1124,108 @@ export function Connect() {
                       </span>
                     </div>
                   )}
+
+                  {confirmedBooking.videoRoomUrl && (
+                    <div className="max-w-lg mx-auto rounded-2xl bg-[#FFFBF5] border border-[#006D77]/25 p-5 text-left space-y-3">
+                      <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#006D77]">
+                        <Video aria-hidden="true" className="w-3.5 h-3.5" />
+                        Your Private Video Consultation Room
+                      </div>
+                      <p className="text-xs text-foreground/75 leading-relaxed">
+                        Join right in Safari or Chrome — no app download needed. Your room opens 15
+                        minutes before your appointment, and we&apos;ve also sent this link to your
+                        email.
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <a
+                          href={confirmedBooking.videoRoomUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#006D77] hover:bg-[#005860] text-white text-xs font-semibold uppercase tracking-wider transition-colors"
+                        >
+                          <ExternalLink aria-hidden="true" className="w-3.5 h-3.5" />
+                          Open Video Room
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!confirmedBooking.videoRoomUrl) return;
+                            void navigator.clipboard
+                              ?.writeText(confirmedBooking.videoRoomUrl)
+                              .then(() => {
+                                setCopiedVideoLink(true);
+                                window.setTimeout(() => setCopiedVideoLink(false), 2200);
+                              });
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-foreground/15 bg-white text-xs font-medium text-foreground/80 hover:border-[#8B1538] transition-colors"
+                        >
+                          {copiedVideoLink ? (
+                            <Check aria-hidden="true" className="w-3.5 h-3.5 text-[#006D77]" />
+                          ) : (
+                            <Copy aria-hidden="true" className="w-3.5 h-3.5" />
+                          )}
+                          {copiedVideoLink ? 'Link Copied' : 'Copy Link'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {confirmedBooking.date && confirmedBooking.time && (
+                    <div className="flex flex-wrap items-center justify-center gap-3">
+                      {confirmedBooking.calendarUrl ? (
+                        <a
+                          href={confirmedBooking.calendarUrl}
+                          download="wakerobin-color-analysis.ics"
+                          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-foreground/15 bg-white hover:border-[#8B1538] text-xs font-semibold uppercase tracking-wider text-foreground transition-colors"
+                        >
+                          <CalendarPlus aria-hidden="true" className="w-4 h-4 text-[#8B1538]" />
+                          Add to Calendar (.ics)
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadBookingIcsFile({
+                              id: confirmedBooking.id,
+                              date: confirmedBooking.date,
+                              time: confirmedBooking.time,
+                              timezone: confirmedBooking.timezone,
+                              clientName: confirmedBooking.clientName,
+                              videoUrl: confirmedBooking.videoRoomUrl,
+                              role: 'client',
+                            })
+                          }
+                          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-foreground/15 bg-white hover:border-[#8B1538] text-xs font-semibold uppercase tracking-wider text-foreground transition-colors"
+                        >
+                          <CalendarPlus aria-hidden="true" className="w-4 h-4 text-[#8B1538]" />
+                          Add to Calendar (.ics)
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {confirmedBooking.mode === 'live' && (
+                    <p className="text-xs text-foreground/65 max-w-md mx-auto">
+                      A confirmation email with your calendar invite and private video link is on
+                      its way to your inbox.
+                    </p>
+                  )}
+
                   {confirmedBooking.mode === 'preview' && (
                     <p className="text-xs text-[#006D77] bg-[#006D77]/8 border border-[#006D77]/20 rounded-xl px-4 py-2.5 max-w-md mx-auto">
                       Preview mode: booking &amp; 3 headshots saved locally into{' '}
-                      <strong>/studio → Schedule</strong> (live Stripe Checkout &amp; SMS alerts
-                      activate once the Cloudflare Worker is deployed).
+                      <strong>/studio → Schedule</strong> (live Stripe Checkout, Daily.co video
+                      rooms, confirmation email, and SMS alerts activate on the deployed Worker).
                     </p>
                   )}
-                  <div className="pt-2">
+
+                  <div className="pt-1">
                     <button
                       type="button"
                       onClick={() => {
                         setSubmittedType(null);
                         setConfirmedBooking(null);
+                        setCopiedVideoLink(false);
                       }}
                       className="text-xs font-semibold uppercase tracking-wider text-[#8B1538] hover:underline"
                     >

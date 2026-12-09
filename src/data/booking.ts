@@ -50,6 +50,10 @@ export interface BookingRecord {
   status: 'pending_payment' | 'paid' | 'cancelled';
   stripeSessionId?: string;
   smsSent?: boolean;
+  emailSent?: boolean;
+  videoRoomName?: string;
+  videoRoomUrl?: string;
+  videoHostUrl?: string;
   headshots: StoredHeadshotMeta[];
 }
 
@@ -180,4 +184,137 @@ export function getAvailableSlotsForDate(
     const slotApproxLocal = new Date(y, m - 1, d, hh, mm);
     return slotApproxLocal.getTime() >= minAllowedMs;
   });
+}
+
+function zonedWallTimeToUtc(dateStr: string, timeStr: string, timeZone: string): Date {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const [hh, mm] = timeStr.split(':').map(Number);
+  const guessUtcMs = Date.UTC(y, (m || 1) - 1, d || 1, hh || 0, mm || 0, 0);
+
+  const getOffsetMs = (utcMs: number): number => {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      }).formatToParts(new Date(utcMs));
+      const map: Record<string, string> = {};
+      for (const p of parts) {
+        if (p.type !== 'literal') map[p.type] = p.value;
+      }
+      const hourNum = map.hour === '24' ? 0 : Number(map.hour);
+      const asUtc = Date.UTC(
+        Number(map.year),
+        Number(map.month) - 1,
+        Number(map.day),
+        hourNum,
+        Number(map.minute),
+        Number(map.second),
+      );
+      return asUtc - utcMs;
+    } catch {
+      return 0;
+    }
+  };
+
+  const firstPass = guessUtcMs - getOffsetMs(guessUtcMs);
+  return new Date(guessUtcMs - getOffsetMs(firstPass));
+}
+
+function toIcsUtcStamp(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    `${date.getUTCFullYear()}` +
+    `${pad(date.getUTCMonth() + 1)}` +
+    `${pad(date.getUTCDate())}T` +
+    `${pad(date.getUTCHours())}` +
+    `${pad(date.getUTCMinutes())}` +
+    `${pad(date.getUTCSeconds())}Z`
+  );
+}
+
+function escapeIcsText(input: string): string {
+  return input
+    .replace(/\\/g, '\\\\')
+    .replace(/\r?\n/g, '\\n')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,');
+}
+
+/** Generate and download a standard .ics calendar invite directly in the browser. */
+export function downloadBookingIcsFile(opts: {
+  id?: string;
+  date: string;
+  time: string;
+  timezone: string;
+  clientName?: string;
+  videoUrl?: string;
+  role?: 'client' | 'host';
+}): void {
+  const startUtc = zonedWallTimeToUtc(opts.date, opts.time, opts.timezone);
+  const endUtc = new Date(startUtc.getTime() + 60 * 60 * 1000);
+  const isHost = opts.role === 'host';
+
+  const summary = isHost
+    ? `Personal Color Analysis — ${opts.clientName || 'Client'}`
+    : 'Personal Color Analysis — Wakerobin Beauty';
+
+  const desc = isHost
+    ? [
+        opts.clientName ? `Client: ${opts.clientName}` : '',
+        opts.videoUrl ? `Host Video Room: ${opts.videoUrl}` : '',
+        'Wakerobin Studio: https://wakerobinbeauty.com/studio',
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+    : [
+        'Your 1-hour virtual Personal Color Analysis with Chiara Hamilton (Wakerobin Beauty).',
+        opts.videoUrl
+          ? `Join your private browser video room (no app download required, opens 15 min early): ${opts.videoUrl}`
+          : 'Chiara will send your private video room link prior to your session.',
+        'Questions? Email hello@wakerobinbeauty.com',
+      ].join('\n\n');
+
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Wakerobin Beauty//Personal Color Analysis//EN',
+    'CALSCALE:GREGORIAN',
+    'BEGIN:VEVENT',
+    `UID:${opts.id || `wakerobin-${opts.date}-${opts.time}`}@wakerobinbeauty.com`,
+    `DTSTAMP:${toIcsUtcStamp(new Date())}`,
+    `DTSTART:${toIcsUtcStamp(startUtc)}`,
+    `DTEND:${toIcsUtcStamp(endUtc)}`,
+    `SUMMARY:${escapeIcsText(summary)}`,
+    `LOCATION:${escapeIcsText(opts.videoUrl || 'Virtual Video Consultation (Wakerobin Beauty)')}`,
+    `DESCRIPTION:${escapeIcsText(desc)}`,
+    ...(opts.videoUrl ? [`URL:${opts.videoUrl}`] : []),
+    'STATUS:CONFIRMED',
+    'BEGIN:VALARM',
+    'TRIGGER:-PT30M',
+    'ACTION:DISPLAY',
+    'DESCRIPTION:Your Wakerobin Beauty Personal Color Analysis starts in 30 minutes.',
+    'END:VALARM',
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ];
+
+  const blob = new Blob([`${lines.join('\r\n')}\r\n`], {
+    type: 'text/calendar;charset=utf-8',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = isHost
+    ? `wakerobin-${opts.date}-host.ics`
+    : 'wakerobin-color-analysis.ics';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }

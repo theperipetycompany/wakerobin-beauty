@@ -38,6 +38,8 @@
   "vars": {
     "ALLOWED_ORIGIN": "https://wakerobinbeauty.com",
     "STUDIO_TIMEZONE": "America/New_York",
-    "CONSULTATION_PRICE_CENTS": "10000"
+    "CONSULTATION_PRICE_CENTS": "10000",
+    "DEFAULT_EMAIL_FROM": "Wakerobin Beauty <hello@wakerobinbeauty.com>",
+    "REPLY_TO_EMAIL": "hello@wakerobinbeauty.com"
   }
 }
