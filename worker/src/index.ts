@@ -920,37 +920,23 @@ async function handleContactInquiry(request: Request, env: RuntimeEnv): Promise<
     );
   }
 
-  const fromAddress = env.EMAIL_FROM?.trim() || env.DEFAULT_EMAIL_FROM;
   const html = `
-<!DOCTYPE html>
-<html lang="en">
-<body style="margin:0;padding:0;background-color:#FFFBF5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#2E1A1F;">
-  <div style="max-width:560px;margin:0 auto;padding:32px 20px;">
-    <div style="background:#FFFFFF;border:1px solid #EDE2D8;border-radius:18px;padding:32px 28px;">
-      <div style="font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#C83E4D;font-weight:600;margin-bottom:8px;">
-        Wakerobin Beauty · Website Inquiry
-      </div>
-      <h1 style="margin:0 0 16px;font-family:Georgia,'Times New Roman',serif;font-size:26px;font-weight:600;color:#2E1A1F;">
-        New Message from ${escapeHtml(name)}
-      </h1>
-      <p style="margin:0 0 18px;font-size:13px;color:#6E535B;">
-        <strong>Reply-To:</strong> <a href="mailto:${escapeHtml(email)}" style="color:#8B1538;">${escapeHtml(email)}</a>
-      </p>
-      <div style="background:#FFFBF5;border:1px solid #EDE2D8;border-radius:12px;padding:18px 20px;font-size:15px;line-height:1.65;color:#2E1A1F;white-space:pre-wrap;">${escapeHtml(message)}</div>
-      <p style="margin:18px 0 0;font-size:12px;color:#7D636B;">
-        Hit Reply in your inbox to respond directly to ${escapeHtml(name)}.
-      </p>
-    </div>
-  </div>
-</body>
-</html>`.trim();
+<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:15px;line-height:1.6;color:#2E1A1F;">
+  <p style="margin:0 0 14px;font-size:13px;color:#6E535B;">
+    <strong>New website inquiry</strong> from ${escapeHtml(name)} (${escapeHtml(email)})
+  </p>
+  <p style="margin:0 0 18px;white-space:pre-wrap;">${escapeHtml(message)}</p>
+  <p style="margin:0;font-size:12px;color:#7D636B;">
+    Hit Reply to respond directly to ${escapeHtml(name)}.
+  </p>
+</div>`.trim();
 
   const text = [
-    `New Wakerobin Beauty website inquiry from ${name} (${email}):`,
+    `New website inquiry from ${name} (${email}):`,
     '',
     message,
     '',
-    'Hit Reply to respond directly to the sender.',
+    `Hit Reply to respond directly to ${name}.`,
   ].join('\n');
 
   const res = await fetch('https://api.resend.com/emails', {
@@ -960,10 +946,10 @@ async function handleContactInquiry(request: Request, env: RuntimeEnv): Promise<
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      from: fromAddress,
+      from: 'Wakerobin Inbox <hello@wakerobinbeauty.com>',
       to: [targetEmail],
       reply_to: email,
-      subject: `Wakerobin Inquiry from ${name}`,
+      subject: `Question from ${name}`,
       html,
       text,
     }),
