@@ -30,21 +30,15 @@ const agendaItems = [
   },
   {
     step: '05',
-    title: 'Clothing',
-    detail: 'How to pair neutrals, statement pieces, patterns, and contrast levels to build a cohesive, effortless wardrobe.',
+    title: 'Clothing & Jewelry',
+    detail: 'Pairing your best neutrals, statement pieces, contrast levels, jewelry metals, finishes, and gemstones to build a cohesive, effortless wardrobe.',
     accent: '#FF6B6B',
   },
   {
     step: '06',
-    title: 'Jewelry',
-    detail: 'Identifying your ideal metals, finishes (polished vs. brushed), and gemstone tones that flatter your undertone.',
-    accent: '#FFB84D',
-  },
-  {
-    step: '07',
     title: 'Makeup',
     detail: 'Translating your seasonal palette into foolproof lip, cheek, eye, and brow tones tailored to your everyday routine.',
-    accent: '#FF8FB3',
+    accent: '#FFB84D',
   },
 ];
 
@@ -156,12 +150,12 @@ export function Consultation({ navigate }: ConsultationProps) {
           </div>
         </motion.div>
 
-        {/* 7-Step Agenda */}
+        {/* 6-Step Agenda (3x2 Desktop / 2x3 Tablet) */}
         <div className="mb-16">
           <div className="text-xs font-medium tracking-[0.22em] uppercase text-[#FFB84D] mb-8 text-center">
             What We Cover Together
           </div>
-          <div className="flex flex-wrap justify-center gap-5">
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
             {agendaItems.map((item, idx) => (
               <motion.div
                 key={item.step}
@@ -169,7 +163,7 @@ export function Consultation({ navigate }: ConsultationProps) {
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true, amount: 0.15 }}
                 transition={{ duration: 0.55, delay: idx * 0.05 }}
-                className="w-full md:w-[calc(50%-0.625rem)] lg:w-[calc(33.333%-0.84rem)] rounded-2xl border border-white/12 bg-white/[0.04] p-6 sm:p-7 flex flex-col justify-between"
+                className="rounded-2xl border border-white/12 bg-white/[0.04] p-6 sm:p-7 flex flex-col justify-between"
               >
                 <div>
                   <div className="flex items-center justify-between mb-4">
