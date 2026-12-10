@@ -26,6 +26,11 @@ const SamplePersonalizedSheet = lazy(() =>
 const SheetBuilder = lazy(() =>
   import('@/app/components/SheetBuilder').then((m) => ({ default: m.SheetBuilder })),
 );
+const PhotoUploadRequestPage = lazy(() =>
+  import('@/app/components/PhotoUploadRequestPage').then((m) => ({
+    default: m.PhotoUploadRequestPage,
+  })),
+);
 
 const SITE_ORIGIN = 'https://wakerobinbeauty.com';
 const DEFAULT_DESCRIPTION =
@@ -55,20 +60,30 @@ export default function App() {
     }
     return null;
   });
+  const [photoUploadToken, setPhotoUploadToken] = useState<string | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const direct = params.get('photo_upload')?.trim();
+    if (direct) return direct;
+    if (window.location.pathname.replace(/\/+$/, '') === '/upload-photos') {
+      return params.get('token')?.trim() || null;
+    }
+    return null;
+  });
 
   // Scroll to initial #hash target (e.g. /#book or ?booking=cancelled#book) after React mounts
   useEffect(() => {
-    if (confirmedSessionId || route.page !== 'home') return;
+    if (confirmedSessionId || photoUploadToken || route.page !== 'home') return;
     const hash = window.location.hash.replace(/^#/, '');
     if (!hash) return;
     const timer = window.setTimeout(() => {
       document.getElementById(hash)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [confirmedSessionId, route.page]);
+  }, [confirmedSessionId, photoUploadToken, route.page]);
 
   const handleDismissConfirmation = (targetPath = '/') => {
     setConfirmedSessionId(null);
+    setPhotoUploadToken(null);
     window.history.replaceState(null, '', targetPath);
     navigate(targetPath);
   };
@@ -76,6 +91,9 @@ export default function App() {
   const handleNavigate = (to: string) => {
     if (confirmedSessionId) {
       setConfirmedSessionId(null);
+    }
+    if (photoUploadToken) {
+      setPhotoUploadToken(null);
     }
     navigate(to);
   };
@@ -87,6 +105,8 @@ export default function App() {
 
     if (confirmedSessionId) {
       title = 'Booking Confirmed — Wakerobin Beauty';
+    } else if (photoUploadToken || route.page === 'upload-photos') {
+      title = 'Upload Updated Photos — Wakerobin Beauty';
     } else if (route.page === 'types') {
       title = 'The 12 Color Types — Wakerobin Beauty';
       description =
@@ -119,12 +139,12 @@ export default function App() {
     updateMetaTag('meta[name="twitter:title"]', 'content', title);
     updateMetaTag('meta[name="twitter:description"]', 'content', description);
 
-    if (route.page !== 'studio') {
+    if (route.page !== 'studio' && route.page !== 'upload-photos' && !photoUploadToken) {
       const url = `${SITE_ORIGIN}${canonicalPath}`;
       updateMetaTag('link[rel="canonical"]', 'href', url);
       updateMetaTag('meta[property="og:url"]', 'content', url);
     }
-  }, [confirmedSessionId, route]);
+  }, [confirmedSessionId, photoUploadToken, route]);
 
   const isStudio = route.page === 'studio';
 
@@ -143,6 +163,13 @@ export default function App() {
               sessionId={confirmedSessionId}
               onDismiss={handleDismissConfirmation}
             />
+          ) : photoUploadToken || route.page === 'upload-photos' ? (
+            <Suspense fallback={<RouteFallback />}>
+              <PhotoUploadRequestPage
+                token={photoUploadToken || ''}
+                onDismiss={handleDismissConfirmation}
+              />
+            </Suspense>
           ) : (
             <>
               {route.page === 'home' && (

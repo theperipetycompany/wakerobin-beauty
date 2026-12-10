@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Calendar,
+  Camera,
   Check,
   ChevronDown,
   Columns2,
@@ -502,6 +503,7 @@ interface VirtualDrapingRoomProps {
   onRemovePhoto: (idx: number) => void;
   onUseDemoPhoto: () => void;
   onGoToSchedule: () => void;
+  onRequestBetterPhotos?: () => void;
   /** Empty string ('') means untyped — never pre-load a default season */
   seasonSlug: string;
   onAssignSeason: (slug: string) => void;
@@ -525,6 +527,7 @@ export function VirtualDrapingRoom({
   onRemovePhoto,
   onUseDemoPhoto,
   onGoToSchedule,
+  onRequestBetterPhotos,
   seasonSlug,
   onAssignSeason,
   onClearSeason,
@@ -964,6 +967,17 @@ export function VirtualDrapingRoom({
             <span className="text-[11px] text-foreground/55">
               {photos.length} {photos.length === 1 ? 'photo' : 'photos'} loaded
             </span>
+            {onRequestBetterPhotos && (
+              <button
+                type="button"
+                onClick={onRequestBetterPhotos}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#B45309]/30 bg-[#FFFBF5] text-[11px] font-medium text-[#B45309] hover:bg-[#B45309]/10 transition-colors"
+                title="Email this client a private form to upload clearer daylight photos"
+              >
+                <Camera aria-hidden="true" className="w-3 h-3" />
+                Request Better Photos
+              </button>
+            )}
           </div>
 
           {/* Typing Status & Action */}

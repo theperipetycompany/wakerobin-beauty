@@ -5,7 +5,8 @@ export type Route =
   | { page: 'types' }
   | { page: 'type-detail'; slug: string }
   | { page: 'sample-sheet' }
-  | { page: 'studio' };
+  | { page: 'studio' }
+  | { page: 'upload-photos' };
 
 export function parseRoute(pathname: string): Route {
   const clean = pathname.replace(/\/+$/, '') || '/';
@@ -17,6 +18,9 @@ export function parseRoute(pathname: string): Route {
   }
   if (clean === '/studio') {
     return { page: 'studio' };
+  }
+  if (clean === '/upload-photos') {
+    return { page: 'upload-photos' };
   }
   if (clean.startsWith('/types/')) {
     const slug = clean.slice('/types/'.length).toLowerCase();

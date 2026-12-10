@@ -34,6 +34,50 @@ export interface StoredHeadshotMeta {
 
 export type NaturalHairStatus = 'natural' | 'colored' | 'grey';
 
+export interface BookingPhotoRequestSummary {
+  token: string;
+  requestedAt: string;
+  requestedSlots: number[];
+  reasons: string[];
+  note?: string;
+  fulfilledAt?: string;
+}
+
+export const PHOTO_REQUEST_REASONS = [
+  'Face a window in indirect natural daylight (avoid warm indoor bulbs)',
+  'Bare skin — no makeup, tinted moisturizer, or camera filters',
+  'Higher resolution / sharper focus (original camera photo, not a screenshot)',
+  'Pull hair back away from your face, jawline, and neck',
+  'Avoid heavy shadows or bright light directly behind you',
+  'Include full face, neck, and shoulders clearly in frame',
+] as const;
+
+export const HEADSHOT_SLOT_META: Array<{
+  slot: 1 | 2 | 3;
+  title: string;
+  shortTitle: string;
+  hint: string;
+}> = [
+  {
+    slot: 1,
+    title: 'Photo 1 · Natural Daylight',
+    shortTitle: '1 · Natural Daylight',
+    hint: 'Facing a bright window, bare skin, hair down, neutral background',
+  },
+  {
+    slot: 2,
+    title: 'Photo 2 · Hair Pulled Back',
+    shortTitle: '2 · Hair Pulled Back',
+    hint: 'Hair pulled away from face so jawline, neck, and hairline are clear',
+  },
+  {
+    slot: 3,
+    title: 'Photo 3 · Close-Up Features',
+    shortTitle: '3 · Close-Up Features',
+    hint: 'Closer shot showing your natural eye color, brows, and skin tone',
+  },
+];
+
 export interface BookingRecord {
   id: string;
   createdAt: string;
@@ -53,6 +97,7 @@ export interface BookingRecord {
   stripeAmountPaidCents?: number;
   icsSequence?: number;
   rescheduledAt?: string;
+  photoRequest?: BookingPhotoRequestSummary;
   smsSent?: boolean;
   emailSent?: boolean;
   videoRoomName?: string;

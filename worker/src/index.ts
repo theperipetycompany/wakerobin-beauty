@@ -14,6 +14,33 @@ interface StoredHeadshotMeta {
   contentType: string;
 }
 
+interface BookingPhotoRequestSummary {
+  token: string;
+  requestedAt: string;
+  requestedSlots: number[];
+  reasons: string[];
+  note?: string;
+  fulfilledAt?: string;
+}
+
+interface PhotoRequestTokenRecord {
+  token: string;
+  bookingId: string;
+  requestedSlots: number[];
+  reasons: string[];
+  note?: string;
+  createdAt: string;
+  fulfilledAt?: string;
+}
+
+const PHOTO_SLOT_LABELS: Record<number, string> = {
+  1: 'Photo 1 · Natural Daylight',
+  2: 'Photo 2 · Hair Pulled Back',
+  3: 'Photo 3 · Close-Up Features',
+};
+
+const PHOTO_REQUEST_TTL_SECONDS = 14 * 86400; // 14-day private upload link
+
 interface BookingRecord {
   id: string;
   createdAt: string;
@@ -33,6 +60,7 @@ interface BookingRecord {
   stripeAmountPaidCents?: number;
   icsSequence?: number;
   rescheduledAt?: string;
+  photoRequest?: BookingPhotoRequestSummary;
   smsSent?: boolean;
   emailSent?: boolean;
   videoRoomName?: string;
@@ -1133,6 +1161,379 @@ async function sendRescheduleEmails(
   return true;
 }
 
+function generateSecureToken(): string {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+/** Email client a private link to upload clearer / replacement daylight headshots. */
+async function sendPhotoRequestEmail(
+  env: RuntimeEnv,
+  booking: BookingRecord,
+  req: PhotoRequestTokenRecord,
+  uploadUrl: string,
+): Promise<boolean> {
+  if (!env.RESEND_API_KEY) return false;
+
+  const fromAddress = env.EMAIL_FROM?.trim() || env.DEFAULT_EMAIL_FROM;
+  const replyTo = env.REPLY_TO_EMAIL || 'hello@wakerobinbeauty.com';
+  const startUtc = zonedWallTimeToUtc(booking.date, booking.time, booking.timezone);
+  const readableDate = formatReadableDate(booking.date);
+  const readableTime = `${formatTime12(booking.time)} ${getTimezoneShort(booking.timezone, startUtc)}`;
+  const firstName = booking.clientName.split(/\s+/)[0] || booking.clientName;
+  const slotLabels = req.requestedSlots.map((s) => PHOTO_SLOT_LABELS[s] || `Photo ${s}`);
+
+  const reasonsHtml =
+    req.reasons.length > 0
+      ? `<div style="margin:0 0 20px;">
+        <div style="font-size:11px;letter-spacing:0.16em;text-transform:uppercase;color:#8B1538;font-weight:600;margin-bottom:8px;">
+          Quick Tips for Your Retake
+        </div>
+        <ul style="margin:0;padding-left:18px;font-size:14px;line-height:1.65;color:#543B42;">
+          ${req.reasons.map((r) => `<li style="margin-bottom:4px;">${escapeHtml(r)}</li>`).join('')}
+        </ul>
+      </div>`
+      : '';
+
+  const noteHtml = req.note?.trim()
+    ? `<div style="background:#FFFBF5;border-left:3px solid #8B1538;border-radius:6px;padding:12px 16px;margin:0 0 22px;font-size:14px;line-height:1.6;color:#2E1A1F;">
+        <strong>Note from Chiara:</strong> ${escapeHtml(req.note.trim())}
+      </div>`
+    : '';
+
+  const clientHtml = `
+<!DOCTYPE html>
+<html lang="en">
+<body style="margin:0;padding:0;background-color:#FFFBF5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#2E1A1F;">
+  <div style="max-width:580px;margin:0 auto;padding:36px 20px;">
+    <div style="background:#FFFFFF;border:1px solid #EDE2D8;border-radius:20px;padding:36px 32px;">
+      <div style="font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#C83E4D;font-weight:600;margin-bottom:8px;">
+        Wakerobin Beauty
+      </div>
+      <h1 style="margin:0 0 12px;font-family:Georgia,'Times New Roman',serif;font-size:28px;font-weight:600;color:#2E1A1F;">
+        Quick Photo Update Before Your Session
+      </h1>
+      <p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#543B42;">
+        Hi ${escapeHtml(firstName)}, I started reviewing your photos ahead of our Personal Color Analysis on <strong>${escapeHtml(readableDate)}</strong> (${escapeHtml(readableTime)})! To make sure your undertone and palette analysis are as accurate as possible, could you upload a quick update for:
+      </p>
+
+      <div style="background:#FFFBF5;border:1px solid #EDE2D8;border-radius:14px;padding:16px 20px;margin-bottom:20px;">
+        <div style="font-size:11px;letter-spacing:0.16em;text-transform:uppercase;color:#8B1538;font-weight:600;margin-bottom:6px;">
+          Photo${slotLabels.length > 1 ? 's' : ''} Requested
+        </div>
+        <div style="font-size:15px;font-weight:600;color:#2E1A1F;line-height:1.6;">
+          ${slotLabels.map((l) => `• ${escapeHtml(l)}`).join('<br/>')}
+        </div>
+      </div>
+
+      ${reasonsHtml}
+      ${noteHtml}
+
+      <div style="text-align:center;margin:26px 0 12px;">
+        <a href="${escapeHtml(uploadUrl)}" style="display:inline-block;background:#8B1538;color:#FFFFFF;text-decoration:none;font-size:13px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;padding:15px 28px;border-radius:12px;">
+          Upload Updated Photo${slotLabels.length > 1 ? 's' : ''}
+        </a>
+        <p style="margin:12px 0 0;font-size:12px;color:#755A62;">
+          This private upload link goes straight to Chiara&apos;s studio — no login needed, and your appointment time stays the same.
+        </p>
+      </div>
+    </div>
+    <p style="text-align:center;font-size:12px;color:#8A7279;margin-top:18px;">
+      Questions about lighting or framing? Just hit Reply (${escapeHtml(replyTo)}).
+    </p>
+  </div>
+</body>
+</html>`.trim();
+
+  const clientText = [
+    `Hi ${firstName},`,
+    '',
+    `I started reviewing your photos ahead of our Personal Color Analysis on ${readableDate} (${readableTime}). To make sure your analysis is spot-on, could you upload a quick update for:`,
+    ...slotLabels.map((l) => `- ${l}`),
+    '',
+    req.reasons.length > 0 ? 'Quick tips for your retake:' : '',
+    ...req.reasons.map((r) => `- ${r}`),
+    req.note?.trim() ? `\nNote from Chiara: ${req.note.trim()}` : '',
+    '',
+    `Upload your updated photo${slotLabels.length > 1 ? 's' : ''} privately here (no login needed):`,
+    uploadUrl,
+    '',
+    `Questions? Reply directly to ${replyTo}.`,
+  ]
+    .filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''))
+    .join('\n');
+
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: fromAddress,
+      to: [booking.clientEmail],
+      reply_to: replyTo,
+      subject: `Quick Photo Update Needed for Your Color Analysis (${readableDate})`,
+      html: clientHtml,
+      text: clientText,
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    console.error(
+      JSON.stringify({
+        message: 'resend_photo_request_email_failed',
+        bookingId: booking.id,
+        status: res.status,
+        error: errText.slice(0, 240),
+      }),
+    );
+    return false;
+  }
+
+  console.log(JSON.stringify({ message: 'resend_photo_request_email_sent', bookingId: booking.id }));
+  return true;
+}
+
+/** Notify Chiara immediately when a client submits replacement photos via their private link. */
+async function sendPhotosUpdatedChiaraEmail(
+  env: RuntimeEnv,
+  booking: BookingRecord,
+  updatedSlots: number[],
+): Promise<boolean> {
+  if (!env.RESEND_API_KEY || !env.CHIARA_EMAIL?.trim()) return false;
+
+  const fromAddress = env.EMAIL_FROM?.trim() || env.DEFAULT_EMAIL_FROM;
+  const readableDate = formatReadableDate(booking.date);
+  const slotList = updatedSlots.map((s) => PHOTO_SLOT_LABELS[s] || `Photo ${s}`).join(', ');
+
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: fromAddress,
+      to: [env.CHIARA_EMAIL.trim()],
+      reply_to: booking.clientEmail,
+      subject: `Updated Photos Received: ${booking.clientName} (${readableDate})`,
+      text: [
+        `${booking.clientName} just uploaded updated headshot photo(s) for their ${readableDate} session.`,
+        `Updated: ${slotList}`,
+        '',
+        `Open Wakerobin Studio to review & run Color Demos: ${env.ALLOWED_ORIGIN}/studio`,
+      ].join('\n'),
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    console.error(
+      JSON.stringify({
+        message: 'resend_photos_updated_chiara_failed',
+        bookingId: booking.id,
+        status: res.status,
+        error: errText.slice(0, 200),
+      }),
+    );
+    return false;
+  }
+
+  return true;
+}
+
+async function handleGetPhotoRequest(request: Request, env: RuntimeEnv): Promise<Response> {
+  const url = new URL(request.url);
+  const token = url.searchParams.get('token')?.trim();
+  if (!token || token.length < 16) {
+    return jsonResponse({ error: 'Invalid upload link.' }, request, env, 404);
+  }
+
+  const reqRecord = await env.BOOKING_KV.get<PhotoRequestTokenRecord>(`photo-req:${token}`, 'json');
+  if (!reqRecord) {
+    return jsonResponse(
+      { error: 'This photo upload link has expired or is no longer valid.' },
+      request,
+      env,
+      404,
+    );
+  }
+
+  const booking = await env.BOOKING_KV.get<BookingRecord>(`booking:${reqRecord.bookingId}`, 'json');
+  if (!booking || booking.status === 'cancelled') {
+    return jsonResponse(
+      { error: 'This appointment is no longer active.' },
+      request,
+      env,
+      404,
+    );
+  }
+
+  const firstName = booking.clientName.trim().split(/\s+/)[0] || booking.clientName;
+
+  return jsonResponse(
+    {
+      valid: true,
+      clientFirstName: firstName,
+      appointmentDate: booking.date,
+      appointmentTime: booking.time,
+      timezone: booking.timezone,
+      requestedSlots: reqRecord.requestedSlots,
+      reasons: reqRecord.reasons,
+      note: reqRecord.note,
+      fulfilled: Boolean(reqRecord.fulfilledAt),
+      fulfilledAt: reqRecord.fulfilledAt,
+    },
+    request,
+    env,
+  );
+}
+
+async function handleUploadRequestedPhotos(request: Request, env: RuntimeEnv): Promise<Response> {
+  const formData = await request.formData();
+  const token = String(formData.get('token') ?? '').trim();
+  if (!token || token.length < 16) {
+    return jsonResponse({ error: 'Missing or invalid upload link token.' }, request, env, 400);
+  }
+
+  const reqRecord = await env.BOOKING_KV.get<PhotoRequestTokenRecord>(`photo-req:${token}`, 'json');
+  if (!reqRecord) {
+    return jsonResponse(
+      { error: 'This photo upload link has expired. Please reply to Chiara for a fresh link.' },
+      request,
+      env,
+      404,
+    );
+  }
+
+  const booking = await env.BOOKING_KV.get<BookingRecord>(`booking:${reqRecord.bookingId}`, 'json');
+  if (!booking || booking.status === 'cancelled') {
+    return jsonResponse({ error: 'This appointment is no longer active.' }, request, env, 404);
+  }
+
+  // Collect submitted files for slots 1, 2, 3
+  const incomingBySlot: Array<{ slot: number; file: File }> = [];
+  for (const slot of [1, 2, 3]) {
+    const entry = formData.get(`headshot_${slot}`);
+    if (entry instanceof File && entry.size > 0) {
+      const isHeic = /\.(heic|heif)$/i.test(entry.name);
+      if (!entry.type.startsWith('image/') && !isHeic) {
+        return jsonResponse(
+          { error: `"${entry.name}" is not a supported image file (JPG, PNG, WebP, or HEIC).` },
+          request,
+          env,
+          400,
+        );
+      }
+      if (entry.size > MAX_PHOTO_BYTES) {
+        return jsonResponse(
+          { error: `"${entry.name}" exceeds the 15 MB per-photo limit.` },
+          request,
+          env,
+          400,
+        );
+      }
+      incomingBySlot.push({ slot, file: entry });
+    }
+  }
+
+  if (incomingBySlot.length === 0) {
+    return jsonResponse({ error: 'Please attach at least one updated photo.' }, request, env, 400);
+  }
+
+  const providedSlots = new Set(incomingBySlot.map((x) => x.slot));
+  const missingRequested = reqRecord.requestedSlots.filter((s) => !providedSlots.has(s));
+  if (missingRequested.length > 0) {
+    const missingNames = missingRequested.map((s) => PHOTO_SLOT_LABELS[s] || `Photo ${s}`).join(', ');
+    return jsonResponse(
+      { error: `Please upload the requested photo(s): ${missingNames}.` },
+      request,
+      env,
+      400,
+    );
+  }
+
+  // Stream replacement photos into R2 and delete the replaced old objects
+  const nextHeadshots: StoredHeadshotMeta[] = [...(booking.headshots ?? [])];
+  const oldKeysToDelete: string[] = [];
+
+  for (const { slot, file } of incomingBySlot) {
+    const idx = slot - 1;
+    const prev = nextHeadshots[idx];
+    if (prev?.key) oldKeysToDelete.push(prev.key);
+
+    const safeExt = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const key = `bookings/${booking.id}/headshot-${slot}-${crypto.randomUUID()}.${safeExt || 'jpg'}`;
+    const contentType = file.type || 'image/jpeg';
+
+    await env.HEADSHOTS_BUCKET.put(key, file.stream(), {
+      httpMetadata: { contentType },
+      customMetadata: {
+        bookingId: booking.id,
+        slotIndex: String(slot),
+        originalFilename: file.name,
+        replacedAt: new Date().toISOString(),
+      },
+    });
+
+    nextHeadshots[idx] = {
+      key,
+      filename: file.name,
+      contentType,
+    };
+  }
+
+  if (oldKeysToDelete.length > 0) {
+    await Promise.all(
+      oldKeysToDelete.map((k) => env.HEADSHOTS_BUCKET.delete(k).catch(() => undefined)),
+    );
+  }
+
+  const fulfilledAt = new Date().toISOString();
+  const updatedSlots = incomingBySlot.map((x) => x.slot).sort((a, b) => a - b);
+
+  const updatedReqRecord: PhotoRequestTokenRecord = {
+    ...reqRecord,
+    fulfilledAt,
+  };
+  await env.BOOKING_KV.put(`photo-req:${token}`, JSON.stringify(updatedReqRecord), {
+    expirationTtl: PHOTO_REQUEST_TTL_SECONDS,
+  });
+
+  const updatedBooking: BookingRecord = {
+    ...booking,
+    headshots: nextHeadshots.filter(Boolean),
+    photoRequest: booking.photoRequest
+      ? { ...booking.photoRequest, fulfilledAt }
+      : {
+          token,
+          requestedAt: reqRecord.createdAt,
+          requestedSlots: reqRecord.requestedSlots,
+          reasons: reqRecord.reasons,
+          note: reqRecord.note,
+          fulfilledAt,
+        },
+  };
+  await saveBookingRecord(env, updatedBooking);
+
+  await sendPhotosUpdatedChiaraEmail(env, updatedBooking, updatedSlots);
+
+  console.log(
+    JSON.stringify({
+      message: 'photo_request_fulfilled',
+      bookingId: booking.id,
+      updatedSlots,
+    }),
+  );
+
+  return jsonResponse({ ok: true, updatedSlots, fulfilledAt }, request, env);
+}
+
 function base64ToBytes(b64: string): Uint8Array {
   const binary = atob(b64);
   const bytes = new Uint8Array(binary.length);
@@ -2084,6 +2485,14 @@ export default {
         return await handleContactInquiry(request, env);
       }
 
+      if (request.method === 'GET' && pathname === '/api/photo-request') {
+        return await handleGetPhotoRequest(request, env);
+      }
+
+      if (request.method === 'POST' && pathname === '/api/photo-request/upload') {
+        return await handleUploadRequestedPhotos(request, env);
+      }
+
       // Authenticated Private Studio endpoints
       if (pathname.startsWith('/api/admin/')) {
         const authed = await isAuthorizedStudio(request, env);
@@ -2101,6 +2510,105 @@ export default {
         if (request.method === 'GET' && pathname === '/api/admin/bookings') {
           const bookings = await listBookings(env);
           return jsonResponse({ bookings }, request, env);
+        }
+
+        // Request better/replacement daylight headshots from a client via a private upload link
+        if (
+          request.method === 'POST' &&
+          pathname.startsWith('/api/admin/bookings/') &&
+          pathname.endsWith('/request-photos')
+        ) {
+          const bookingId = decodeURIComponent(
+            pathname.slice('/api/admin/bookings/'.length, -'/request-photos'.length),
+          ).trim();
+          if (!bookingId) {
+            return jsonResponse({ error: 'Missing booking ID' }, request, env, 400);
+          }
+
+          let body: { slots?: number[]; reasons?: string[]; note?: string };
+          try {
+            body = (await request.json()) as {
+              slots?: number[];
+              reasons?: string[];
+              note?: string;
+            };
+          } catch {
+            body = {};
+          }
+
+          const existing = await env.BOOKING_KV.get<BookingRecord>(`booking:${bookingId}`, 'json');
+          if (!existing) {
+            return jsonResponse({ error: 'Booking not found' }, request, env, 404);
+          }
+
+          const rawSlots = Array.isArray(body.slots) ? body.slots : [1, 2, 3];
+          const requestedSlots = Array.from(
+            new Set(rawSlots.map(Number).filter((n) => n === 1 || n === 2 || n === 3)),
+          ).sort((a, b) => a - b);
+          if (requestedSlots.length === 0) {
+            return jsonResponse(
+              { error: 'Please select at least one photo slot to request.' },
+              request,
+              env,
+              400,
+            );
+          }
+
+          const reasons = Array.isArray(body.reasons)
+            ? body.reasons.map((r) => String(r).trim()).filter(Boolean).slice(0, 10)
+            : [];
+          const note = typeof body.note === 'string' ? body.note.trim().slice(0, 1000) : '';
+
+          // Invalidate any previous photo-request token for this booking
+          if (existing.photoRequest?.token) {
+            await env.BOOKING_KV.delete(`photo-req:${existing.photoRequest.token}`);
+          }
+
+          const token = generateSecureToken();
+          const nowIso = new Date().toISOString();
+          const reqRecord: PhotoRequestTokenRecord = {
+            token,
+            bookingId,
+            requestedSlots,
+            reasons,
+            note: note || undefined,
+            createdAt: nowIso,
+          };
+
+          await env.BOOKING_KV.put(`photo-req:${token}`, JSON.stringify(reqRecord), {
+            expirationTtl: PHOTO_REQUEST_TTL_SECONDS,
+          });
+
+          const updated: BookingRecord = {
+            ...existing,
+            photoRequest: {
+              token,
+              requestedAt: nowIso,
+              requestedSlots,
+              reasons,
+              note: note || undefined,
+            },
+          };
+          await saveBookingRecord(env, updated);
+
+          const uploadUrl = `${env.ALLOWED_ORIGIN}/?photo_upload=${encodeURIComponent(token)}`;
+          const emailSent = await sendPhotoRequestEmail(env, updated, reqRecord, uploadUrl);
+
+          console.log(
+            JSON.stringify({
+              message: 'photo_request_created',
+              bookingId,
+              requestedSlots,
+              reasonCount: reasons.length,
+              emailSent,
+            }),
+          );
+
+          return jsonResponse(
+            { ok: true, booking: updated, uploadUrl, emailSent },
+            request,
+            env,
+          );
         }
 
         // Reschedule an existing booking to a new open slot + rotate Daily.co room + email updated .ics
@@ -2288,10 +2796,13 @@ export default {
             ),
           );
 
-          // 5. Remove booking record, Stripe session pointer, and index entry
+          // 5. Remove booking record, Stripe session pointer, any photo-request token, and index entry
           await env.BOOKING_KV.delete(`booking:${bookingId}`);
           if (existing.stripeSessionId) {
             await env.BOOKING_KV.delete(`stripe-session:${existing.stripeSessionId}`);
+          }
+          if (existing.photoRequest?.token) {
+            await env.BOOKING_KV.delete(`photo-req:${existing.photoRequest.token}`);
           }
           const existingIds = (await env.BOOKING_KV.get<string[]>(BOOKINGS_INDEX_KEY, 'json')) ?? [];
           const nextIds = existingIds.filter((id) => id !== bookingId);

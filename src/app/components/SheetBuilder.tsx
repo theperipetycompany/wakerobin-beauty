@@ -120,6 +120,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
 
   // Natural Studio entry point: Schedule inbox → Color Demos (untyped analysis) → Build Profile
   const [tab, setTab] = useState<EditorTab>('schedule');
+  const [photoRequestBookingId, setPhotoRequestBookingId] = useState<string | null>(null);
   const [showFineTune, setShowFineTune] = useState(false);
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [exportingPng, setExportingPng] = useState(false);
@@ -852,6 +853,8 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
           <StudioSchedule
             studioPasscode={passInput.trim() || STUDIO_PASSCODE}
             onToast={showToast}
+            initialPhotoRequestBookingId={photoRequestBookingId}
+            onClearInitialPhotoRequest={() => setPhotoRequestBookingId(null)}
             onLoadBookingIntoStudio={(booking: BookingRecord, loadedPhotos: ClientPhotoSlot[]) => {
               // Resume an existing draft for this booking if Chiara already started one;
               // otherwise always start completely UNTYPED (zero default season!)
@@ -918,6 +921,14 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
               showToast('Loaded demo daylight portrait (untyped)');
             }}
             onGoToSchedule={() => setTab('schedule')}
+            onRequestBetterPhotos={
+              sheet.bookingId
+                ? () => {
+                    setPhotoRequestBookingId(sheet.bookingId!);
+                    setTab('schedule');
+                  }
+                : undefined
+            }
             seasonSlug={sheet.seasonSlug}
             onAssignSeason={handleSelectSeason}
             onClearSeason={handleClearSeason}

@@ -4,6 +4,7 @@ import {
   CalendarClock,
   CalendarOff,
   CalendarPlus,
+  Camera,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -17,6 +18,7 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  Send,
   ShieldAlert,
   Sparkles,
   Trash2,
@@ -28,6 +30,8 @@ import {
   ALL_HOUR_SLOTS,
   CANCELLATION_WINDOW_HOURS,
   DEFAULT_AVAILABILITY,
+  HEADSHOT_SLOT_META,
+  PHOTO_REQUEST_REASONS,
   STUDIO_TIMEZONE_OPTIONS,
   WEEKDAY_NAMES,
   downloadBookingIcsFile,
@@ -46,6 +50,7 @@ import {
   fetchAdminPhotoBlobUrl,
   fetchPublicAvailability,
   isLiveBookingApiEnabled,
+  requestClientBetterPhotos,
   rescheduleAdminBooking,
   saveAdminAvailability,
 } from '@/app/utils/bookingApi';
@@ -72,12 +77,16 @@ interface StudioScheduleProps {
   studioPasscode: string;
   onToast: (msg: string) => void;
   onLoadBookingIntoStudio: (booking: BookingRecord, photos: ClientPhotoSlot[]) => void;
+  initialPhotoRequestBookingId?: string | null;
+  onClearInitialPhotoRequest?: () => void;
 }
 
 export function StudioSchedule({
   studioPasscode,
   onToast,
   onLoadBookingIntoStudio,
+  initialPhotoRequestBookingId,
+  onClearInitialPhotoRequest,
 }: StudioScheduleProps) {
   const [config, setConfig] = useState<AvailabilityConfig>(DEFAULT_AVAILABILITY);
   const [bookings, setBookings] = useState<BookingRecord[]>([]);
@@ -95,6 +104,16 @@ export function StudioSchedule({
   const [rescheduleTime, setRescheduleTime] = useState<string>('');
   const [rescheduleNotifyClient, setRescheduleNotifyClient] = useState<boolean>(true);
   const [reschedulingId, setReschedulingId] = useState<string | null>(null);
+
+  const [photoReqId, setPhotoReqId] = useState<string | null>(null);
+  const [photoReqSlots, setPhotoReqSlots] = useState<number[]>([1, 2, 3]);
+  const [photoReqReasons, setPhotoReqReasons] = useState<string[]>([
+    PHOTO_REQUEST_REASONS[0],
+    PHOTO_REQUEST_REASONS[1],
+  ]);
+  const [photoReqNote, setPhotoReqNote] = useState<string>('');
+  const [sendingPhotoReqId, setSendingPhotoReqId] = useState<string | null>(null);
+  const [lastPhotoReqUrl, setLastPhotoReqUrl] = useState<Record<string, string>>({});
 
   const [resolvedThumbnails, setResolvedThumbnails] = useState<Record<string, string>>({});
 
@@ -132,6 +151,26 @@ export function StudioSchedule({
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  // If Chiara jumped here from Color Demos ("Request Better Photos"), open that booking's panel
+  useEffect(() => {
+    if (!initialPhotoRequestBookingId || bookings.length === 0) return;
+    const target = bookings.find((b) => b.id === initialPhotoRequestBookingId);
+    if (target) {
+      setConfirmCancelId(null);
+      setRescheduleId(null);
+      setPhotoReqId(target.id);
+      setPhotoReqSlots([1, 2, 3]);
+      setPhotoReqReasons([PHOTO_REQUEST_REASONS[0], PHOTO_REQUEST_REASONS[1]]);
+      setPhotoReqNote('');
+      onClearInitialPhotoRequest?.();
+      window.setTimeout(() => {
+        document
+          .getElementById(`booking-card-${target.id}`)
+          ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 80);
+    }
+  }, [initialPhotoRequestBookingId, bookings, onClearInitialPhotoRequest]);
 
   const toggleWeeklySlot = (weekday: WeekdayIndex, time24: string) => {
     setConfig((prev) => {
@@ -193,6 +232,7 @@ export function StudioSchedule({
       booking.stripeAmountPaidCents !== 0;
 
     setRescheduleId(null);
+    setPhotoReqId(null);
     setConfirmCancelId(booking.id);
     setCancelRefundMode(eligibleForRefund ? 'refund' : 'no-refund');
     setCancelNotifyClient(true);
@@ -201,10 +241,70 @@ export function StudioSchedule({
 
   const openReschedulePanel = (booking: BookingRecord) => {
     setConfirmCancelId(null);
+    setPhotoReqId(null);
     setRescheduleId(booking.id);
     setRescheduleDate(booking.date);
     setRescheduleTime('');
     setRescheduleNotifyClient(true);
+  };
+
+  const openPhotoReqPanel = (booking: BookingRecord) => {
+    setConfirmCancelId(null);
+    setRescheduleId(null);
+    setPhotoReqId(booking.id);
+    setPhotoReqSlots(
+      booking.photoRequest?.requestedSlots?.length
+        ? booking.photoRequest.requestedSlots
+        : [1, 2, 3],
+    );
+    setPhotoReqReasons(
+      booking.photoRequest?.reasons?.length
+        ? booking.photoRequest.reasons
+        : [PHOTO_REQUEST_REASONS[0], PHOTO_REQUEST_REASONS[1]],
+    );
+    setPhotoReqNote(booking.photoRequest?.note ?? '');
+  };
+
+  const togglePhotoReqSlot = (slot: number) => {
+    setPhotoReqSlots((prev) => {
+      if (prev.includes(slot)) {
+        return prev.length > 1 ? prev.filter((s) => s !== slot) : prev;
+      }
+      return [...prev, slot].sort((a, b) => a - b);
+    });
+  };
+
+  const togglePhotoReqReason = (reason: string) => {
+    setPhotoReqReasons((prev) =>
+      prev.includes(reason) ? prev.filter((r) => r !== reason) : [...prev, reason],
+    );
+  };
+
+  const handleSendPhotoRequest = async (booking: BookingRecord) => {
+    if (photoReqSlots.length === 0) {
+      onToast('Select at least one photo slot to request');
+      return;
+    }
+    setSendingPhotoReqId(booking.id);
+    try {
+      const res = await requestClientBetterPhotos(booking.id, studioPasscode, {
+        slots: photoReqSlots,
+        reasons: photoReqReasons,
+        note: photoReqNote,
+      });
+      setBookings((prev) => prev.map((item) => (item.id === booking.id ? res.booking : item)));
+      setLastPhotoReqUrl((prev) => ({ ...prev, [booking.id]: res.uploadUrl }));
+      setPhotoReqId(null);
+      onToast(
+        res.emailSent
+          ? `Sent photo update request & upload form link to ${booking.clientName}`
+          : `Created private photo upload link for ${booking.clientName} (use Copy Upload Link to share)`,
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not send photo request');
+    } finally {
+      setSendingPhotoReqId(null);
+    }
   };
 
   const handleCancelBooking = async (booking: BookingRecord) => {
@@ -608,9 +708,16 @@ export function StudioSchedule({
               const isOutside24h = hoursLeft >= CANCELLATION_WINDOW_HOURS;
               const isRescheduleOpen = rescheduleId === b.id;
               const isCancelOpen = confirmCancelId === b.id;
+              const isPhotoReqOpen = photoReqId === b.id;
+              const activeUploadUrl =
+                lastPhotoReqUrl[b.id] ||
+                (b.photoRequest?.token
+                  ? `${window.location.origin}/?photo_upload=${encodeURIComponent(b.photoRequest.token)}`
+                  : null);
 
               return (
                 <div
+                  id={`booking-card-${b.id}`}
                   key={b.id}
                   className="rounded-2xl border border-foreground/12 bg-[#FFFBF5] p-5 space-y-4"
                 >
@@ -640,6 +747,18 @@ export function StudioSchedule({
                             Rescheduled
                           </span>
                         )}
+                        {b.photoRequest &&
+                          (b.photoRequest.fulfilledAt ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#006D77]/12 text-[#006D77] text-[10px] font-semibold">
+                              <Camera aria-hidden="true" className="w-3 h-3" />
+                              New Photos Received
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#B45309]/12 text-[#B45309] text-[10px] font-semibold">
+                              <Camera aria-hidden="true" className="w-3 h-3" />
+                              Better Photos Requested
+                            </span>
+                          ))}
                         {b.smsSent && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2E1A1F]/8 text-foreground/70 text-[10px] font-medium">
                             <MessageSquare aria-hidden="true" className="w-3 h-3" />
@@ -760,6 +879,37 @@ export function StudioSchedule({
                       <button
                         type="button"
                         onClick={() =>
+                          isPhotoReqOpen ? setPhotoReqId(null) : openPhotoReqPanel(b)
+                        }
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-medium transition-colors ${
+                          isPhotoReqOpen
+                            ? 'border-[#B45309] bg-[#B45309]/10 text-[#B45309]'
+                            : 'border-foreground/15 bg-white text-foreground/80 hover:border-[#B45309] hover:text-[#B45309]'
+                        }`}
+                      >
+                        <Camera aria-hidden="true" className="w-3.5 h-3.5" />
+                        Request Photos
+                      </button>
+
+                      {activeUploadUrl && !b.photoRequest?.fulfilledAt && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(activeUploadUrl).then(() => {
+                              onToast(`Copied private photo upload link for ${b.clientName}`);
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-[#B45309]/30 bg-[#FFFBF5] text-[11px] font-medium text-[#B45309] hover:bg-[#B45309]/10 transition-colors"
+                          title="Copy private upload form link to text or email manually"
+                        >
+                          <Copy aria-hidden="true" className="w-3 h-3" />
+                          Upload Link
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() =>
                           isRescheduleOpen ? setRescheduleId(null) : openReschedulePanel(b)
                         }
                         className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-medium transition-colors ${
@@ -789,6 +939,141 @@ export function StudioSchedule({
                       </button>
                     </div>
                   </div>
+
+                  {/* Inline Request Better Photos Panel */}
+                  {isPhotoReqOpen && (
+                    <div className="rounded-xl bg-white border border-[#B45309]/30 p-4 sm:p-5 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-foreground/10">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#B45309]">
+                            <Camera aria-hidden="true" className="w-3.5 h-3.5" />
+                            Request Better Photos · {b.clientName}
+                          </span>
+                          <span className="text-[11px] text-foreground/60">
+                            Emails a private upload form directly to {b.clientEmail}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setPhotoReqId(null)}
+                          aria-label="Close photo request panel"
+                          className="p-1 rounded-lg text-foreground/50 hover:text-foreground"
+                        >
+                          <X aria-hidden="true" className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      {/* 1. Which slot(s) to replace */}
+                      <div className="space-y-2">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-foreground/70">
+                          1 · Which Photo(s) Need Retaking?
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {HEADSHOT_SLOT_META.map((slotMeta) => {
+                            const selected = photoReqSlots.includes(slotMeta.slot);
+                            return (
+                              <button
+                                key={slotMeta.slot}
+                                type="button"
+                                aria-pressed={selected}
+                                onClick={() => togglePhotoReqSlot(slotMeta.slot)}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors ${
+                                  selected
+                                    ? 'border-[#2E1A1F] bg-[#2E1A1F] text-[#FFFBF5]'
+                                    : 'border-foreground/15 bg-[#FFFBF5] text-foreground/70 hover:border-[#8B1538]'
+                                }`}
+                              >
+                                {selected && <Check aria-hidden="true" className="w-3 h-3 text-[#FFB84D]" />}
+                                {slotMeta.shortTitle}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* 2. One-click guidance reasons */}
+                      <div className="space-y-2">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-foreground/70">
+                          2 · Quick Guidance to Include
+                        </div>
+                        <div className="grid sm:grid-cols-2 gap-2">
+                          {PHOTO_REQUEST_REASONS.map((reason) => {
+                            const active = photoReqReasons.includes(reason);
+                            return (
+                              <button
+                                key={reason}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => togglePhotoReqReason(reason)}
+                                className={`flex items-start gap-2 text-left px-3 py-2 rounded-xl border text-xs transition-colors ${
+                                  active
+                                    ? 'border-[#8B1538]/40 bg-[#8B1538]/6 text-foreground font-medium'
+                                    : 'border-foreground/12 bg-[#FFFBF5] text-foreground/70 hover:border-foreground/30'
+                                }`}
+                              >
+                                <span
+                                  className={`mt-0.5 w-3.5 h-3.5 shrink-0 rounded flex items-center justify-center border ${
+                                    active
+                                      ? 'border-[#8B1538] bg-[#8B1538] text-white'
+                                      : 'border-foreground/30 bg-white'
+                                  }`}
+                                >
+                                  {active && <Check aria-hidden="true" className="w-2.5 h-2.5" />}
+                                </span>
+                                <span>{reason}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* 3. Optional personal note */}
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor={`photo-req-note-${b.id}`}
+                          className="block text-[11px] font-semibold uppercase tracking-wider text-foreground/70"
+                        >
+                          3 · Personal Note (Optional)
+                        </label>
+                        <input
+                          id={`photo-req-note-${b.id}`}
+                          type="text"
+                          value={photoReqNote}
+                          onChange={(e) => setPhotoReqNote(e.target.value)}
+                          placeholder="e.g., Photo 2 was a little shadowed — a quick snap facing a bright window will be perfect!"
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#FFFBF5] border border-foreground/15 text-xs text-foreground placeholder:text-foreground/45 focus:border-[#8B1538] outline-none"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-foreground/10">
+                        <span className="text-[11px] text-foreground/60">
+                          When {b.clientName.split(/\s+/)[0]} uploads new photos, they replace the
+                          selected slot(s) in R2 and email you immediately.
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={sendingPhotoReqId === b.id}
+                            onClick={() => setPhotoReqId(null)}
+                            className="px-3.5 py-2 rounded-xl border border-foreground/15 bg-white text-xs font-medium text-foreground/75 hover:text-foreground"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={sendingPhotoReqId === b.id || photoReqSlots.length === 0}
+                            onClick={() => void handleSendPhotoRequest(b)}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white text-xs font-semibold uppercase tracking-wider shadow-xs transition-all disabled:opacity-55"
+                          >
+                            <Send aria-hidden="true" className="w-3.5 h-3.5" />
+                            {sendingPhotoReqId === b.id
+                              ? 'Sending Request...'
+                              : `Send Request (${photoReqSlots.length} ${photoReqSlots.length === 1 ? 'Photo' : 'Photos'})`}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Inline Reschedule Panel */}
                   {isRescheduleOpen && (() => {

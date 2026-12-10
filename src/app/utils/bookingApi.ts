@@ -412,3 +412,124 @@ export async function sendContactInquiry(input: {
 
   return { mode: 'live' };
 }
+
+export interface PhotoRequestDetails {
+  valid: true;
+  clientFirstName: string;
+  appointmentDate: string;
+  appointmentTime: string;
+  timezone: string;
+  requestedSlots: number[];
+  reasons: string[];
+  note?: string;
+  fulfilled: boolean;
+  fulfilledAt?: string;
+}
+
+export async function requestClientBetterPhotos(
+  bookingId: string,
+  studioPasscode: string,
+  input: { slots: number[]; reasons: string[]; note?: string },
+): Promise<{
+  mode: 'live' | 'preview';
+  booking: BookingRecord;
+  uploadUrl: string;
+  emailSent: boolean;
+}> {
+  if (BOOKING_API_BASE) {
+    const res = await fetch(
+      `${BOOKING_API_BASE}/api/admin/bookings/${encodeURIComponent(bookingId)}/request-photos`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Studio-Passcode': studioPasscode,
+        },
+        body: JSON.stringify(input),
+      },
+    );
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'Could not send photo request');
+    }
+    const data = (await res.json()) as {
+      booking: BookingRecord;
+      uploadUrl: string;
+      emailSent?: boolean;
+    };
+    return {
+      mode: 'live',
+      booking: data.booking,
+      uploadUrl: data.uploadUrl,
+      emailSent: Boolean(data.emailSent),
+    };
+  }
+
+  const token = `preview-${Date.now()}`;
+  const existing = readLocalBookings();
+  let updatedBooking: BookingRecord | null = null;
+  const next = existing.map((b) => {
+    if (b.id !== bookingId) return b;
+    updatedBooking = {
+      ...b,
+      photoRequest: {
+        token,
+        requestedAt: new Date().toISOString(),
+        requestedSlots: input.slots,
+        reasons: input.reasons,
+        note: input.note?.trim() || undefined,
+      },
+    };
+    return updatedBooking;
+  });
+  if (!updatedBooking) throw new Error('Booking not found');
+  writeLocalBookings(next);
+  return {
+    mode: 'preview',
+    booking: updatedBooking,
+    uploadUrl: `${window.location.origin}/?photo_upload=${token}`,
+    emailSent: false,
+  };
+}
+
+export async function fetchPhotoRequestDetails(token: string): Promise<PhotoRequestDetails> {
+  if (!BOOKING_API_BASE) {
+    throw new Error('Photo upload links require the live booking server.');
+  }
+  const res = await fetch(
+    `${BOOKING_API_BASE}/api/photo-request?token=${encodeURIComponent(token)}`,
+  );
+  if (!res.ok) {
+    const errData = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errData.error || 'This photo upload link has expired or is invalid.');
+  }
+  return (await res.json()) as PhotoRequestDetails;
+}
+
+export async function submitRequestedPhotos(
+  token: string,
+  filesBySlot: Partial<Record<1 | 2 | 3, File>>,
+): Promise<{ ok: true; updatedSlots: number[]; fulfilledAt: string }> {
+  if (!BOOKING_API_BASE) {
+    throw new Error('Photo upload links require the live booking server.');
+  }
+  const payload = new FormData();
+  payload.append('token', token);
+  for (const slot of [1, 2, 3] as const) {
+    const file = filesBySlot[slot];
+    if (file) {
+      payload.append(`headshot_${slot}`, file, file.name);
+    }
+  }
+
+  const res = await fetch(`${BOOKING_API_BASE}/api/photo-request/upload`, {
+    method: 'POST',
+    body: payload,
+  });
+
+  if (!res.ok) {
+    const errData = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errData.error || 'Could not upload your photos. Please try again.');
+  }
+  return (await res.json()) as { ok: true; updatedSlots: number[]; fulfilledAt: string };
+}
