@@ -64,9 +64,9 @@ export function AboutMe() {
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, amount: 0.2 }}
           transition={{ duration: 0.9 }}
-          className="mb-16 sm:mb-20 max-w-4xl"
+          className="mb-12 sm:mb-16 max-w-4xl"
         >
-          <div className="text-sm font-medium tracking-widest uppercase text-[#C83E4D] mb-5">
+          <div className="text-sm font-medium tracking-widest uppercase text-[#C83E4D] mb-4">
             About Me
           </div>
           <h2
@@ -81,9 +81,9 @@ export function AboutMe() {
           </h2>
         </motion.div>
 
-        {/* Portrait + About Me Grid */}
-        <div className="grid md:grid-cols-12 gap-12 lg:gap-16 items-center mb-20">
-          {/* Portrait */}
+        {/* Top-Aligned Balanced Portrait + Story Grid */}
+        <div className="grid md:grid-cols-12 gap-10 lg:gap-14 items-start">
+          {/* Portrait + Compact Credential Caption */}
           <motion.div
             initial={{ opacity: 0, y: 28 }}
             whileInView={{ opacity: 1, y: 0 }}
@@ -91,34 +91,51 @@ export function AboutMe() {
             transition={{ duration: 0.9 }}
             className="md:col-span-5 relative"
           >
-            <motion.div
-              className="relative rounded-2xl overflow-hidden shadow-2xl"
-              whileHover={{ scale: 1.015 }}
-              transition={{ duration: 0.3 }}
-            >
-              <img
-                src={chiaraPhoto}
-                alt="Chiara Hamilton — Color Theory Specialist"
-                loading="lazy"
-                decoding="async"
-                width={1200}
-                height={1200}
-                className="w-full h-auto object-cover"
-                style={{ aspectRatio: '1/1', objectPosition: 'center' }}
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/10 to-transparent" />
-            </motion.div>
+            <div className="relative">
+              <motion.div
+                className="relative rounded-2xl overflow-hidden shadow-2xl"
+                whileHover={{ scale: 1.015 }}
+                transition={{ duration: 0.3 }}
+              >
+                <img
+                  src={chiaraPhoto}
+                  alt="Chiara Hamilton — Color Theory Specialist"
+                  loading="lazy"
+                  decoding="async"
+                  width={1200}
+                  height={1200}
+                  className="w-full h-auto object-cover"
+                  style={{ aspectRatio: '1/1', objectPosition: 'center' }}
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/10 to-transparent" />
+              </motion.div>
 
-            <motion.div
-              aria-hidden="true"
-              className="absolute -bottom-6 -right-6 w-36 h-36 rounded-full pointer-events-none"
-              style={{
-                background:
-                  'radial-gradient(circle, rgba(255, 107, 107, 0.4) 0%, rgba(255, 184, 77, 0.22) 45%, transparent 70%)',
-              }}
-              animate={{ scale: [1, 1.18, 1] }}
-              transition={{ duration: 4, repeat: Infinity }}
-            />
+              <motion.div
+                aria-hidden="true"
+                className="absolute -bottom-5 -right-5 w-32 h-32 rounded-full pointer-events-none"
+                style={{
+                  background:
+                    'radial-gradient(circle, rgba(255, 107, 107, 0.35) 0%, rgba(255, 184, 77, 0.2) 45%, transparent 70%)',
+                }}
+                animate={{ scale: [1, 1.15, 1] }}
+                transition={{ duration: 4, repeat: Infinity }}
+              />
+            </div>
+
+            <div className="mt-5 pt-4 border-t border-foreground/12 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-[11px] font-medium tracking-[0.11em] uppercase text-foreground/70">
+              <span className="inline-flex items-center gap-1.5">
+                <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#C83E4D]" />
+                Founder, Wakerobin Beauty
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#B45309]" />
+                12-Season System
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#006D77]" />
+                Virtual 1-on-1
+              </span>
+            </div>
           </motion.div>
 
           {/* Chiara's Story */}
@@ -131,19 +148,19 @@ export function AboutMe() {
           >
             <div className="mb-6">
               <h3
-                className="text-4xl md:text-5xl text-foreground"
+                className="text-4xl md:text-5xl leading-none text-foreground"
                 style={{ fontWeight: 500, letterSpacing: '0.01em' }}
               >
                 Chiara Hamilton
               </h3>
-              <p className="mt-2 text-xs sm:text-sm font-medium tracking-[0.2em] uppercase text-[#8B1538]">
+              <p className="mt-2.5 text-xs sm:text-sm font-medium tracking-[0.2em] uppercase text-[#8B1538]">
                 Color Theory Specialist
               </p>
             </div>
 
             <div
-              className="space-y-5 text-lg md:text-xl text-foreground/85"
-              style={{ fontWeight: 400, fontFamily: 'Cormorant Garamond, serif', lineHeight: 1.8 }}
+              className="space-y-5 text-lg md:text-[1.22rem] text-foreground/85"
+              style={{ fontWeight: 400, fontFamily: 'Cormorant Garamond, serif', lineHeight: 1.78 }}
             >
               <p>
                 I&rsquo;ve always been drawn to color. Color captivates me, as if it&rsquo;s
@@ -165,35 +182,29 @@ export function AboutMe() {
                 of their lives!
               </p>
             </div>
-
-            <blockquote className="mt-7 pl-5 border-l-2 border-[#C83E4D]">
-              <p
-                className="text-xl md:text-2xl italic text-foreground/95 leading-relaxed"
-                style={{ fontWeight: 400, fontFamily: 'Cormorant Garamond, serif' }}
-              >
-                &ldquo;I&rsquo;m honored to come into your life, even if only for an hour, to help
-                you <span className="font-semibold">see the light you hold</span>!&rdquo;
-              </p>
-            </blockquote>
-
-            <div className="mt-8 pt-6 border-t border-foreground/15">
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium tracking-[0.12em] uppercase text-foreground/75">
-                <span className="inline-flex items-center gap-2">
-                  <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#C83E4D]" />
-                  Founder, Wakerobin Beauty
-                </span>
-                <span className="inline-flex items-center gap-2">
-                  <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#B45309]" />
-                  12-Season Color System
-                </span>
-                <span className="inline-flex items-center gap-2">
-                  <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#006D77]" />
-                  Virtual 1-on-1 Analysis
-                </span>
-              </div>
-            </div>
           </motion.div>
         </div>
+
+        {/* Full-Width Centered Closing Quote */}
+        <motion.blockquote
+          initial={{ opacity: 0, y: 20 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.3 }}
+          transition={{ duration: 0.8 }}
+          className="my-14 sm:my-16 py-10 sm:py-12 border-y border-foreground/12 text-center"
+        >
+          <div
+            aria-hidden="true"
+            className="w-10 h-0.5 mx-auto mb-5 bg-gradient-to-r from-[#C83E4D] via-[#B8286B] to-[#B45309]"
+          />
+          <p
+            className="max-w-3xl mx-auto text-2xl sm:text-3xl md:text-[2rem] italic text-foreground/95 leading-snug"
+            style={{ fontWeight: 400, fontFamily: 'Cormorant Garamond, serif' }}
+          >
+            &ldquo;I&rsquo;m honored to come into your life, even if only for an hour, to help you{' '}
+            <span className="font-semibold text-[#8B1538]">see the light you hold</span>!&rdquo;
+          </p>
+        </motion.blockquote>
 
         {/* 3 Derived Highlights */}
         <motion.div
@@ -201,7 +212,7 @@ export function AboutMe() {
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, amount: 0.2 }}
           transition={{ duration: 0.8 }}
-          className="grid md:grid-cols-3 gap-8 pt-12 border-t border-foreground/10"
+          className="grid md:grid-cols-3 gap-8"
         >
           {highlights.map((item) => (
             <div
