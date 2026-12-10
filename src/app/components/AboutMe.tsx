@@ -122,18 +122,18 @@ export function AboutMe() {
               />
             </div>
 
-            <div className="mt-5 pt-4 border-t border-foreground/12 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-[11px] font-medium tracking-[0.11em] uppercase text-foreground/70">
-              <span className="inline-flex items-center gap-1.5">
+            <div className="mt-5 pt-4 border-t border-foreground/12 flex flex-col gap-2 text-[11px] font-medium tracking-[0.14em] uppercase text-foreground/72">
+              <span className="inline-flex items-center gap-2">
                 <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#C83E4D]" />
                 Founder, Wakerobin Beauty
               </span>
-              <span className="inline-flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-2">
                 <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#B45309]" />
-                12-Season System
+                12-Season Color System
               </span>
-              <span className="inline-flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-2">
                 <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#006D77]" />
-                Virtual 1-on-1
+                Virtual 1-on-1 Analysis
               </span>
             </div>
           </motion.div>
