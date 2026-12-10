@@ -129,12 +129,17 @@ export function AboutMe() {
             transition={{ duration: 0.9, delay: 0.1 }}
             className="md:col-span-7"
           >
-            <h3
-              className="text-4xl md:text-5xl mb-6 text-foreground"
-              style={{ fontWeight: 500, letterSpacing: '0.01em' }}
-            >
-              Chiara Hamilton
-            </h3>
+            <div className="mb-6">
+              <h3
+                className="text-4xl md:text-5xl text-foreground"
+                style={{ fontWeight: 500, letterSpacing: '0.01em' }}
+              >
+                Chiara Hamilton
+              </h3>
+              <p className="mt-2 text-xs sm:text-sm font-medium tracking-[0.2em] uppercase text-[#8B1538]">
+                Color Theory Specialist
+              </p>
+            </div>
 
             <div
               className="space-y-5 text-lg md:text-xl text-foreground/85"
@@ -175,15 +180,15 @@ export function AboutMe() {
               <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium tracking-[0.12em] uppercase text-foreground/75">
                 <span className="inline-flex items-center gap-2">
                   <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#C83E4D]" />
-                  Color Theory Specialist
+                  Founder, Wakerobin Beauty
                 </span>
                 <span className="inline-flex items-center gap-2">
                   <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#B45309]" />
-                  12-Season Analysis
+                  12-Season Color System
                 </span>
                 <span className="inline-flex items-center gap-2">
                   <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#006D77]" />
-                  Virtual 1-on-1 Color Analysis
+                  Virtual 1-on-1 Analysis
                 </span>
               </div>
             </div>
