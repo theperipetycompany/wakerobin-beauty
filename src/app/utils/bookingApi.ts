@@ -148,28 +148,112 @@ export async function fetchAdminBookings(
   return { bookings: readLocalBookings(), mode: 'preview' };
 }
 
+export interface CancelBookingOptions {
+  refund?: boolean;
+  notifyClient?: boolean;
+  reason?: string;
+}
+
+export interface CancelBookingResult {
+  mode: 'live' | 'preview';
+  refunded: boolean;
+  alreadyRefunded?: boolean;
+  alreadyZero?: boolean;
+  refundId?: string;
+  refundAmountCents?: number;
+  emailSent?: boolean;
+  videoRoomDeleted?: boolean;
+}
+
 export async function deleteAdminBooking(
   bookingId: string,
   studioPasscode: string,
-): Promise<{ mode: 'live' | 'preview' }> {
+  options: CancelBookingOptions = {},
+): Promise<CancelBookingResult> {
   if (BOOKING_API_BASE) {
     const res = await fetch(
       `${BOOKING_API_BASE}/api/admin/bookings/${encodeURIComponent(bookingId)}`,
       {
         method: 'DELETE',
-        headers: { 'X-Studio-Passcode': studioPasscode },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Studio-Passcode': studioPasscode,
+        },
+        body: JSON.stringify({
+          refund: Boolean(options.refund),
+          notifyClient: Boolean(options.notifyClient),
+          reason: options.reason?.trim() || undefined,
+        }),
       },
     );
     if (!res.ok) {
       const errData = (await res.json().catch(() => ({}))) as { error?: string };
       throw new Error(errData.error || 'Could not cancel booking');
     }
-    return { mode: 'live' };
+    const data = (await res.json().catch(() => ({}))) as Partial<CancelBookingResult>;
+    return {
+      mode: 'live',
+      refunded: Boolean(data.refunded),
+      alreadyRefunded: data.alreadyRefunded,
+      alreadyZero: data.alreadyZero,
+      refundId: data.refundId,
+      refundAmountCents: data.refundAmountCents,
+      emailSent: data.emailSent,
+      videoRoomDeleted: data.videoRoomDeleted,
+    };
   }
 
   const next = readLocalBookings().filter((b) => b.id !== bookingId);
   writeLocalBookings(next);
-  return { mode: 'preview' };
+  return {
+    mode: 'preview',
+    refunded: Boolean(options.refund),
+    refundAmountCents: options.refund ? 10000 : 0,
+    emailSent: false,
+  };
+}
+
+export async function rescheduleAdminBooking(
+  bookingId: string,
+  studioPasscode: string,
+  input: { date: string; time: string; notifyClient: boolean },
+): Promise<{ mode: 'live' | 'preview'; booking: BookingRecord; emailSent: boolean }> {
+  if (BOOKING_API_BASE) {
+    const res = await fetch(
+      `${BOOKING_API_BASE}/api/admin/bookings/${encodeURIComponent(bookingId)}/reschedule`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Studio-Passcode': studioPasscode,
+        },
+        body: JSON.stringify(input),
+      },
+    );
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'Could not reschedule booking');
+    }
+    const data = (await res.json()) as { booking: BookingRecord; emailSent?: boolean };
+    return { mode: 'live', booking: data.booking, emailSent: Boolean(data.emailSent) };
+  }
+
+  const existing = readLocalBookings();
+  let updatedBooking: BookingRecord | null = null;
+  const next = existing.map((b) => {
+    if (b.id !== bookingId) return b;
+    updatedBooking = {
+      ...b,
+      date: input.date,
+      time: input.time,
+      icsSequence: (b.icsSequence ?? 0) + 1,
+      rescheduledAt: new Date().toISOString(),
+    };
+    return updatedBooking;
+  });
+  if (!updatedBooking) throw new Error('Booking not found');
+  writeLocalBookings(next);
+  return { mode: 'preview', booking: updatedBooking, emailSent: false };
 }
 
 export async function fetchAdminPhotoBlobUrl(

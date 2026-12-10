@@ -29,6 +29,10 @@ interface BookingRecord {
   amountCents: number;
   status: 'pending_payment' | 'paid' | 'cancelled';
   stripeSessionId?: string;
+  stripePaymentIntentId?: string;
+  stripeAmountPaidCents?: number;
+  icsSequence?: number;
+  rescheduledAt?: string;
   smsSent?: boolean;
   emailSent?: boolean;
   videoRoomName?: string;
@@ -274,22 +278,33 @@ function utf8ToBase64(text: string): string {
   return btoa(binary);
 }
 
-/** Build an RFC 5545 .ics calendar invite for either the client or Chiara (host). */
-function buildBookingIcs(booking: BookingRecord, role: 'client' | 'host' = 'client'): string {
+/** Build an RFC 5545 .ics calendar invite or cancellation for either the client or Chiara (host). */
+function buildBookingIcs(
+  booking: BookingRecord,
+  role: 'client' | 'host' = 'client',
+  opts: { method?: 'REQUEST' | 'CANCEL' } = {},
+): string {
+  const method = opts.method ?? 'REQUEST';
+  const isCancel = method === 'CANCEL';
   const startUtc = zonedWallTimeToUtc(booking.date, booking.time, booking.timezone);
   const endUtc = new Date(startUtc.getTime() + 60 * 60 * 1000);
   const nowUtc = new Date();
+  const sequence = (booking.icsSequence ?? 0) + (isCancel ? 1 : 0);
 
   const joinUrl =
     role === 'host' ? booking.videoHostUrl || booking.videoRoomUrl : booking.videoRoomUrl;
 
   const summary =
     role === 'host'
-      ? `Personal Color Analysis — ${booking.clientName}`
-      : 'Personal Color Analysis — Wakerobin Beauty';
+      ? `${isCancel ? 'CANCELLED: ' : ''}Personal Color Analysis — ${booking.clientName}`
+      : `${isCancel ? 'CANCELLED: ' : ''}Personal Color Analysis — Wakerobin Beauty`;
 
-  const descLines =
-    role === 'host'
+  const descLines = isCancel
+    ? [
+        `This Personal Color Analysis appointment with Wakerobin Beauty has been cancelled.`,
+        'Questions or want to rebook? Visit https://wakerobinbeauty.com/#book or email hello@wakerobinbeauty.com',
+      ]
+    : role === 'host'
       ? [
           `Client: ${booking.clientName} (${booking.clientEmail} · ${booking.clientPhone})`,
           joinUrl ? `Host Video Link (opens in browser): ${joinUrl}` : '',
@@ -302,7 +317,7 @@ function buildBookingIcs(booking: BookingRecord, role: 'client' | 'host' = 'clie
             ? `Join your private video room (no download required, opens 15 min early): ${joinUrl}`
             : 'Chiara will send your private video consultation link before your appointment.',
           'Before we meet: sit near soft natural daylight if possible, and have any favorite jewelry or lip colors nearby if you would like to ask about them.',
-          'Questions? Reply to hello@wakerobinbeauty.com',
+          'Reschedule or cancel 24+ hours ahead by replying to hello@wakerobinbeauty.com.',
         ];
 
   const lines = [
@@ -310,22 +325,27 @@ function buildBookingIcs(booking: BookingRecord, role: 'client' | 'host' = 'clie
     'VERSION:2.0',
     'PRODID:-//Wakerobin Beauty//Personal Color Analysis//EN',
     'CALSCALE:GREGORIAN',
-    'METHOD:REQUEST',
+    `METHOD:${method}`,
     'BEGIN:VEVENT',
     `UID:${booking.id}@wakerobinbeauty.com`,
+    `SEQUENCE:${sequence}`,
     `DTSTAMP:${toIcsUtcStamp(nowUtc)}`,
     `DTSTART:${toIcsUtcStamp(startUtc)}`,
     `DTEND:${toIcsUtcStamp(endUtc)}`,
     `SUMMARY:${escapeIcsText(summary)}`,
-    `LOCATION:${escapeIcsText(joinUrl || 'Virtual Video Consultation (Wakerobin Beauty)')}`,
+    `LOCATION:${escapeIcsText(isCancel ? 'Cancelled' : joinUrl || 'Virtual Video Consultation (Wakerobin Beauty)')}`,
     `DESCRIPTION:${escapeIcsText(descLines.filter(Boolean).join('\n\n'))}`,
-    ...(joinUrl ? [`URL:${joinUrl}`] : []),
-    'STATUS:CONFIRMED',
-    'BEGIN:VALARM',
-    'TRIGGER:-PT30M',
-    'ACTION:DISPLAY',
-    'DESCRIPTION:Your Wakerobin Beauty Personal Color Analysis starts in 30 minutes.',
-    'END:VALARM',
+    ...(!isCancel && joinUrl ? [`URL:${joinUrl}`] : []),
+    `STATUS:${isCancel ? 'CANCELLED' : 'CONFIRMED'}`,
+    ...(!isCancel
+      ? [
+          'BEGIN:VALARM',
+          'TRIGGER:-PT30M',
+          'ACTION:DISPLAY',
+          'DESCRIPTION:Your Wakerobin Beauty Personal Color Analysis starts in 30 minutes.',
+          'END:VALARM',
+        ]
+      : []),
     'END:VEVENT',
     'END:VCALENDAR',
   ];
@@ -337,6 +357,7 @@ function buildBookingIcs(booking: BookingRecord, role: 'client' | 'host' = 'clie
 async function createDailyConsultationRoom(
   env: RuntimeEnv,
   booking: BookingRecord,
+  opts: { uniqueSuffix?: string } = {},
 ): Promise<{ roomName: string; roomUrl: string; hostUrl: string } | null> {
   if (!env.DAILY_API_KEY) {
     console.log(
@@ -350,7 +371,10 @@ async function createDailyConsultationRoom(
   // Open 15 minutes early; keep valid 2.5 hours past start so sessions never cut off unexpectedly
   const nbf = startEpoch - 15 * 60;
   const exp = startEpoch + 150 * 60;
-  const roomName = `wakerobin-${booking.date}-${booking.id.slice(0, 8)}`.toLowerCase();
+  const suffix = opts.uniqueSuffix ? `-${opts.uniqueSuffix}` : '';
+  const roomName = `wakerobin-${booking.date}-${booking.id.slice(0, 8)}${suffix}`
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, '');
 
   const roomRes = await fetch('https://api.daily.co/v1/rooms', {
     method: 'POST',
@@ -437,6 +461,158 @@ async function createDailyConsultationRoom(
   };
 }
 
+/** Delete an existing Daily.co room when a booking is cancelled or rescheduled. */
+async function deleteDailyConsultationRoom(
+  env: RuntimeEnv,
+  roomName?: string,
+): Promise<boolean> {
+  if (!env.DAILY_API_KEY || !roomName) return false;
+  try {
+    const res = await fetch(`https://api.daily.co/v1/rooms/${encodeURIComponent(roomName)}`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${env.DAILY_API_KEY}`,
+      },
+    });
+    if (res.ok || res.status === 404) {
+      console.log(JSON.stringify({ message: 'daily_room_deleted', roomName, status: res.status }));
+      return true;
+    }
+    const errText = await res.text().catch(() => '');
+    console.error(
+      JSON.stringify({
+        message: 'daily_room_delete_failed',
+        roomName,
+        status: res.status,
+        error: errText.slice(0, 200),
+      }),
+    );
+    return false;
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        message: 'daily_room_delete_error',
+        roomName,
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
+    return false;
+  }
+}
+
+interface StripeRefundResult {
+  refunded: boolean;
+  alreadyRefunded?: boolean;
+  alreadyZero?: boolean;
+  refundId?: string;
+  amountCents: number;
+}
+
+/** Issue an idempotent full Stripe refund for a paid booking via its PaymentIntent or Checkout Session. */
+async function issueStripeFullRefund(
+  env: RuntimeEnv,
+  booking: BookingRecord,
+): Promise<StripeRefundResult> {
+  if (!env.STRIPE_SECRET_KEY) {
+    throw new Error('Stripe secret key is not configured on the booking server.');
+  }
+
+  let paymentIntentId = booking.stripePaymentIntentId;
+  let amountPaidCents = booking.stripeAmountPaidCents;
+
+  // Backfill payment_intent & actual paid amount from Stripe Checkout Session if not saved on the record
+  if ((!paymentIntentId || amountPaidCents === undefined) && booking.stripeSessionId) {
+    const sessionRes = await fetch(
+      `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(booking.stripeSessionId)}`,
+      {
+        headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}` },
+      },
+    );
+    if (!sessionRes.ok) {
+      const errText = await sessionRes.text().catch(() => '');
+      throw new Error(`Could not look up Stripe session (${sessionRes.status}): ${errText.slice(0, 160)}`);
+    }
+    const session = (await sessionRes.json()) as {
+      payment_intent?: string | { id?: string } | null;
+      amount_total?: number | null;
+      payment_status?: string;
+    };
+    if (typeof session.payment_intent === 'string') {
+      paymentIntentId = session.payment_intent;
+    } else if (session.payment_intent && typeof session.payment_intent === 'object') {
+      paymentIntentId = session.payment_intent.id;
+    }
+    if (typeof session.amount_total === 'number') {
+      amountPaidCents = session.amount_total;
+    }
+  }
+
+  // Handle 100%-off promo code / $0 checkout cleanly
+  if (!paymentIntentId || amountPaidCents === 0) {
+    return { refunded: false, alreadyZero: true, amountCents: 0 };
+  }
+
+  const params = new URLSearchParams({
+    payment_intent: paymentIntentId,
+    reason: 'requested_by_customer',
+    'metadata[booking_id]': booking.id,
+    'metadata[client_name]': booking.clientName,
+  });
+
+  const refundRes = await fetch('https://api.stripe.com/v1/refunds', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'Idempotency-Key': `wakerobin-refund-${booking.id}`,
+    },
+    body: params.toString(),
+  });
+
+  const rawText = await refundRes.text().catch(() => '');
+  let parsed: {
+    id?: string;
+    amount?: number;
+    status?: string;
+    error?: { code?: string; message?: string };
+  } = {};
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    // Non-JSON response
+  }
+
+  if (!refundRes.ok) {
+    // If Chiara already issued the refund in the Stripe Dashboard, don't block studio cancellation
+    if (parsed.error?.code === 'charge_already_refunded') {
+      return {
+        refunded: true,
+        alreadyRefunded: true,
+        amountCents: amountPaidCents ?? booking.amountCents,
+      };
+    }
+    throw new Error(
+      parsed.error?.message || `Stripe refund failed (HTTP ${refundRes.status}). Booking was not cancelled.`,
+    );
+  }
+
+  console.log(
+    JSON.stringify({
+      message: 'stripe_refund_created',
+      bookingId: booking.id,
+      refundId: parsed.id,
+      amountCents: parsed.amount,
+      status: parsed.status,
+    }),
+  );
+
+  return {
+    refunded: true,
+    refundId: parsed.id,
+    amountCents: typeof parsed.amount === 'number' ? parsed.amount : (amountPaidCents ?? booking.amountCents),
+  };
+}
+
 /** Send branded client confirmation email + .ics invite via Resend (and optional host invite to Chiara). */
 async function sendConfirmationEmails(env: RuntimeEnv, booking: BookingRecord): Promise<boolean> {
   if (!env.RESEND_API_KEY) {
@@ -508,8 +684,9 @@ async function sendConfirmationEmails(env: RuntimeEnv, booking: BookingRecord): 
       </div>
     </div>
 
-    <p style="text-align:center;font-size:12px;color:#8A7279;margin-top:20px;">
-      Need to reschedule? Reply directly to this email or write to <a href="mailto:${escapeHtml(replyTo)}" style="color:#8B1538;">${escapeHtml(replyTo)}</a>.
+    <p style="text-align:center;font-size:12px;color:#8A7279;margin-top:20px;line-height:1.6;">
+      <strong>24-Hour Policy:</strong> Free rescheduling or full refund up to 24 hours before your session. Within 24 hours, appointments are non-refundable once pre-session analysis begins.<br/>
+      Need to reschedule or cancel? Reply directly to this email or write to <a href="mailto:${escapeHtml(replyTo)}" style="color:#8B1538;">${escapeHtml(replyTo)}</a>.
     </p>
   </div>
 </body>
@@ -527,6 +704,7 @@ async function sendConfirmationEmails(env: RuntimeEnv, booking: BookingRecord): 
       : 'Chiara will follow up with your video room link shortly.',
     '',
     'A calendar invite (wakerobin-color-analysis.ics) is attached to this email.',
+    '24-Hour Policy: Free rescheduling or full refund up to 24 hours before your appointment.',
     `Questions or need to reschedule? Reply to ${replyTo}.`,
   ].join('\n');
 
@@ -615,6 +793,341 @@ async function sendConfirmationEmails(env: RuntimeEnv, booking: BookingRecord): 
         }),
       );
     }
+  }
+
+  return true;
+}
+
+/** Send cancellation (+ optional refund confirmation + calendar removal .ics) to client & Chiara. */
+async function sendCancellationEmails(
+  env: RuntimeEnv,
+  booking: BookingRecord,
+  opts: {
+    refunded: boolean;
+    refundAmountCents: number;
+    refundId?: string;
+    reason?: string;
+  },
+): Promise<boolean> {
+  if (!env.RESEND_API_KEY) return false;
+
+  const fromAddress = env.EMAIL_FROM?.trim() || env.DEFAULT_EMAIL_FROM;
+  const replyTo = env.REPLY_TO_EMAIL || 'hello@wakerobinbeauty.com';
+  const startUtc = zonedWallTimeToUtc(booking.date, booking.time, booking.timezone);
+  const readableDate = formatReadableDate(booking.date);
+  const readableTime = `${formatTime12(booking.time)} ${getTimezoneShort(booking.timezone, startUtc)}`;
+  const firstName = booking.clientName.split(/\s+/)[0] || booking.clientName;
+  const refundText = `$${(opts.refundAmountCents / 100).toFixed(2).replace(/\.00$/, '')}`;
+  const cancelIcs = buildBookingIcs(booking, 'client', { method: 'CANCEL' });
+
+  const refundBlockHtml = opts.refunded && opts.refundAmountCents > 0
+    ? `<div style="background:#F2FAF9;border:1px solid #C3E6E2;border-radius:14px;padding:18px 20px;margin-bottom:22px;">
+        <div style="font-size:11px;letter-spacing:0.16em;text-transform:uppercase;color:#006D77;font-weight:600;margin-bottom:5px;">
+          Full Refund Issued
+        </div>
+        <div style="font-size:15px;color:#2E1A1F;line-height:1.55;">
+          A refund of <strong>${escapeHtml(refundText)}</strong> has been issued to your original payment method. Depending on your card issuer, it typically appears within 5–10 business days.${
+            opts.refundId ? `<br/><span style="font-size:12px;color:#6E535B;">Reference: ${escapeHtml(opts.refundId)}</span>` : ''
+          }
+        </div>
+      </div>`
+    : '';
+
+  const noteBlockHtml = opts.reason?.trim()
+    ? `<p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#543B42;background:#FFFBF5;border-left:3px solid #8B1538;padding:12px 16px;border-radius:6px;">
+        <strong style="color:#2E1A1F;">Note from Chiara:</strong> ${escapeHtml(opts.reason.trim())}
+      </p>`
+    : '';
+
+  const clientHtml = `
+<!DOCTYPE html>
+<html lang="en">
+<body style="margin:0;padding:0;background-color:#FFFBF5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#2E1A1F;">
+  <div style="max-width:580px;margin:0 auto;padding:36px 20px;">
+    <div style="background:#FFFFFF;border:1px solid #EDE2D8;border-radius:20px;padding:36px 32px;">
+      <div style="font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#C83E4D;font-weight:600;margin-bottom:8px;">
+        Wakerobin Beauty
+      </div>
+      <h1 style="margin:0 0 12px;font-family:Georgia,'Times New Roman',serif;font-size:28px;font-weight:600;color:#2E1A1F;">
+        Your Appointment Has Been Cancelled
+      </h1>
+      <p style="margin:0 0 22px;font-size:15px;line-height:1.6;color:#543B42;">
+        Hi ${escapeHtml(firstName)}, this confirms that your Personal Color Analysis scheduled for <strong>${escapeHtml(readableDate)}</strong> at <strong>${escapeHtml(readableTime)}</strong> has been cancelled, and your uploaded headshot photos have been deleted from our private studio storage.
+      </p>
+
+      ${refundBlockHtml}
+      ${noteBlockHtml}
+
+      <div style="text-align:center;margin:24px 0 8px;">
+        <a href="${escapeHtml(env.ALLOWED_ORIGIN)}/#book" style="display:inline-block;background:#2E1A1F;color:#FFFBF5;text-decoration:none;font-size:12px;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;padding:13px 24px;border-radius:12px;">
+          Book a Future Session Anytime
+        </a>
+      </div>
+    </div>
+    <p style="text-align:center;font-size:12px;color:#8A7279;margin-top:18px;">
+      Questions? Simply reply to this email (${escapeHtml(replyTo)}).
+    </p>
+  </div>
+</body>
+</html>`.trim();
+
+  const clientText = [
+    `Hi ${firstName},`,
+    '',
+    `Your Personal Color Analysis scheduled for ${readableDate} at ${readableTime} has been cancelled, and your uploaded photos have been deleted from our private studio storage.`,
+    opts.refunded && opts.refundAmountCents > 0
+      ? `A full refund of ${refundText} has been issued to your original payment method (typically appears in 5–10 business days)${opts.refundId ? ` [Ref: ${opts.refundId}]` : ''}.`
+      : '',
+    opts.reason?.trim() ? `Note from Chiara: ${opts.reason.trim()}` : '',
+    '',
+    `Whenever you're ready to book again: ${env.ALLOWED_ORIGIN}/#book`,
+    `Questions? Reply to ${replyTo}.`,
+  ]
+    .filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''))
+    .join('\n');
+
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: fromAddress,
+      to: [booking.clientEmail],
+      reply_to: replyTo,
+      subject:
+        opts.refunded && opts.refundAmountCents > 0
+          ? `Cancelled & Refunded (${refundText}): Personal Color Analysis on ${readableDate}`
+          : `Appointment Cancelled: Personal Color Analysis on ${readableDate}`,
+      html: clientHtml,
+      text: clientText,
+      attachments: [
+        {
+          filename: 'wakerobin-cancellation.ics',
+          content: utf8ToBase64(cancelIcs),
+          content_type: 'text/calendar; charset=utf-8; method=CANCEL',
+        },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    console.error(
+      JSON.stringify({
+        message: 'resend_cancellation_email_failed',
+        bookingId: booking.id,
+        status: res.status,
+        error: errText.slice(0, 240),
+      }),
+    );
+    return false;
+  }
+
+  // Send Chiara a concise record copy
+  if (env.CHIARA_EMAIL?.trim()) {
+    const hostCancelIcs = buildBookingIcs(booking, 'host', { method: 'CANCEL' });
+    await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromAddress,
+        to: [env.CHIARA_EMAIL.trim()],
+        reply_to: booking.clientEmail,
+        subject: `Cancelled${opts.refunded && opts.refundAmountCents > 0 ? ` & Refunded (${refundText})` : ''}: ${booking.clientName} — ${readableDate}`,
+        text: [
+          `Booking cancelled from Wakerobin Studio.`,
+          `Client: ${booking.clientName} (${booking.clientEmail})`,
+          `Original Slot (now reopened): ${readableDate} at ${readableTime}`,
+          opts.refunded && opts.refundAmountCents > 0
+            ? `Stripe Refund Issued: ${refundText}${opts.refundId ? ` (${opts.refundId})` : ''}`
+            : 'Stripe Refund: None',
+          `Headshots deleted from R2 & Daily video room closed.`,
+          opts.reason?.trim() ? `Note sent to client: ${opts.reason.trim()}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        attachments: [
+          {
+            filename: 'wakerobin-host-cancellation.ics',
+            content: utf8ToBase64(hostCancelIcs),
+            content_type: 'text/calendar; charset=utf-8; method=CANCEL',
+          },
+        ],
+      }),
+    }).catch(() => undefined);
+  }
+
+  return true;
+}
+
+/** Send updated time, fresh Daily.co video link, and updated .ics invite after rescheduling. */
+async function sendRescheduleEmails(
+  env: RuntimeEnv,
+  booking: BookingRecord,
+  previousDate: string,
+  previousTime: string,
+): Promise<boolean> {
+  if (!env.RESEND_API_KEY) return false;
+
+  const fromAddress = env.EMAIL_FROM?.trim() || env.DEFAULT_EMAIL_FROM;
+  const replyTo = env.REPLY_TO_EMAIL || 'hello@wakerobinbeauty.com';
+  const prevUtc = zonedWallTimeToUtc(previousDate, previousTime, booking.timezone);
+  const prevLabel = `${formatReadableDate(previousDate)} at ${formatTime12(previousTime)} ${getTimezoneShort(booking.timezone, prevUtc)}`;
+
+  const newUtc = zonedWallTimeToUtc(booking.date, booking.time, booking.timezone);
+  const newDateReadable = formatReadableDate(booking.date);
+  const newTimeReadable = `${formatTime12(booking.time)} ${getTimezoneShort(booking.timezone, newUtc)}`;
+  const firstName = booking.clientName.split(/\s+/)[0] || booking.clientName;
+  const clientIcs = buildBookingIcs(booking, 'client', { method: 'REQUEST' });
+
+  const clientHtml = `
+<!DOCTYPE html>
+<html lang="en">
+<body style="margin:0;padding:0;background-color:#FFFBF5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#2E1A1F;">
+  <div style="max-width:580px;margin:0 auto;padding:36px 20px;">
+    <div style="background:#FFFFFF;border:1px solid #EDE2D8;border-radius:20px;padding:36px 32px;">
+      <div style="font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#C83E4D;font-weight:600;margin-bottom:8px;">
+        Wakerobin Beauty
+      </div>
+      <h1 style="margin:0 0 12px;font-family:Georgia,'Times New Roman',serif;font-size:28px;font-weight:600;color:#2E1A1F;">
+        Your Session Has Been Rescheduled
+      </h1>
+      <p style="margin:0 0 22px;font-size:15px;line-height:1.6;color:#543B42;">
+        Hi ${escapeHtml(firstName)}, your 1-hour Personal Color Analysis with Chiara has been moved to a new time. Your existing payment and 3 daylight headshots are already on file — no further action needed.
+      </p>
+
+      <div style="background:#FFFBF5;border:1px solid #EDE2D8;border-radius:14px;padding:20px 22px;margin-bottom:24px;">
+        <div style="font-size:11px;letter-spacing:0.16em;text-transform:uppercase;color:#8B1538;font-weight:600;margin-bottom:6px;">
+          Updated Appointment Time
+        </div>
+        <div style="font-size:18px;font-weight:600;color:#2E1A1F;margin-bottom:4px;">
+          ${escapeHtml(newDateReadable)}
+        </div>
+        <div style="font-size:15px;color:#543B42;margin-bottom:10px;">
+          ${escapeHtml(newTimeReadable)} · 60 Minutes (Virtual)
+        </div>
+        <div style="font-size:12px;color:#8A7279;text-decoration:line-through;">
+          Previously: ${escapeHtml(prevLabel)}
+        </div>
+      </div>
+
+      ${
+        booking.videoRoomUrl
+          ? `<div style="text-align:center;margin:26px 0;">
+        <a href="${escapeHtml(booking.videoRoomUrl)}" style="display:inline-block;background:#8B1538;color:#FFFFFF;text-decoration:none;font-size:13px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;padding:15px 28px;border-radius:12px;">
+          Join Your Updated Video Room
+        </a>
+        <p style="margin:12px 0 0;font-size:12px;color:#755A62;">
+          Please use this new link for your rescheduled time (opens 15 minutes early in Safari or Chrome).
+        </p>
+        <p style="margin:6px 0 0;font-size:12px;word-break:break-all;color:#8B1538;">
+          ${escapeHtml(booking.videoRoomUrl)}
+        </p>
+      </div>`
+          : ''
+      }
+
+      <div style="border-top:1px solid #EFE5DC;padding-top:18px;margin-top:20px;font-size:13px;line-height:1.6;color:#543B42;">
+        An updated calendar invite (<code>wakerobin-color-analysis.ics</code>) is attached to replace the previous time on your calendar.
+      </div>
+    </div>
+    <p style="text-align:center;font-size:12px;color:#8A7279;margin-top:18px;">
+      Questions? Reply directly to this email (${escapeHtml(replyTo)}).
+    </p>
+  </div>
+</body>
+</html>`.trim();
+
+  const clientText = [
+    `Hi ${firstName},`,
+    '',
+    `Your 1-hour Personal Color Analysis with Chiara Hamilton (Wakerobin Beauty) has been rescheduled.`,
+    '',
+    `New Date & Time: ${newDateReadable} at ${newTimeReadable}`,
+    `Previously: ${prevLabel}`,
+    booking.videoRoomUrl ? `New Private Video Room: ${booking.videoRoomUrl}` : '',
+    '',
+    'Your existing payment and 3 daylight headshots remain on file, and an updated .ics calendar invite is attached.',
+    `Questions? Reply to ${replyTo}.`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: fromAddress,
+      to: [booking.clientEmail],
+      reply_to: replyTo,
+      subject: `Rescheduled: Your Personal Color Analysis on ${newDateReadable}`,
+      html: clientHtml,
+      text: clientText,
+      attachments: [
+        {
+          filename: 'wakerobin-color-analysis.ics',
+          content: utf8ToBase64(clientIcs),
+          content_type: 'text/calendar; charset=utf-8; method=REQUEST',
+        },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    console.error(
+      JSON.stringify({
+        message: 'resend_reschedule_email_failed',
+        bookingId: booking.id,
+        status: res.status,
+        error: errText.slice(0, 240),
+      }),
+    );
+    return false;
+  }
+
+  // Host updated copy + updated .ics to Chiara
+  if (env.CHIARA_EMAIL?.trim()) {
+    const hostIcs = buildBookingIcs(booking, 'host', { method: 'REQUEST' });
+    const hostLink = booking.videoHostUrl || booking.videoRoomUrl || '';
+    await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromAddress,
+        to: [env.CHIARA_EMAIL.trim()],
+        reply_to: booking.clientEmail,
+        subject: `Rescheduled: ${booking.clientName} — ${newDateReadable} at ${newTimeReadable}`,
+        text: [
+          `Rescheduled Personal Color Analysis`,
+          `Client: ${booking.clientName} (${booking.clientEmail} · ${booking.clientPhone})`,
+          `New Time: ${newDateReadable} at ${newTimeReadable}`,
+          `Previous Time (now reopened): ${prevLabel}`,
+          hostLink ? `New Host Video Room: ${hostLink}` : '',
+          `Open Studio: ${env.ALLOWED_ORIGIN}/studio`,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        attachments: [
+          {
+            filename: 'wakerobin-host-session.ics',
+            content: utf8ToBase64(hostIcs),
+            content_type: 'text/calendar; charset=utf-8; method=REQUEST',
+          },
+        ],
+      }),
+    }).catch(() => undefined);
   }
 
   return true;
@@ -1240,8 +1753,11 @@ async function handleCreateCheckout(request: Request, env: RuntimeEnv): Promise<
   });
 
   if (!stripeRes.ok) {
-    // Release slot hold on Stripe error
-    await env.BOOKING_KV.delete(lockKey);
+    // Release slot hold and delete uploaded R2 photos on Stripe error
+    await Promise.all([
+      env.BOOKING_KV.delete(lockKey),
+      ...uploadedHeadshots.map((h) => env.HEADSHOTS_BUCKET.delete(h.key).catch(() => undefined)),
+    ]);
     const errBody = await stripeRes.text().catch(() => '');
     console.error(
       JSON.stringify({
@@ -1307,6 +1823,7 @@ async function finalizePaidBooking(
   env: RuntimeEnv,
   booking: BookingRecord,
   ctx: ExecutionContext,
+  stripeDetails?: { paymentIntentId?: string; amountPaidCents?: number },
 ): Promise<BookingRecord> {
   if (booking.status === 'paid') return booking;
 
@@ -1329,6 +1846,11 @@ async function finalizePaidBooking(
   const updated: BookingRecord = {
     ...booking,
     status: 'paid',
+    stripePaymentIntentId: stripeDetails?.paymentIntentId ?? booking.stripePaymentIntentId,
+    stripeAmountPaidCents:
+      stripeDetails?.amountPaidCents !== undefined
+        ? stripeDetails.amountPaidCents
+        : booking.stripeAmountPaidCents,
     videoRoomName: roomInfo?.roomName ?? booking.videoRoomName,
     videoRoomUrl: roomInfo?.roomUrl ?? booking.videoRoomUrl,
     videoHostUrl: roomInfo?.hostUrl ?? booking.videoHostUrl,
@@ -1386,7 +1908,14 @@ async function handleStripeWebhook(
 
   const event = JSON.parse(rawBody) as {
     type: string;
-    data: { object: { id?: string; metadata?: { booking_id?: string } } };
+    data: {
+      object: {
+        id?: string;
+        payment_intent?: string | null;
+        amount_total?: number | null;
+        metadata?: { booking_id?: string };
+      };
+    };
   };
 
   const bookingId = event.data?.object?.metadata?.booking_id;
@@ -1396,11 +1925,25 @@ async function handleStripeWebhook(
   if (!booking) return new Response('OK', { status: 200 });
 
   if (event.type === 'checkout.session.completed' && booking.status !== 'paid') {
-    await finalizePaidBooking(env, booking, ctx);
+    await finalizePaidBooking(env, booking, ctx, {
+      paymentIntentId:
+        typeof event.data.object.payment_intent === 'string'
+          ? event.data.object.payment_intent
+          : undefined,
+      amountPaidCents:
+        typeof event.data.object.amount_total === 'number'
+          ? event.data.object.amount_total
+          : undefined,
+    });
   } else if (event.type === 'checkout.session.expired' && booking.status === 'pending_payment') {
-    await env.BOOKING_KV.delete(slotLockKey(booking.date, booking.time));
-    await saveBookingRecord(env, { ...booking, status: 'cancelled' });
-    console.log(JSON.stringify({ message: 'booking_hold_expired', bookingId }));
+    await Promise.all([
+      env.BOOKING_KV.delete(slotLockKey(booking.date, booking.time)),
+      ...(booking.headshots ?? []).map((h) =>
+        env.HEADSHOTS_BUCKET.delete(h.key).catch(() => undefined),
+      ),
+    ]);
+    await saveBookingRecord(env, { ...booking, status: 'cancelled', headshots: [] });
+    console.log(JSON.stringify({ message: 'booking_hold_expired_and_photos_purged', bookingId }));
   }
 
   return new Response('OK', { status: 200 });
@@ -1436,12 +1979,21 @@ async function handleVerifyCheckout(
       },
     );
     if (stripeRes.ok) {
-      const session = (await stripeRes.json()) as { payment_status?: string };
+      const session = (await stripeRes.json()) as {
+        payment_status?: string;
+        payment_intent?: string | null;
+        amount_total?: number | null;
+      };
       if (
         session.payment_status === 'paid' ||
         session.payment_status === 'no_payment_required'
       ) {
-        booking = await finalizePaidBooking(env, booking, ctx);
+        booking = await finalizePaidBooking(env, booking, ctx, {
+          paymentIntentId:
+            typeof session.payment_intent === 'string' ? session.payment_intent : undefined,
+          amountPaidCents:
+            typeof session.amount_total === 'number' ? session.amount_total : undefined,
+        });
       }
     }
   }
@@ -1551,6 +2103,124 @@ export default {
           return jsonResponse({ bookings }, request, env);
         }
 
+        // Reschedule an existing booking to a new open slot + rotate Daily.co room + email updated .ics
+        if (
+          request.method === 'POST' &&
+          pathname.startsWith('/api/admin/bookings/') &&
+          pathname.endsWith('/reschedule')
+        ) {
+          const bookingId = decodeURIComponent(
+            pathname.slice('/api/admin/bookings/'.length, -'/reschedule'.length),
+          ).trim();
+          if (!bookingId) {
+            return jsonResponse({ error: 'Missing booking ID' }, request, env, 400);
+          }
+
+          let body: { date?: string; time?: string; notifyClient?: boolean };
+          try {
+            body = (await request.json()) as {
+              date?: string;
+              time?: string;
+              notifyClient?: boolean;
+            };
+          } catch {
+            return jsonResponse({ error: 'Invalid JSON request body' }, request, env, 400);
+          }
+
+          const newDate = String(body.date ?? '').trim();
+          const newTime = String(body.time ?? '').trim();
+          const notifyClient = body.notifyClient !== false;
+
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(newDate) || !/^\d{2}:\d{2}$/.test(newTime)) {
+            return jsonResponse(
+              { error: 'Please choose a valid new date and time.' },
+              request,
+              env,
+              400,
+            );
+          }
+
+          const existing = await env.BOOKING_KV.get<BookingRecord>(`booking:${bookingId}`, 'json');
+          if (!existing) {
+            return jsonResponse({ error: 'Booking not found' }, request, env, 404);
+          }
+
+          if (existing.date === newDate && existing.time === newTime) {
+            return jsonResponse(
+              { error: 'The new date and time is the same as the current appointment.' },
+              request,
+              env,
+              400,
+            );
+          }
+
+          // Ensure target slot is not already booked by someone else
+          const newLockKey = slotLockKey(newDate, newTime);
+          const existingNewOwner = await env.BOOKING_KV.get(newLockKey);
+          if (existingNewOwner && existingNewOwner !== bookingId) {
+            return jsonResponse(
+              { error: 'That time slot is already booked by another client.' },
+              request,
+              env,
+              409,
+            );
+          }
+
+          const previousDate = existing.date;
+          const previousTime = existing.time;
+          const oldLockKey = slotLockKey(previousDate, previousTime);
+
+          // Acquire new slot lock first, then release old slot lock
+          await env.BOOKING_KV.put(newLockKey, bookingId);
+          const oldLockOwner = await env.BOOKING_KV.get(oldLockKey);
+          if (!oldLockOwner || oldLockOwner === bookingId) {
+            await env.BOOKING_KV.delete(oldLockKey);
+          }
+
+          // Close previous Daily room (pinned to old timestamp) and create a fresh room for new time
+          if (existing.videoRoomName) {
+            await deleteDailyConsultationRoom(env, existing.videoRoomName);
+          }
+
+          const draftUpdated: BookingRecord = {
+            ...existing,
+            date: newDate,
+            time: newTime,
+            icsSequence: (existing.icsSequence ?? 0) + 1,
+            rescheduledAt: new Date().toISOString(),
+          };
+
+          const uniqueSuffix = `${newTime.replace(':', '')}${Date.now().toString(36).slice(-3)}`;
+          const newRoom = await createDailyConsultationRoom(env, draftUpdated, { uniqueSuffix });
+
+          const updated: BookingRecord = {
+            ...draftUpdated,
+            videoRoomName: newRoom?.roomName ?? existing.videoRoomName,
+            videoRoomUrl: newRoom?.roomUrl ?? existing.videoRoomUrl,
+            videoHostUrl: newRoom?.hostUrl ?? existing.videoHostUrl,
+          };
+
+          await saveBookingRecord(env, updated);
+
+          let emailSent = false;
+          if (notifyClient) {
+            emailSent = await sendRescheduleEmails(env, updated, previousDate, previousTime);
+          }
+
+          console.log(
+            JSON.stringify({
+              message: 'booking_rescheduled',
+              bookingId,
+              from: `${previousDate} ${previousTime}`,
+              to: `${newDate} ${newTime}`,
+              emailSent,
+              hasNewVideoRoom: Boolean(newRoom),
+            }),
+          );
+
+          return jsonResponse({ ok: true, booking: updated, emailSent }, request, env);
+        }
+
         if (request.method === 'DELETE' && pathname.startsWith('/api/admin/bookings/')) {
           const bookingId = decodeURIComponent(pathname.slice('/api/admin/bookings/'.length)).trim();
           if (!bookingId) {
@@ -1561,21 +2231,64 @@ export default {
             return jsonResponse({ error: 'Booking not found' }, request, env, 404);
           }
 
-          // Release time slot lock if still held by this booking
+          // Parse optional cancel options from JSON body or query params
+          let wantsRefund = url.searchParams.get('refund') === 'true';
+          let notifyClient = url.searchParams.get('notifyClient') === 'true';
+          let reason = url.searchParams.get('reason') ?? '';
+
+          if (request.headers.get('Content-Type')?.includes('application/json')) {
+            try {
+              const body = (await request.json()) as {
+                refund?: boolean;
+                notifyClient?: boolean;
+                reason?: string;
+              };
+              if (typeof body.refund === 'boolean') wantsRefund = body.refund;
+              if (typeof body.notifyClient === 'boolean') notifyClient = body.notifyClient;
+              if (typeof body.reason === 'string') reason = body.reason;
+            } catch {
+              // Empty body is valid for simple DELETE
+            }
+          }
+
+          // 1. Issue Stripe refund FIRST so any Stripe error aborts before removing booking/R2 data
+          let refundResult: StripeRefundResult = { refunded: false, amountCents: 0 };
+          if (wantsRefund) {
+            try {
+              refundResult = await issueStripeFullRefund(env, existing);
+            } catch (err) {
+              return jsonResponse(
+                {
+                  error:
+                    err instanceof Error
+                      ? err.message
+                      : 'Stripe refund failed — booking was kept intact.',
+                },
+                request,
+                env,
+                502,
+              );
+            }
+          }
+
+          // 2. Close private Daily.co video room if one was provisioned
+          const videoRoomDeleted = await deleteDailyConsultationRoom(env, existing.videoRoomName);
+
+          // 3. Release time slot lock if still held by this booking
           const lockKey = slotLockKey(existing.date, existing.time);
           const lockOwner = await env.BOOKING_KV.get(lockKey);
           if (!lockOwner || lockOwner === bookingId) {
             await env.BOOKING_KV.delete(lockKey);
           }
 
-          // Delete private headshots from R2
+          // 4. Delete private headshots from R2
           await Promise.all(
             (existing.headshots ?? []).map((h) =>
               env.HEADSHOTS_BUCKET.delete(h.key).catch(() => undefined),
             ),
           );
 
-          // Remove booking record, Stripe session pointer, and index entry
+          // 5. Remove booking record, Stripe session pointer, and index entry
           await env.BOOKING_KV.delete(`booking:${bookingId}`);
           if (existing.stripeSessionId) {
             await env.BOOKING_KV.delete(`stripe-session:${existing.stripeSessionId}`);
@@ -1584,15 +2297,46 @@ export default {
           const nextIds = existingIds.filter((id) => id !== bookingId);
           await env.BOOKING_KV.put(BOOKINGS_INDEX_KEY, JSON.stringify(nextIds));
 
+          // 6. Send cancellation (+ refund receipt + .ics removal) email if requested
+          let emailSent = false;
+          if (notifyClient) {
+            emailSent = await sendCancellationEmails(env, existing, {
+              refunded: refundResult.refunded,
+              refundAmountCents: refundResult.amountCents,
+              refundId: refundResult.refundId,
+              reason,
+            });
+          }
+
           console.log(
             JSON.stringify({
               message: 'booking_cancelled_and_released',
               bookingId,
               date: existing.date,
               time: existing.time,
+              refunded: refundResult.refunded,
+              refundId: refundResult.refundId,
+              refundAmountCents: refundResult.amountCents,
+              alreadyZero: refundResult.alreadyZero,
+              emailSent,
+              videoRoomDeleted,
             }),
           );
-          return jsonResponse({ ok: true, id: bookingId }, request, env);
+          return jsonResponse(
+            {
+              ok: true,
+              id: bookingId,
+              refunded: refundResult.refunded,
+              alreadyRefunded: refundResult.alreadyRefunded,
+              alreadyZero: refundResult.alreadyZero,
+              refundId: refundResult.refundId,
+              refundAmountCents: refundResult.amountCents,
+              emailSent,
+              videoRoomDeleted,
+            },
+            request,
+            env,
+          );
         }
 
         if (request.method === 'GET' && pathname.startsWith('/api/admin/photos/')) {

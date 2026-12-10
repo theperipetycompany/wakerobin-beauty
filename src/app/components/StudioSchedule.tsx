@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
+  CalendarClock,
   CalendarOff,
   CalendarPlus,
   Check,
@@ -14,14 +15,18 @@ import {
   MessageSquare,
   Phone,
   RefreshCw,
+  RotateCcw,
   Save,
+  ShieldAlert,
   Sparkles,
   Trash2,
   UserCheck,
   Video,
+  X,
 } from 'lucide-react';
 import {
   ALL_HOUR_SLOTS,
+  CANCELLATION_WINDOW_HOURS,
   DEFAULT_AVAILABILITY,
   STUDIO_TIMEZONE_OPTIONS,
   WEEKDAY_NAMES,
@@ -29,6 +34,7 @@ import {
   formatDateKey,
   formatDisplayDate,
   formatTime24To12,
+  getHoursUntilBooking,
   getTimezoneShortLabel,
   type AvailabilityConfig,
   type BookingRecord,
@@ -40,6 +46,7 @@ import {
   fetchAdminPhotoBlobUrl,
   fetchPublicAvailability,
   isLiveBookingApiEnabled,
+  rescheduleAdminBooking,
   saveAdminAvailability,
 } from '@/app/utils/bookingApi';
 
@@ -50,6 +57,16 @@ const BOOKING_PHOTO_LABELS: Array<{ label: string; shortLabel: string }> = [
   { label: '2 · Hair Pulled Back', shortLabel: 'Hair Back' },
   { label: '3 · Close-Up Features', shortLabel: 'Close-Up' },
 ];
+
+function formatHoursRemaining(hoursLeft: number): string {
+  if (hoursLeft <= 0) return 'Session time passed';
+  if (hoursLeft >= 48) {
+    const days = Math.floor(hoursLeft / 24);
+    const remH = Math.round(hoursLeft % 24);
+    return remH > 0 ? `${days}d ${remH}h left` : `${days}d left`;
+  }
+  return `${Math.max(1, Math.round(hoursLeft))}h left`;
+}
 
 interface StudioScheduleProps {
   studioPasscode: string;
@@ -68,7 +85,17 @@ export function StudioSchedule({
   const [saving, setSaving] = useState(false);
   const [loadingPhotoId, setLoadingPhotoId] = useState<string | null>(null);
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
+  const [cancelRefundMode, setCancelRefundMode] = useState<'refund' | 'no-refund'>('no-refund');
+  const [cancelNotifyClient, setCancelNotifyClient] = useState<boolean>(true);
+  const [cancelReason, setCancelReason] = useState<string>('');
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+
+  const [rescheduleId, setRescheduleId] = useState<string | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState<string>('');
+  const [rescheduleTime, setRescheduleTime] = useState<string>('');
+  const [rescheduleNotifyClient, setRescheduleNotifyClient] = useState<boolean>(true);
+  const [reschedulingId, setReschedulingId] = useState<string | null>(null);
+
   const [resolvedThumbnails, setResolvedThumbnails] = useState<Record<string, string>>({});
 
   const today = useMemo(() => new Date(), []);
@@ -158,19 +185,86 @@ export function StudioSchedule({
     }
   };
 
+  const openCancelPanel = (booking: BookingRecord) => {
+    const hoursLeft = getHoursUntilBooking(booking.date, booking.time, booking.timezone);
+    const eligibleForRefund =
+      booking.status === 'paid' &&
+      hoursLeft >= CANCELLATION_WINDOW_HOURS &&
+      booking.stripeAmountPaidCents !== 0;
+
+    setRescheduleId(null);
+    setConfirmCancelId(booking.id);
+    setCancelRefundMode(eligibleForRefund ? 'refund' : 'no-refund');
+    setCancelNotifyClient(true);
+    setCancelReason('');
+  };
+
+  const openReschedulePanel = (booking: BookingRecord) => {
+    setConfirmCancelId(null);
+    setRescheduleId(booking.id);
+    setRescheduleDate(booking.date);
+    setRescheduleTime('');
+    setRescheduleNotifyClient(true);
+  };
+
   const handleCancelBooking = async (booking: BookingRecord) => {
     setCancellingId(booking.id);
     try {
-      await deleteAdminBooking(booking.id, studioPasscode);
+      const wantsRefund = cancelRefundMode === 'refund';
+      const res = await deleteAdminBooking(booking.id, studioPasscode, {
+        refund: wantsRefund,
+        notifyClient: cancelNotifyClient,
+        reason: cancelReason,
+      });
       setBookings((prev) => prev.filter((item) => item.id !== booking.id));
       setConfirmCancelId(null);
-      onToast(
-        `Cancelled ${booking.clientName}'s booking & reopened ${formatDisplayDate(booking.date)} at ${formatTime24To12(booking.time)}`,
-      );
+      setCancelReason('');
+
+      const parts: string[] = [`Cancelled ${booking.clientName}`];
+      if (wantsRefund) {
+        if (res.alreadyZero) {
+          parts.push('$0 promo checkout (no Stripe charge to refund)');
+        } else if (res.alreadyRefunded) {
+          parts.push('already refunded in Stripe');
+        } else if (res.refunded) {
+          const amt = `$${((res.refundAmountCents ?? booking.amountCents) / 100).toFixed(0)}`;
+          parts.push(`issued ${amt} Stripe refund`);
+        }
+      }
+      if (res.emailSent) parts.push('emailed client');
+      parts.push(`reopened ${formatDisplayDate(booking.date)} · ${formatTime24To12(booking.time)}`);
+      onToast(parts.join(' · '));
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not cancel booking');
     } finally {
       setCancellingId(null);
+    }
+  };
+
+  const handleRescheduleBooking = async (booking: BookingRecord) => {
+    if (!rescheduleDate || !rescheduleTime) {
+      onToast('Pick a new date and time slot first');
+      return;
+    }
+    setReschedulingId(booking.id);
+    try {
+      const res = await rescheduleAdminBooking(booking.id, studioPasscode, {
+        date: rescheduleDate,
+        time: rescheduleTime,
+        notifyClient: rescheduleNotifyClient,
+      });
+      setBookings((prev) => prev.map((item) => (item.id === booking.id ? res.booking : item)));
+      setRescheduleId(null);
+      setRescheduleTime('');
+      onToast(
+        `Rescheduled ${booking.clientName} to ${formatDisplayDate(res.booking.date)} · ${formatTime24To12(res.booking.time)}${
+          res.emailSent ? ' & emailed new video link + .ics' : ''
+        }`,
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not reschedule booking');
+    } finally {
+      setReschedulingId(null);
     }
   };
 
@@ -510,6 +604,10 @@ export function StudioSchedule({
             {bookings.map((b) => {
               const tzShort = getTimezoneShortLabel(b.timezone);
               const hasLoadedPhotos = b.headshots.some((h) => Boolean(resolvedThumbnails[h.key]));
+              const hoursLeft = getHoursUntilBooking(b.date, b.time, b.timezone);
+              const isOutside24h = hoursLeft >= CANCELLATION_WINDOW_HOURS;
+              const isRescheduleOpen = rescheduleId === b.id;
+              const isCancelOpen = confirmCancelId === b.id;
 
               return (
                 <div
@@ -530,8 +628,18 @@ export function StudioSchedule({
                           }`}
                         >
                           <Check aria-hidden="true" className="w-3 h-3" />
-                          {b.status === 'paid' ? `Paid $${(b.amountCents / 100).toFixed(0)}` : 'Pending'}
+                          {b.status === 'paid'
+                            ? b.stripeAmountPaidCents === 0
+                              ? 'Paid ($0 Promo)'
+                              : `Paid $${((b.stripeAmountPaidCents ?? b.amountCents) / 100).toFixed(0)}`
+                            : 'Pending'}
                         </span>
+                        {b.rescheduledAt && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#8B1538]/10 text-[#8B1538] text-[10px] font-semibold">
+                            <CalendarClock aria-hidden="true" className="w-3 h-3" />
+                            Rescheduled
+                          </span>
+                        )}
                         {b.smsSent && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2E1A1F]/8 text-foreground/70 text-[10px] font-medium">
                             <MessageSquare aria-hidden="true" className="w-3 h-3" />
@@ -649,38 +757,371 @@ export function StudioSchedule({
                         <Sparkles aria-hidden="true" className="w-3.5 h-3.5 text-[#FFB84D]" />
                         {loadingPhotoId === b.id ? 'Loading 3 Photos…' : 'Analyze Client'}
                       </button>
-                      {confirmCancelId === b.id ? (
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={cancellingId === b.id}
-                            onClick={() => void handleCancelBooking(b)}
-                            className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-[#C83E4D] hover:bg-[#A82E3C] text-white text-xs font-semibold uppercase tracking-wider transition-colors disabled:opacity-60"
-                          >
-                            {cancellingId === b.id ? 'Releasing...' : 'Confirm Cancel'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={cancellingId === b.id}
-                            onClick={() => setConfirmCancelId(null)}
-                            className="px-2.5 py-2 rounded-xl border border-foreground/15 bg-white text-xs text-foreground/70 hover:text-foreground"
-                          >
-                            Keep
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmCancelId(b.id)}
-                          title="Cancel booking, remove headshots, and reopen time slot"
-                          className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-foreground/15 bg-white text-xs font-medium text-foreground/65 hover:border-[#C83E4D] hover:text-[#C83E4D] transition-colors"
-                        >
-                          <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
-                          Release Slot
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isRescheduleOpen ? setRescheduleId(null) : openReschedulePanel(b)
+                        }
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-medium transition-colors ${
+                          isRescheduleOpen
+                            ? 'border-[#8B1538] bg-[#8B1538]/10 text-[#8B1538]'
+                            : 'border-foreground/15 bg-white text-foreground/80 hover:border-[#8B1538]'
+                        }`}
+                      >
+                        <CalendarClock aria-hidden="true" className="w-3.5 h-3.5" />
+                        Reschedule
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isCancelOpen ? setConfirmCancelId(null) : openCancelPanel(b)
+                        }
+                        title="Cancel booking, optionally issue a Stripe refund, and reopen time slot"
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-medium transition-colors ${
+                          isCancelOpen
+                            ? 'border-[#C83E4D] bg-[#C83E4D]/10 text-[#C83E4D]'
+                            : 'border-foreground/15 bg-white text-foreground/70 hover:border-[#C83E4D] hover:text-[#C83E4D]'
+                        }`}
+                      >
+                        <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
+                        Cancel / Refund
+                      </button>
                     </div>
                   </div>
+
+                  {/* Inline Reschedule Panel */}
+                  {isRescheduleOpen && (() => {
+                    const parsedDate = rescheduleDate
+                      ? (() => {
+                          const [yy, mm, dd] = rescheduleDate.split('-').map(Number);
+                          return yy && mm && dd ? new Date(yy, mm - 1, dd) : null;
+                        })()
+                      : null;
+                    const weekday = (parsedDate?.getDay() ?? 0) as WeekdayIndex;
+                    const weeklyOpen = config.weeklySlots[weekday] ?? [];
+                    const isDateBlocked = config.blockedDates.includes(rescheduleDate);
+                    const takenByOthers = new Set(
+                      bookings
+                        .filter(
+                          (other) =>
+                            other.id !== b.id &&
+                            other.status !== 'cancelled' &&
+                            other.date === rescheduleDate,
+                        )
+                        .map((other) => other.time),
+                    );
+
+                    return (
+                      <div className="rounded-xl bg-white border border-[#8B1538]/25 p-4 sm:p-5 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-foreground/10">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#8B1538]">
+                              <CalendarClock aria-hidden="true" className="w-3.5 h-3.5" />
+                              Reschedule {b.clientName}
+                            </span>
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                isOutside24h
+                                  ? 'bg-[#006D77]/12 text-[#006D77]'
+                                  : 'bg-[#B45309]/12 text-[#B45309]'
+                              }`}
+                            >
+                              {formatHoursRemaining(hoursLeft)} ·{' '}
+                              {isOutside24h ? 'Free reschedule (24h policy)' : 'Inside 24h window'}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setRescheduleId(null)}
+                            aria-label="Close reschedule panel"
+                            className="p-1 rounded-lg text-foreground/50 hover:text-foreground"
+                          >
+                            <X aria-hidden="true" className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <div className="grid sm:grid-cols-12 gap-4 items-start">
+                          <div className="sm:col-span-4 space-y-1.5">
+                            <label
+                              htmlFor={`resched-date-${b.id}`}
+                              className="block text-[11px] font-semibold uppercase tracking-wider text-foreground/70"
+                            >
+                              New Date ({tzShort})
+                            </label>
+                            <input
+                              id={`resched-date-${b.id}`}
+                              type="date"
+                              min={formatDateKey(today)}
+                              value={rescheduleDate}
+                              onChange={(e) => {
+                                setRescheduleDate(e.target.value);
+                                setRescheduleTime('');
+                              }}
+                              className="w-full px-3 py-2 rounded-xl bg-[#FFFBF5] border border-foreground/15 text-xs font-medium text-foreground focus:border-[#8B1538] outline-none"
+                            />
+                            {isDateBlocked && (
+                              <p className="text-[11px] text-[#B45309]">
+                                Note: this date is currently marked as a blocked day off (studio
+                                override allowed).
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="sm:col-span-8 space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11px] font-semibold uppercase tracking-wider text-foreground/70">
+                                Choose New Time ({tzShort})
+                              </span>
+                              <span className="text-[10px] text-foreground/55">
+                                Solid = open weekly hours · Dashed = custom override
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {ALL_HOUR_SLOTS.map((slotTime) => {
+                                const isCurrentSlot =
+                                  rescheduleDate === b.date && slotTime === b.time;
+                                const isTaken = takenByOthers.has(slotTime);
+                                const isWeeklyOpen = weeklyOpen.includes(slotTime);
+                                const isSelected = rescheduleTime === slotTime;
+
+                                return (
+                                  <button
+                                    key={slotTime}
+                                    type="button"
+                                    disabled={isCurrentSlot || isTaken}
+                                    onClick={() => setRescheduleTime(slotTime)}
+                                    title={
+                                      isCurrentSlot
+                                        ? 'Current appointment time'
+                                        : isTaken
+                                          ? 'Already booked by another client'
+                                          : isWeeklyOpen
+                                            ? 'Regular open studio slot'
+                                            : 'Outside regular weekly hours (studio override)'
+                                    }
+                                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
+                                      isCurrentSlot
+                                        ? 'border-[#8B1538]/25 bg-[#8B1538]/8 text-[#8B1538]/70 cursor-not-allowed'
+                                        : isTaken
+                                          ? 'border-foreground/10 bg-foreground/5 text-foreground/35 line-through cursor-not-allowed'
+                                          : isSelected
+                                            ? 'border-[#2E1A1F] bg-[#2E1A1F] text-[#FFFBF5]'
+                                            : isWeeklyOpen
+                                              ? 'border-foreground/15 bg-white text-foreground hover:border-[#8B1538]'
+                                              : 'border-dashed border-foreground/20 bg-[#FFFBF5] text-foreground/60 hover:border-[#8B1538]'
+                                    }`}
+                                  >
+                                    {formatTime24To12(slotTime).replace(':00 ', '')}
+                                    {isCurrentSlot ? ' (Now)' : ''}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-foreground/10">
+                          <label className="inline-flex items-center gap-2 text-xs text-foreground/80 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={rescheduleNotifyClient}
+                              onChange={(e) => setRescheduleNotifyClient(e.target.checked)}
+                              className="h-3.5 w-3.5 accent-[#8B1538] rounded cursor-pointer"
+                            />
+                            <span>
+                              Email updated time, new Daily video link &amp; <code>.ics</code>{' '}
+                              invite to <strong>{b.clientEmail}</strong>
+                            </span>
+                          </label>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={reschedulingId === b.id}
+                              onClick={() => setRescheduleId(null)}
+                              className="px-3 py-2 rounded-xl border border-foreground/15 bg-white text-xs text-foreground/75 hover:text-foreground"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              disabled={
+                                reschedulingId === b.id || !rescheduleDate || !rescheduleTime
+                              }
+                              onClick={() => void handleRescheduleBooking(b)}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2E1A1F] hover:bg-[#42252C] text-[#FFFBF5] text-xs font-semibold uppercase tracking-wider transition-colors disabled:opacity-50"
+                            >
+                              <CalendarClock aria-hidden="true" className="w-3.5 h-3.5 text-[#FFB84D]" />
+                              {reschedulingId === b.id
+                                ? 'Rescheduling...'
+                                : rescheduleTime
+                                  ? `Move to ${formatDisplayDate(rescheduleDate)} · ${formatTime24To12(rescheduleTime)}`
+                                  : 'Select a New Time'}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Inline Cancel & Stripe Refund Panel */}
+                  {isCancelOpen && (
+                    <div className="rounded-xl bg-white border border-[#C83E4D]/30 p-4 sm:p-5 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-foreground/10">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#C83E4D]">
+                            <ShieldAlert aria-hidden="true" className="w-3.5 h-3.5" />
+                            Cancel Booking · {b.clientName}
+                          </span>
+                          <span
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-semibold ${
+                              isOutside24h
+                                ? 'bg-[#006D77]/12 text-[#006D77]'
+                                : 'bg-[#B45309]/12 text-[#B45309]'
+                            }`}
+                          >
+                            {formatHoursRemaining(hoursLeft)} ·{' '}
+                            {isOutside24h
+                              ? 'Eligible for full refund (24h+ notice)'
+                              : 'Inside 24h window (non-refundable per policy)'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmCancelId(null)}
+                          aria-label="Close cancel panel"
+                          className="p-1 rounded-lg text-foreground/50 hover:text-foreground"
+                        >
+                          <X aria-hidden="true" className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="grid sm:grid-cols-2 gap-3">
+                        <button
+                          type="button"
+                          disabled={b.status !== 'paid' || b.stripeAmountPaidCents === 0}
+                          onClick={() => setCancelRefundMode('refund')}
+                          className={`text-left rounded-xl border-2 p-3.5 transition-all disabled:opacity-45 disabled:cursor-not-allowed ${
+                            cancelRefundMode === 'refund'
+                              ? 'border-[#C83E4D] bg-[#FFF5F5]'
+                              : 'border-foreground/12 bg-[#FFFBF5] hover:border-[#C83E4D]/45'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                              <RotateCcw aria-hidden="true" className="w-3.5 h-3.5 text-[#C83E4D]" />
+                              Cancel &amp; Issue Full Stripe Refund
+                            </span>
+                            <span
+                              className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${
+                                cancelRefundMode === 'refund'
+                                  ? 'border-[#C83E4D] bg-[#C83E4D]'
+                                  : 'border-foreground/30'
+                              }`}
+                            >
+                              {cancelRefundMode === 'refund' && (
+                                <Check aria-hidden="true" className="w-2.5 h-2.5 text-white" />
+                              )}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-foreground/70 mt-1.5 leading-relaxed">
+                            {b.stripeAmountPaidCents === 0
+                              ? 'Booked with a 100%-off promo code ($0 charged) — no Stripe refund needed.'
+                              : `Refunds $${((b.stripeAmountPaidCents ?? b.amountCents) / 100).toFixed(0)} automatically via Stripe, closes the Daily room, deletes R2 photos, and reopens the slot.`}
+                          </p>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setCancelRefundMode('no-refund')}
+                          className={`text-left rounded-xl border-2 p-3.5 transition-all ${
+                            cancelRefundMode === 'no-refund'
+                              ? 'border-[#2E1A1F] bg-[#FFFBF5]'
+                              : 'border-foreground/12 bg-[#FFFBF5]/60 hover:border-foreground/30'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                              <Trash2 aria-hidden="true" className="w-3.5 h-3.5 text-foreground/75" />
+                              Cancel Without Refund
+                            </span>
+                            <span
+                              className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${
+                                cancelRefundMode === 'no-refund'
+                                  ? 'border-[#2E1A1F] bg-[#2E1A1F]'
+                                  : 'border-foreground/30'
+                              }`}
+                            >
+                              {cancelRefundMode === 'no-refund' && (
+                                <Check aria-hidden="true" className="w-2.5 h-2.5 text-white" />
+                              )}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-foreground/70 mt-1.5 leading-relaxed">
+                            Closes Daily room, deletes R2 photos, and reopens the slot without
+                            touching Stripe. Use for inside-24h cancels, test bookings, or manual
+                            Stripe refunds.
+                          </p>
+                        </button>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        <label className="inline-flex items-center gap-2 text-xs text-foreground/80 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={cancelNotifyClient}
+                            onChange={(e) => setCancelNotifyClient(e.target.checked)}
+                            className="h-3.5 w-3.5 accent-[#C83E4D] rounded cursor-pointer"
+                          />
+                          <span>
+                            Email cancellation
+                            {cancelRefundMode === 'refund' ? ' & refund receipt' : ''} + calendar
+                            removal (<code>.ics</code>) to <strong>{b.clientEmail}</strong>
+                          </span>
+                        </label>
+
+                        {cancelNotifyClient && (
+                          <input
+                            type="text"
+                            value={cancelReason}
+                            onChange={(e) => setCancelReason(e.target.value)}
+                            placeholder="Optional short note for the email (e.g., Cancelled per your email request — hope to see you soon!)"
+                            className="w-full px-3.5 py-2 rounded-xl bg-[#FFFBF5] border border-foreground/15 text-xs text-foreground placeholder:text-foreground/45 focus:border-[#C83E4D] outline-none"
+                          />
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-foreground/10">
+                        <button
+                          type="button"
+                          disabled={cancellingId === b.id}
+                          onClick={() => setConfirmCancelId(null)}
+                          className="px-3.5 py-2 rounded-xl border border-foreground/15 bg-white text-xs font-medium text-foreground/75 hover:text-foreground"
+                        >
+                          Keep Booking
+                        </button>
+                        <button
+                          type="button"
+                          disabled={cancellingId === b.id}
+                          onClick={() => void handleCancelBooking(b)}
+                          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-white text-xs font-semibold uppercase tracking-wider transition-colors disabled:opacity-60 ${
+                            cancelRefundMode === 'refund'
+                              ? 'bg-[#C83E4D] hover:bg-[#A82E3C]'
+                              : 'bg-[#2E1A1F] hover:bg-[#42252C]'
+                          }`}
+                        >
+                          {cancellingId === b.id
+                            ? cancelRefundMode === 'refund'
+                              ? 'Issuing Refund & Cancelling...'
+                              : 'Cancelling...'
+                            : cancelRefundMode === 'refund'
+                              ? 'Confirm Cancel & Issue Refund'
+                              : 'Confirm Cancel Without Refund'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* 3 Headshots Strip */}
                   {b.headshots.length > 0 && hasLoadedPhotos && (

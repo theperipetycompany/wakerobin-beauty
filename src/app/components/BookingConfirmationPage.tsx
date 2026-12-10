@@ -301,6 +301,19 @@ export function BookingConfirmationPage({ sessionId, onDismiss }: BookingConfirm
               </div>
             </div>
 
+            {/* 24-Hour Policy Note */}
+            <p className="text-xs text-foreground/65 text-center leading-relaxed">
+              Need to reschedule or cancel? Free changes or full refunds are available up to{' '}
+              <strong>24 hours</strong> before your session by emailing{' '}
+              <a
+                href="mailto:hello@wakerobinbeauty.com"
+                className="text-[#8B1538] underline underline-offset-2"
+              >
+                hello@wakerobinbeauty.com
+              </a>
+              .
+            </p>
+
             {/* Bottom Actions */}
             <div className="pt-4 border-t border-foreground/10 flex flex-wrap items-center justify-between gap-3">
               <button

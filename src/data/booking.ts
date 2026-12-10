@@ -49,6 +49,10 @@ export interface BookingRecord {
   amountCents: number;
   status: 'pending_payment' | 'paid' | 'cancelled';
   stripeSessionId?: string;
+  stripePaymentIntentId?: string;
+  stripeAmountPaidCents?: number;
+  icsSequence?: number;
+  rescheduledAt?: string;
   smsSent?: boolean;
   emailSent?: boolean;
   videoRoomName?: string;
@@ -56,6 +60,8 @@ export interface BookingRecord {
   videoHostUrl?: string;
   headshots: StoredHeadshotMeta[];
 }
+
+export const CANCELLATION_WINDOW_HOURS = 24;
 
 export const STUDIO_TIMEZONE_OPTIONS = [
   { value: 'America/New_York', label: 'Eastern Time (ET)' },
@@ -244,6 +250,17 @@ function escapeIcsText(input: string): string {
     .replace(/\r?\n/g, '\\n')
     .replace(/;/g, '\\;')
     .replace(/,/g, '\\,');
+}
+
+/** Exact hours remaining until a booked appointment (negative if already started/passed). */
+export function getHoursUntilBooking(
+  dateStr: string,
+  timeStr: string,
+  timeZone: string,
+  now: Date = new Date(),
+): number {
+  const startUtc = zonedWallTimeToUtc(dateStr, timeStr, timeZone);
+  return (startUtc.getTime() - now.getTime()) / (60 * 60 * 1000);
 }
 
 /** Generate and download a standard .ics calendar invite directly in the browser. */

@@ -134,6 +134,7 @@ export function Connect() {
     [HeadshotUpload | null, HeadshotUpload | null, HeadshotUpload | null]
   >([null, null, null]);
   const [formError, setFormError] = useState<string | null>(null);
+  const [acceptedPolicy, setAcceptedPolicy] = useState(false);
   const [draggingSlot, setDraggingSlot] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -326,6 +327,13 @@ export function Connect() {
       return;
     }
 
+    if (!acceptedPolicy) {
+      setFormError(
+        'Please review and confirm the 24-hour cancellation & reschedule policy before continuing to payment.',
+      );
+      return;
+    }
+
     setFormError(null);
     setSubmitting(true);
 
@@ -370,6 +378,7 @@ export function Connect() {
         notes: '',
       });
       clearHeadshots();
+      setAcceptedPolicy(false);
       void refreshAvailability();
       document.getElementById('book')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (err) {
@@ -981,6 +990,43 @@ export function Connect() {
                           Local preview mode · Connects to live Stripe on deploy
                         </span>
                       )}
+                    </div>
+
+                    {/* 24-Hour Cancellation & Reschedule Policy + Consent */}
+                    <div className="rounded-xl bg-white/[0.06] border border-white/12 p-4 space-y-3 text-xs leading-relaxed text-[#FFFBF5]/80">
+                      <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#FFB84D]">
+                        24-Hour Reschedule &amp; Cancellation Policy
+                      </div>
+                      <ul className="space-y-1.5 text-[12px]">
+                        <li>
+                          <strong className="text-[#FFFBF5]">24+ hours before your session:</strong>{' '}
+                          Free rescheduling or a full $100 refund — simply email{' '}
+                          <span className="text-[#FFFBF5] underline decoration-white/30">
+                            hello@wakerobinbeauty.com
+                          </span>
+                          .
+                        </li>
+                        <li>
+                          <strong className="text-[#FFFBF5]">Within 24 hours:</strong> Because Chiara
+                          reviews your 3 daylight photos and prepares your color demos ahead of our
+                          call, cancellations inside 24 hours are non-refundable (one-time
+                          reschedules may still be accommodated when possible).
+                        </li>
+                      </ul>
+                      <label className="flex items-start gap-2.5 pt-2 border-t border-white/10 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={acceptedPolicy}
+                          onChange={(e) => {
+                            setAcceptedPolicy(e.target.checked);
+                            if (e.target.checked) setFormError(null);
+                          }}
+                          className="mt-0.5 h-4 w-4 shrink-0 rounded border-white/30 accent-[#C83E4D] cursor-pointer"
+                        />
+                        <span className="text-[12px] text-[#FFFBF5]/95 font-medium">
+                          I understand and agree to the 24-hour cancellation &amp; reschedule policy.
+                        </span>
+                      </label>
                     </div>
 
                     {formError && (
