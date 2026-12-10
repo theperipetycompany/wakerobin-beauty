@@ -1,23 +1,23 @@
 import { motion } from 'motion/react';
 import chiaraPhoto from '@/assets/chiara-portrait.webp';
 
-const pillars = [
+const highlights = [
   {
-    title: 'Color as Language',
+    title: 'A Symphony of Light',
     description:
-      "Every shade tells a story. Understanding your color harmony is like learning to speak your skin's native tongue.",
+      "Color isn’t static pigment—it’s wavelengths of light cascading, reflecting, and absorbing in ways that feel as if they’re speaking.",
     accent: '#FFB84D',
   },
   {
-    title: 'Intuition Over Rules',
+    title: 'The Light You Hold',
     description:
-      'Forget the "shoulds." My work is about helping you trust your instincts while giving you the clarity to wear color with ease.',
+      'Your skin, eyes, and hair each hold light a little differently. Certain shades come alive beside you because we live in a universe of harmony.',
     accent: '#FF69B4',
   },
   {
-    title: 'Virtual, Yet Intimate',
+    title: 'Everyday Confidence',
     description:
-      "Distance doesn't diminish connection. Our one-on-one session is personal, focused, and tailored entirely to your natural coloring.",
+      'When your colors harmonize, you look in the mirror and see a vibrant, glowing woman looking back—ready for whatever your heart desires.',
     accent: '#006D77',
   },
 ];
@@ -58,7 +58,7 @@ export function AboutMe() {
       />
 
       <div className="relative z-10 max-w-6xl mx-auto w-full">
-        {/* Philosophy Headline */}
+        {/* About Me Headline */}
         <motion.div
           initial={{ opacity: 0, y: 36 }}
           whileInView={{ opacity: 1, y: 0 }}
@@ -67,21 +67,21 @@ export function AboutMe() {
           className="mb-16 sm:mb-20 max-w-4xl"
         >
           <div className="text-sm font-medium tracking-widest uppercase text-[#C83E4D] mb-5">
-            About Me &amp; Philosophy
+            About Me
           </div>
           <h2
             className="text-5xl md:text-7xl leading-tight text-foreground"
             style={{ fontWeight: 500 }}
           >
-            Beauty is not a formula.
+            A symphony of light.
             <br />
             <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#C83E4D] via-[#B8286B] to-[#B45309]">
-              It's a discovery.
+              A universe of harmony.
             </span>
           </h2>
         </motion.div>
 
-        {/* Portrait + Bio Grid */}
+        {/* Portrait + About Me Grid */}
         <div className="grid md:grid-cols-12 gap-12 lg:gap-16 items-center mb-20">
           {/* Portrait */}
           <motion.div
@@ -121,7 +121,7 @@ export function AboutMe() {
             />
           </motion.div>
 
-          {/* Bio + Personal Quote */}
+          {/* Chiara's Story */}
           <motion.div
             initial={{ opacity: 0, y: 28 }}
             whileInView={{ opacity: 1, y: 0 }}
@@ -136,34 +136,40 @@ export function AboutMe() {
               Chiara Hamilton
             </h3>
 
-            <blockquote className="mb-7 pl-5 border-l-2 border-[#C83E4D]">
-              <p
-                className="text-xl md:text-2xl italic text-foreground/90 leading-relaxed"
-                style={{ fontWeight: 400, fontFamily: 'Cormorant Garamond, serif' }}
-              >
-                "I don't believe in making you look like someone else. I believe in revealing the
-                version of yourself that makes you feel most{' '}
-                <span className="font-semibold">alive</span>."
-              </p>
-            </blockquote>
-
             <div
               className="space-y-5 text-lg md:text-xl text-foreground/85"
               style={{ fontWeight: 400, fontFamily: 'Cormorant Garamond, serif', lineHeight: 1.8 }}
             >
               <p>
-                My journey in beauty and color artistry began with a fascination for how the right
-                hues transform not just how we look, but how effortlessly confident we feel. Using
-                the 12-season color framework, I help clients around the world uncover the exact
-                temperature, depth, and clarity that harmonize with their natural features.
+                I&rsquo;ve always been drawn to color. Color captivates me, as if it&rsquo;s
+                speaking! Did you know, color isn&rsquo;t materially present&mdash;it&rsquo;s
+                birthed from wavelengths of light that hit your eye. A symphony of light cascading
+                onto objects in the world, sometimes reflecting, sometimes absorbing, light and your
+                brain create the thing we know as color.
               </p>
               <p>
-                Whether you're refining your everyday wardrobe, choosing metals that brighten your
-                skin, or simplifying your makeup bag, my approach combines grounded color theory
-                with your personal instincts — so getting dressed feels intuitive, expressive, and
-                unmistakably you.
+                By being in existence, you&rsquo;re holding light&mdash;in your skin, eyes, and
+                hair, we all hold it a little differently. Some colors work better with other colors
+                because we live in a universe of harmony.
+              </p>
+              <p>
+                When you look in the mirror and see a vibrant, glowing, beautiful woman looking back
+                at you, that&rsquo;s confidence! You&rsquo;re harmonizing. You stand there, knowing
+                you can do whatever your heart desires and there&rsquo;s nothing that can stop you.
+                That&rsquo;s the kind of experience I want my clients to have every day for the rest
+                of their lives!
               </p>
             </div>
+
+            <blockquote className="mt-7 pl-5 border-l-2 border-[#C83E4D]">
+              <p
+                className="text-xl md:text-2xl italic text-foreground/95 leading-relaxed"
+                style={{ fontWeight: 400, fontFamily: 'Cormorant Garamond, serif' }}
+              >
+                &ldquo;I&rsquo;m honored to come into your life, even if only for an hour, to help
+                you see the <span className="font-semibold">light you hold</span>!&rdquo;
+              </p>
+            </blockquote>
 
             <div className="mt-8 pt-6 border-t border-foreground/15">
               <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium tracking-[0.12em] uppercase text-foreground/75">
@@ -184,7 +190,7 @@ export function AboutMe() {
           </motion.div>
         </div>
 
-        {/* 3 Philosophy Pillars */}
+        {/* 3 Derived Highlights */}
         <motion.div
           initial={{ opacity: 0, y: 30 }}
           whileInView={{ opacity: 1, y: 0 }}
@@ -192,17 +198,17 @@ export function AboutMe() {
           transition={{ duration: 0.8 }}
           className="grid md:grid-cols-3 gap-8 pt-12 border-t border-foreground/10"
         >
-          {pillars.map((pillar) => (
+          {highlights.map((item) => (
             <div
-              key={pillar.title}
+              key={item.title}
               className="border-l-4 pl-6"
-              style={{ borderColor: pillar.accent }}
+              style={{ borderColor: item.accent }}
             >
               <h4 className="text-xl mb-2.5 text-foreground" style={{ fontWeight: 600 }}>
-                {pillar.title}
+                {item.title}
               </h4>
               <p className="text-foreground/80 leading-relaxed text-[15px]">
-                {pillar.description}
+                {item.description}
               </p>
             </div>
           ))}
