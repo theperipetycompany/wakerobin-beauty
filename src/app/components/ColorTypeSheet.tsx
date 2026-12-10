@@ -2,6 +2,7 @@ import { motion } from 'motion/react';
 import {
   ArrowLeft,
   ArrowRight,
+  ChevronDown,
   FileText,
   Gem,
   Lock,
@@ -17,6 +18,7 @@ import {
   getColorTypesByFamily,
   type ColorTypeData,
 } from '@/data/colorTypes';
+import { buildColorTypeFaqs } from '@/data/seo';
 
 interface ColorTypeSheetProps {
   slug: string;
@@ -93,6 +95,8 @@ function DimensionMeter({
 
 export function ColorTypeSheet({ slug, navigate }: ColorTypeSheetProps) {
   const type: ColorTypeData = getColorTypeBySlug(slug) ?? COLOR_TYPES[0];
+  const sister = getColorTypeBySlug(type.sisterSeason.slug);
+  const typeFaqs = buildColorTypeFaqs(type, sister);
   const currentIdx = COLOR_TYPES.findIndex((t) => t.slug === type.slug);
   const prevType = COLOR_TYPES[(currentIdx - 1 + COLOR_TYPES.length) % COLOR_TYPES.length];
   const nextType = COLOR_TYPES[(currentIdx + 1) % COLOR_TYPES.length];
@@ -107,20 +111,36 @@ export function ColorTypeSheet({ slug, navigate }: ColorTypeSheetProps) {
   return (
     <div className="min-h-screen bg-[#FFFBF5] pt-24 sm:pt-32 pb-24 px-4">
       <div className="max-w-6xl mx-auto">
-        {/* Top Back Link & Compact 12-Type Switcher */}
+        {/* Top Breadcrumb & Compact 12-Type Switcher */}
         <div className="mb-10 pb-6 border-b border-foreground/10">
           <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
-            <a
-              href="/types"
-              onClick={(e) => {
-                e.preventDefault();
-                navigate('/types');
-              }}
-              className="inline-flex items-center gap-2 text-xs font-medium tracking-[0.18em] uppercase text-foreground/75 hover:text-[#8B1538] transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#8B1538]"
-            >
-              <ArrowLeft aria-hidden="true" className="w-4 h-4" />
-              All 12 Color Types
-            </a>
+            <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs tracking-[0.16em] uppercase text-foreground/65">
+              <a
+                href="/"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate('/');
+                }}
+                className="hover:text-[#8B1538] transition-colors"
+              >
+                Home
+              </a>
+              <span aria-hidden="true" className="text-foreground/30">/</span>
+              <a
+                href="/types"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate('/types');
+                }}
+                className="hover:text-[#8B1538] transition-colors"
+              >
+                The 12 Color Types
+              </a>
+              <span aria-hidden="true" className="text-foreground/30">/</span>
+              <span aria-current="page" className="font-semibold text-[#8B1538]">
+                {type.name}
+              </span>
+            </nav>
 
             <span className="text-xs tracking-[0.16em] uppercase text-foreground/60">
               Season Preview · {currentIdx + 1} of 12
@@ -304,7 +324,7 @@ export function ColorTypeSheet({ slug, navigate }: ColorTypeSheetProps) {
                   <div className="aspect-[4/5] w-full overflow-hidden bg-foreground/5">
                     <img
                       src={celeb.image}
-                      alt={`${celeb.name} — ${type.name} color type reference`}
+                      alt={`${celeb.name} — ${type.name} color palette example (${type.primaryTrait.toLowerCase()}, ${type.secondaryTrait.toLowerCase()} natural harmony)`}
                       loading="lazy"
                       decoding="async"
                       width={480}
@@ -388,6 +408,48 @@ export function ColorTypeSheet({ slug, navigate }: ColorTypeSheetProps) {
                   ))}
                 </div>
               </div>
+            </div>
+          </section>
+
+          {/* Season-Specific & Sister-Season FAQ */}
+          <section aria-labelledby="type-faq-heading" className="mb-16">
+            <div className="mb-6">
+              <div className="text-xs font-medium tracking-[0.2em] uppercase text-[#C83E4D] mb-2">
+                Quick Guide &amp; Sister-Season Comparison
+              </div>
+              <h2
+                id="type-faq-heading"
+                className="text-3xl sm:text-4xl text-foreground"
+                style={{ fontWeight: 500 }}
+              >
+                Common Questions About {type.name}
+              </h2>
+            </div>
+
+            <div className="space-y-3">
+              {typeFaqs.map((faq, idx) => (
+                <details
+                  key={faq.question}
+                  open={idx === 1}
+                  className="group rounded-2xl bg-white border border-foreground/10 shadow-xs open:border-[#8B1538]/25"
+                >
+                  <summary className="list-none cursor-pointer flex items-center justify-between gap-4 px-6 py-4.5 text-left select-none [&::-webkit-details-marker]:hidden">
+                    <h3
+                      className="text-lg sm:text-xl text-foreground group-hover:text-[#8B1538] transition-colors"
+                      style={{ fontWeight: 500 }}
+                    >
+                      {faq.question}
+                    </h3>
+                    <ChevronDown
+                      aria-hidden="true"
+                      className="w-4 h-4 shrink-0 text-[#8B1538] transition-transform duration-200 group-open:rotate-180"
+                    />
+                  </summary>
+                  <div className="px-6 pb-5 pt-0 text-sm text-foreground/80 leading-relaxed border-t border-foreground/8">
+                    <p className="pt-3.5">{faq.answer}</p>
+                  </div>
+                </details>
+              ))}
             </div>
           </section>
 

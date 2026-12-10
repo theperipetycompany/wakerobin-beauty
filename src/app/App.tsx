@@ -1,11 +1,17 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { MotionConfig } from 'motion/react';
 import { useRouter } from '@/app/router';
-import { getColorTypeBySlug } from '@/data/colorTypes';
+import {
+  getColorTypeSeo,
+  getHomeSeo,
+  getSampleSheetSeo,
+  getTypesIndexSeo,
+} from '@/data/seo';
 import { Navigation } from '@/app/components/Navigation';
 import { Hero } from '@/app/components/Hero';
 import { AboutMe } from '@/app/components/AboutMe';
 import { Consultation } from '@/app/components/Consultation';
+import { FaqSection } from '@/app/components/FaqSection';
 import { Connect } from '@/app/components/Connect';
 import { BookingConfirmationPage } from '@/app/components/BookingConfirmationPage';
 import { Footer } from '@/app/components/Footer';
@@ -32,13 +38,25 @@ const PhotoUploadRequestPage = lazy(() =>
   })),
 );
 
-const SITE_ORIGIN = 'https://wakerobinbeauty.com';
-const DEFAULT_DESCRIPTION =
-  'One-hour virtual Personal Color Analysis ($100) with Chiara Hamilton. Discover your 12-season palette through personalized color demos and receive a custom Color Profile.';
-
 function updateMetaTag(selector: string, attr: 'content' | 'href', value: string) {
   const el = document.querySelector(selector);
   if (el) el.setAttribute(attr, value);
+}
+
+function upsertJsonLd(data: Record<string, unknown> | null) {
+  const existing = document.getElementById('wakerobin-jsonld');
+  if (!data) {
+    existing?.remove();
+    return;
+  }
+  const script =
+    existing instanceof HTMLScriptElement ? existing : document.createElement('script');
+  script.id = 'wakerobin-jsonld';
+  script.type = 'application/ld+json';
+  script.textContent = JSON.stringify(data);
+  if (!existing) {
+    document.head.appendChild(script);
+  }
 }
 
 function RouteFallback() {
@@ -99,51 +117,43 @@ export default function App() {
   };
 
   useEffect(() => {
-    let title = 'Wakerobin Beauty — Chiara Hamilton';
-    let description = DEFAULT_DESCRIPTION;
-    let canonicalPath = '/';
-
     if (confirmedSessionId) {
-      title = 'Booking Confirmed — Wakerobin Beauty';
-    } else if (photoUploadToken || route.page === 'upload-photos') {
-      title = 'Upload Updated Photos — Wakerobin Beauty';
-    } else if (route.page === 'types') {
-      title = 'The 12 Color Types — Wakerobin Beauty';
-      description =
-        'Explore all 12 seasonal color types across Spring, Summer, Autumn, and Winter — palettes, color dimensions, and natural harmony previews by Chiara Hamilton.';
-      canonicalPath = '/types';
-    } else if (route.page === 'sample-sheet') {
-      title = 'Sample Personal Color Profile — Wakerobin Beauty';
-      description =
-        'Preview the bespoke Personal Color Profile and Pocket Phone Swatch Card included with every 1-hour Personal Color Analysis ($100).';
-      canonicalPath = '/sample-sheet';
-    } else if (route.page === 'studio') {
-      title = 'Wakerobin Studio — Chiara Hamilton';
-      canonicalPath = '/studio';
-    } else if (route.page === 'type-detail') {
-      const type = getColorTypeBySlug(route.slug);
-      if (type) {
-        title = `${type.name} — Wakerobin Beauty`;
-        description = `${type.name} (${type.primaryTrait} & ${type.secondaryTrait}): ${type.summary}`;
-        canonicalPath = `/types/${type.slug}`;
-      } else {
-        title = 'Color Types — Wakerobin Beauty';
-        canonicalPath = '/types';
-      }
+      document.title = 'Booking Confirmed — Wakerobin Beauty';
+      upsertJsonLd(null);
+      return;
+    }
+    if (photoUploadToken || route.page === 'upload-photos') {
+      document.title = 'Upload Updated Photos — Wakerobin Beauty';
+      upsertJsonLd(null);
+      return;
+    }
+    if (route.page === 'studio') {
+      document.title = 'Wakerobin Studio — Chiara Hamilton';
+      upsertJsonLd(null);
+      return;
     }
 
-    document.title = title;
-    updateMetaTag('meta[name="description"]', 'content', description);
-    updateMetaTag('meta[property="og:title"]', 'content', title);
-    updateMetaTag('meta[property="og:description"]', 'content', description);
-    updateMetaTag('meta[name="twitter:title"]', 'content', title);
-    updateMetaTag('meta[name="twitter:description"]', 'content', description);
+    const seo =
+      route.page === 'types'
+        ? getTypesIndexSeo()
+        : route.page === 'sample-sheet'
+          ? getSampleSheetSeo()
+          : route.page === 'type-detail'
+            ? getColorTypeSeo(route.slug)
+            : getHomeSeo();
 
-    if (route.page !== 'studio' && route.page !== 'upload-photos' && !photoUploadToken) {
-      const url = `${SITE_ORIGIN}${canonicalPath}`;
-      updateMetaTag('link[rel="canonical"]', 'href', url);
-      updateMetaTag('meta[property="og:url"]', 'content', url);
-    }
+    document.title = seo.title;
+    updateMetaTag('meta[name="description"]', 'content', seo.description);
+    updateMetaTag('meta[property="og:title"]', 'content', seo.title);
+    updateMetaTag('meta[property="og:description"]', 'content', seo.description);
+    updateMetaTag('meta[property="og:url"]', 'content', seo.canonicalUrl);
+    updateMetaTag('meta[property="og:image"]', 'content', seo.ogImage);
+    updateMetaTag('meta[property="og:image:alt"]', 'content', seo.ogImageAlt);
+    updateMetaTag('meta[name="twitter:title"]', 'content', seo.title);
+    updateMetaTag('meta[name="twitter:description"]', 'content', seo.description);
+    updateMetaTag('meta[name="twitter:image"]', 'content', seo.ogImage);
+    updateMetaTag('link[rel="canonical"]', 'href', seo.canonicalUrl);
+    upsertJsonLd(seo.jsonLd);
   }, [confirmedSessionId, photoUploadToken, route]);
 
   const isStudio = route.page === 'studio';
@@ -177,6 +187,7 @@ export default function App() {
                   <Hero />
                   <AboutMe />
                   <Consultation navigate={handleNavigate} />
+                  <FaqSection />
                   <Connect />
                 </>
               )}

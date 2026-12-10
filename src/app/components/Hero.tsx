@@ -6,17 +6,20 @@ import { WakerobinLogo } from '@/app/components/WakerobinLogo';
 export function Hero() {
   return (
     <section id="home" className="relative min-h-screen flex items-center justify-center overflow-hidden">
-      {/* Full background image */}
+      {/* Full background image — starts opaque for instant LCP */}
       <motion.div
         className="absolute inset-0"
-        initial={{ scale: 1.15, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        transition={{ duration: 1.8, ease: 'easeOut' }}
+        initial={{ scale: 1.07 }}
+        animate={{ scale: 1 }}
+        transition={{ duration: 1.5, ease: 'easeOut' }}
       >
         <img
           src={heroImage}
-          alt="Vibrant floral painting"
+          alt="Vibrant floral oil painting backdrop for Wakerobin Beauty"
+          fetchPriority="high"
           decoding="async"
+          width={1150}
+          height={1626}
           className="w-full h-full object-cover"
         />
         <div className="absolute inset-0 bg-gradient-to-b from-black/45 via-black/15 to-black/65" />
@@ -70,7 +73,9 @@ export function Hero() {
             filter: 'drop-shadow(0 4px 20px rgba(0, 0, 0, 0.45))',
           }}
         >
-          <span className="sr-only">Wakerobin Beauty</span>
+          <span className="sr-only">
+            Wakerobin Beauty — Virtual Personal Color Analysis by Chiara Hamilton
+          </span>
           <WakerobinLogo aria-hidden="true" className="w-full h-auto text-white" />
         </motion.h1>
       </div>
