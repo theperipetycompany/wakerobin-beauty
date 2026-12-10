@@ -167,7 +167,7 @@ export function AboutMe() {
                 style={{ fontWeight: 400, fontFamily: 'Cormorant Garamond, serif' }}
               >
                 &ldquo;I&rsquo;m honored to come into your life, even if only for an hour, to help
-                you see the <span className="font-semibold">light you hold</span>!&rdquo;
+                you <span className="font-semibold">see the light you hold</span>!&rdquo;
               </p>
             </blockquote>
 
