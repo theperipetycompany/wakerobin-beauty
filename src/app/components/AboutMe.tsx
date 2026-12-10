@@ -91,36 +91,22 @@ export function AboutMe() {
             transition={{ duration: 0.9 }}
             className="md:col-span-5 relative"
           >
-            <div className="relative">
-              <motion.div
-                className="relative rounded-2xl overflow-hidden shadow-2xl"
-                whileHover={{ scale: 1.015 }}
-                transition={{ duration: 0.3 }}
-              >
-                <img
-                  src={chiaraPhoto}
-                  alt="Chiara Hamilton — Color Theory Specialist"
-                  loading="lazy"
-                  decoding="async"
-                  width={1200}
-                  height={1200}
-                  className="w-full h-auto object-cover"
-                  style={{ aspectRatio: '1/1', objectPosition: 'center' }}
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/10 to-transparent" />
-              </motion.div>
-
-              <motion.div
-                aria-hidden="true"
-                className="absolute -bottom-5 -right-5 w-32 h-32 rounded-full pointer-events-none"
-                style={{
-                  background:
-                    'radial-gradient(circle, rgba(255, 107, 107, 0.35) 0%, rgba(255, 184, 77, 0.2) 45%, transparent 70%)',
-                }}
-                animate={{ scale: [1, 1.15, 1] }}
-                transition={{ duration: 4, repeat: Infinity }}
+            <motion.div
+              className="relative rounded-2xl overflow-hidden shadow-2xl"
+              whileHover={{ scale: 1.015 }}
+              transition={{ duration: 0.3 }}
+            >
+              <img
+                src={chiaraPhoto}
+                alt="Chiara Hamilton — Color Theory Specialist"
+                loading="lazy"
+                decoding="async"
+                width={1200}
+                height={1200}
+                className="w-full h-auto object-cover"
+                style={{ aspectRatio: '1/1', objectPosition: 'center' }}
               />
-            </div>
+            </motion.div>
 
             <div className="mt-5 pt-4 border-t border-foreground/12 flex flex-col gap-2 text-[11px] font-medium tracking-[0.14em] uppercase text-foreground/72">
               <span className="inline-flex items-center gap-2">
