@@ -12,8 +12,9 @@ import { getColorTypeBySlug, type ColorTypeData } from '@/data/colorTypes';
 
 type TheoryTab = 'undertone' | 'seasons';
 type UndertoneId = 'cool' | 'neutral' | 'warm';
-type OvertoneDepthId = 'fair' | 'light' | 'medium' | 'tan' | 'deep';
 type SurfaceCastId = 'even' | 'redness' | 'tan-glow' | 'olive';
+
+const BASE_SKIN_CANVAS_HEX = '#DEC2B0';
 
 const UNDERTONE_OPTIONS: Array<{
   id: UndertoneId;
@@ -49,20 +50,13 @@ const UNDERTONE_OPTIONS: Array<{
   },
 ];
 
-const OVERTONE_DEPTHS: Array<{ id: OvertoneDepthId; label: string; hex: string }> = [
-  { id: 'fair', label: 'Fair', hex: '#F3E1D7' },
-  { id: 'light', label: 'Light', hex: '#E5C6B4' },
-  { id: 'medium', label: 'Medium', hex: '#CE9F84' },
-  { id: 'tan', label: 'Tan', hex: '#B17E60' },
-  { id: 'deep', label: 'Deep', hex: '#6E4735' },
-];
-
-const SURFACE_CASTS: Array<{
+const OVERTONE_CASTS: Array<{
   id: SurfaceCastId;
   label: string;
   overlayHex: string | null;
   weight: number;
   swatchHex: string;
+  short: string;
   note: string;
 }> = [
   {
@@ -70,71 +64,71 @@ const SURFACE_CASTS: Array<{
     label: 'Even Surface',
     overlayHex: null,
     weight: 0,
-    swatchHex: '#E5D5C8',
-    note: 'Minimal surface cast — your underlying undertone reads fairly cleanly.',
+    swatchHex: '#E4D0C2',
+    short: 'Minimal Surface Cast',
+    note: 'Very little color shift on the surface — your underlying undertone reads fairly cleanly.',
   },
   {
     id: 'redness',
-    label: 'Rosy Redness',
+    label: 'Rosy / Redness',
     overlayHex: '#DC7580',
-    weight: 0.22,
+    weight: 0.24,
     swatchHex: '#E39AA2',
-    note: 'Surface pinkness/flushing sits on top of skin — it does NOT automatically mean a cool undertone.',
+    short: 'Surface Pinkness or Flushing',
+    note: 'Rosy cheeks or surface redness sit on top of skin — they do NOT automatically mean a cool undertone.',
   },
   {
     id: 'tan-glow',
-    label: 'Summer Tan',
+    label: 'Golden / Tan',
     overlayHex: '#C98A49',
-    weight: 0.24,
+    weight: 0.26,
     swatchHex: '#C98A49',
-    note: 'A golden surface tan temporarily deepens and warms the surface without changing your true undertone.',
+    short: 'Sun-Kissed Surface Warmth',
+    note: 'A golden surface tan temporarily warms the surface without changing your permanent undertone beneath.',
   },
   {
     id: 'olive',
     label: 'Olive Cast',
     overlayHex: '#9FA374',
-    weight: 0.2,
+    weight: 0.22,
     swatchHex: '#A7AA7F',
-    note: 'A muted greenish-golden surface cast can appear on either cool or warm undertones.',
+    short: 'Muted Greenish-Gold Cast',
+    note: 'A soft olive cast sits in the surface overtone and can appear over cool, neutral, or warm undertones.',
   },
 ];
 
-const UNDERTONE_EXAMPLES: Array<{
-  id: string;
-  label: string;
-  undertone: UndertoneId;
-  depth: OvertoneDepthId;
-  cast: SurfaceCastId;
-  insight: string;
-}> = [
-  {
-    id: 'warm-redness',
-    label: 'Warm + Surface Redness',
-    undertone: 'warm',
-    depth: 'light',
-    cast: 'redness',
-    insight:
-      'Rosy cheeks or redness sit in the overtone. Because the undertone underneath is warm, cool pinks clash while warm peaches calm the redness.',
-  },
-  {
-    id: 'cool-tan',
-    label: 'Cool + Summer Tan',
-    undertone: 'cool',
-    depth: 'tan',
-    cast: 'tan-glow',
-    insight:
-      'A golden tan warms the surface overtone in summer, yet the cool undertone beneath stays permanent — cool berries and silver still glow best.',
-  },
-  {
-    id: 'deep-cool',
-    label: 'Deep Skin + Cool Undertone',
-    undertone: 'cool',
-    depth: 'deep',
-    cast: 'even',
-    insight:
-      'Skin depth (fair to deep) is overtone, not undertone. Rich deep complexions can carry pure cool, neutral, or warm undertones.',
-  },
-];
+function getUndertoneOvertoneTakeaway(undertone: UndertoneId, cast: SurfaceCastId): string {
+  if (undertone === 'warm' && cast === 'redness') {
+    return 'Rosy flushing sits on the surface and often tricks warm types into thinking they are cool — warm peach and gold actually calm the redness.';
+  }
+  if (undertone === 'cool' && cast === 'tan-glow') {
+    return 'A golden tan warms the surface temporarily, yet your cool undertone beneath never changes — cool berries and silver still glow best.';
+  }
+  if (cast === 'olive') {
+    return undertone === 'cool'
+      ? 'Olive overtone can mask a cool undertone — look for cool, slightly muted tones rather than warm orange or brassy gold.'
+      : undertone === 'warm'
+        ? 'Warm golden-olive skin comes alive in rich warm greens, spiced neutrals, and brushed gold.'
+        : 'Olive surface overtone over a neutral base often thrives in soft, balanced colors rather than stark extremes.';
+  }
+  if (cast === 'redness') {
+    return undertone === 'cool'
+      ? 'Both the surface flush and the cool undertone lean rosy — cool muted pinks and soft blues keep your complexion calm and even.'
+      : 'Surface redness can make a neutral undertone appear cooler than it is — balanced soft shades harmonize without amplifying flushing.';
+  }
+  if (cast === 'tan-glow') {
+    return undertone === 'warm'
+      ? 'Surface warmth amplifies your natural warm undertone — golden, coral, and sunlit earthy hues look effortlessly radiant.'
+      : 'A summer tan adds warmth on top of your balanced neutral undertone, letting you lean gently warmer while staying harmonious.';
+  }
+  if (undertone === 'cool') {
+    return 'With an even surface, your cool blue-rosy undertone reads cleanly — cool rose, berry, slate, and silver bring immediate clarity.';
+  }
+  if (undertone === 'warm') {
+    return 'With an even surface, your warm golden undertone reads cleanly — warm peach, coral, olive, and yellow gold bring instant glow.';
+  }
+  return 'A balanced neutral undertone sits near a season border, harmonizing best with tones that are neither starkly icy nor overly orange.';
+}
 
 /** Canonical continuous 12-season chromatic flow wheel (clockwise starting at 12 o'clock). */
 const TWELVE_SEASON_FLOW_SLUGS = [
@@ -233,9 +227,7 @@ export function ColorWheelDemo({
 
   // Tab 1: Undertone vs. Overtone visualizer state
   const [undertoneId, setUndertoneId] = useState<UndertoneId>('warm');
-  const [overtoneDepthId, setOvertoneDepthId] = useState<OvertoneDepthId>('light');
   const [surfaceCastId, setSurfaceCastId] = useState<SurfaceCastId>('redness');
-  const [activeExampleId, setActiveExampleId] = useState<string | null>('warm-redness');
 
   // Tab 2: 12-Season Flow Wheel state (never pre-reveals client's type automatically)
   const [inspectSeasonSlug, setInspectSeasonSlug] = useState<string | null>(null);
@@ -256,30 +248,20 @@ export function ColorWheelDemo({
     }
   }, [assignedSeasonSlug]);
 
-  // Undertone + Overtone computed blended appearance
+  // Undertone + Overtone (Surface Cast) computed blended appearance
   const activeUndertone =
     UNDERTONE_OPTIONS.find((u) => u.id === undertoneId) ?? UNDERTONE_OPTIONS[2];
-  const activeDepth =
-    OVERTONE_DEPTHS.find((d) => d.id === overtoneDepthId) ?? OVERTONE_DEPTHS[1];
   const activeCast =
-    SURFACE_CASTS.find((c) => c.id === surfaceCastId) ?? SURFACE_CASTS[0];
-  const activeExample =
-    UNDERTONE_EXAMPLES.find((ex) => ex.id === activeExampleId) ?? null;
-
-  const overtoneDisplayHex = useMemo(
-    () =>
-      activeCast.overlayHex
-        ? blendHex(activeDepth.hex, activeCast.overlayHex, activeCast.weight)
-        : activeDepth.hex,
-    [activeDepth.hex, activeCast.overlayHex, activeCast.weight],
-  );
+    OVERTONE_CASTS.find((c) => c.id === surfaceCastId) ?? OVERTONE_CASTS[0];
 
   const combinedSkinHex = useMemo(() => {
-    const withUndertone = blendHex(activeDepth.hex, activeUndertone.tintHex, 0.24);
+    const withUndertone = blendHex(BASE_SKIN_CANVAS_HEX, activeUndertone.tintHex, 0.28);
     return activeCast.overlayHex
       ? blendHex(withUndertone, activeCast.overlayHex, activeCast.weight)
       : withUndertone;
-  }, [activeDepth.hex, activeUndertone.tintHex, activeCast.overlayHex, activeCast.weight]);
+  }, [activeUndertone.tintHex, activeCast.overlayHex, activeCast.weight]);
+
+  const takeawayText = getUndertoneOvertoneTakeaway(undertoneId, surfaceCastId);
 
   const flowSeasons: ColorTypeData[] = useMemo(
     () =>
@@ -426,7 +408,7 @@ export function ColorWheelDemo({
               </span>
               <p className="text-xs text-white/70 mt-1">
                 Your <strong>undertone</strong> sits permanently beneath the surface and sets your
-                season; your <strong>overtone</strong> is the surface depth or cast you see first.
+                season; your <strong>overtone</strong> is the surface cast you notice first.
               </p>
             </div>
 
@@ -458,11 +440,11 @@ export function ColorWheelDemo({
                 + layered beneath
               </div>
 
-              {/* Layer 2: Overtone (Surface) */}
+              {/* Layer 2: Overtone (Surface Cast) */}
               <div className="rounded-2xl bg-white/[0.06] border border-white/12 p-4 flex items-center gap-4">
                 <div
                   className="w-16 h-16 rounded-xl shrink-0 border border-white/25 shadow-inner transition-colors"
-                  style={{ backgroundColor: overtoneDisplayHex }}
+                  style={{ backgroundColor: activeCast.swatchHex }}
                 />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
@@ -470,12 +452,13 @@ export function ColorWheelDemo({
                       Surface Layer · Overtone (Shifts With Sun / Flushing)
                     </span>
                     <span className="text-[11px] font-semibold text-white/90">
-                      {activeDepth.label} · {activeCast.label}
+                      {activeCast.label}
                     </span>
                   </div>
-                  <p className="text-[11px] text-white/70 mt-1 leading-relaxed">
-                    {activeCast.note}
-                  </p>
+                  <div className="text-sm font-semibold text-[#FFFBF5] mt-0.5">
+                    {activeCast.short}
+                  </div>
+                  <p className="text-[11px] text-white/65 mt-0.5">{activeCast.note}</p>
                 </div>
               </div>
 
@@ -494,11 +477,12 @@ export function ColorWheelDemo({
                 >
                   <div>
                     <div className="text-[10px] font-semibold uppercase tracking-[0.18em] opacity-80">
-                      Visible Surface Complexion
+                      Visible Surface Appearance
                     </div>
                     <div className="text-xl font-semibold display-text leading-tight mt-0.5">
-                      {activeDepth.label}{' '}
-                      {activeCast.id !== 'even' ? `with ${activeCast.label}` : 'Skin'}
+                      {activeCast.id === 'even'
+                        ? `${activeUndertone.label} Undertone · Even Surface`
+                        : `${activeUndertone.label} Base + ${activeCast.label}`}
                     </div>
                   </div>
                   <span
@@ -543,20 +527,27 @@ export function ColorWheelDemo({
             </div>
           </div>
 
-          {/* Right 5 cols: Simple Controls + 3 Real-Life Myth-Buster Demos */}
+          {/* Right 5 cols: 2 Clean Controls (Undertone + Overtone Surface Cast) + Dynamic Takeaway */}
           <div
-            className={`lg:col-span-5 rounded-2xl p-6 flex flex-col justify-between gap-5 ${
+            className={`lg:col-span-5 rounded-2xl p-6 flex flex-col justify-between gap-6 ${
               isDarkStage
                 ? 'bg-[#28272B] border border-white/10 text-[#FFFBF5]'
                 : 'bg-white border border-foreground/10 text-foreground'
             }`}
           >
-            <div className="space-y-5">
+            <div className="space-y-6">
               {/* Control 1: Undertone */}
               <div>
                 <div className="text-xs font-semibold uppercase tracking-[0.16em] mb-1">
                   1 · Undertone (Beneath)
                 </div>
+                <p
+                  className={`text-[11px] mb-2.5 ${
+                    isDarkStage ? 'text-white/60' : 'text-foreground/60'
+                  }`}
+                >
+                  Permanent pigment beneath the skin — never changes with sun or seasons.
+                </p>
                 <div className="grid grid-cols-3 gap-2">
                   {UNDERTONE_OPTIONS.map((u) => {
                     const active = undertoneId === u.id;
@@ -564,10 +555,7 @@ export function ColorWheelDemo({
                       <button
                         key={u.id}
                         type="button"
-                        onClick={() => {
-                          setUndertoneId(u.id);
-                          setActiveExampleId(null);
-                        }}
+                        onClick={() => setUndertoneId(u.id)}
                         className={`rounded-xl border px-3 py-2.5 text-left transition-all ${
                           active
                             ? 'border-[#8B1538] bg-[#8B1538] text-white shadow-xs'
@@ -577,7 +565,7 @@ export function ColorWheelDemo({
                         }`}
                       >
                         <span
-                          className="block w-full h-3 rounded-md mb-1.5 border border-black/10"
+                          className="block w-full h-3.5 rounded-md mb-1.5 border border-black/10"
                           style={{ backgroundColor: u.baseHex }}
                         />
                         <span className="text-xs font-semibold block">{u.label}</span>
@@ -587,70 +575,52 @@ export function ColorWheelDemo({
                 </div>
               </div>
 
-              {/* Control 2: Overtone Depth */}
+              {/* Control 2: Overtone (Surface Cast) */}
               <div>
-                <div className="text-xs font-semibold uppercase tracking-[0.16em] mb-1.5">
-                  2 · Overtone Depth (Surface)
+                <div className="text-xs font-semibold uppercase tracking-[0.16em] mb-1">
+                  2 · Overtone (Surface Cast)
                 </div>
-                <div className="grid grid-cols-5 gap-1.5">
-                  {OVERTONE_DEPTHS.map((d) => {
-                    const active = overtoneDepthId === d.id;
-                    return (
-                      <button
-                        key={d.id}
-                        type="button"
-                        onClick={() => {
-                          setOvertoneDepthId(d.id);
-                          setActiveExampleId(null);
-                        }}
-                        className={`rounded-xl border p-1.5 text-center transition-all ${
-                          active
-                            ? 'border-[#2E1A1F] ring-2 ring-[#8B1538]/35'
-                            : isDarkStage
-                              ? 'border-white/12 hover:border-white/35'
-                              : 'border-foreground/12 hover:border-foreground/35'
-                        }`}
-                      >
-                        <span
-                          className="block h-6 w-full rounded-lg border border-black/10"
-                          style={{ backgroundColor: d.hex }}
-                        />
-                        <span className="text-[10px] font-medium block mt-1">{d.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Control 3: Surface Cast */}
-              <div>
-                <div className="text-xs font-semibold uppercase tracking-[0.16em] mb-1.5">
-                  3 · Surface Cast (Optional)
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {SURFACE_CASTS.map((c) => {
+                <p
+                  className={`text-[11px] mb-2.5 ${
+                    isDarkStage ? 'text-white/60' : 'text-foreground/60'
+                  }`}
+                >
+                  Surface cast you see first — shifts with redness, sun exposure, or olive tint.
+                </p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {OVERTONE_CASTS.map((c) => {
                     const active = surfaceCastId === c.id;
                     return (
                       <button
                         key={c.id}
                         type="button"
-                        onClick={() => {
-                          setSurfaceCastId(c.id);
-                          setActiveExampleId(null);
-                        }}
-                        className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-medium transition-all ${
+                        onClick={() => setSurfaceCastId(c.id)}
+                        className={`rounded-xl border px-3.5 py-3 text-left transition-all ${
                           active
-                            ? 'border-[#006D77] bg-[#006D77]/12 text-[#006D77] font-semibold'
+                            ? 'border-[#006D77] bg-[#006D77]/12 text-[#006D77] ring-1 ring-[#006D77]/25'
                             : isDarkStage
                               ? 'border-white/12 bg-white/5 text-white/80 hover:border-white/30'
-                              : 'border-foreground/12 bg-[#FFFBF5] text-foreground/80 hover:border-foreground/30'
+                              : 'border-foreground/12 bg-[#FFFBF5] text-foreground/85 hover:border-foreground/30'
                         }`}
                       >
+                        <div className="flex items-center gap-2 mb-1">
+                          <span
+                            className="w-4 h-4 rounded-full shrink-0 border border-black/15"
+                            style={{ backgroundColor: c.swatchHex }}
+                          />
+                          <span className="text-xs font-semibold truncate">{c.label}</span>
+                        </div>
                         <span
-                          className="w-3.5 h-3.5 rounded-full shrink-0 border border-black/15"
-                          style={{ backgroundColor: c.swatchHex }}
-                        />
-                        <span className="truncate">{c.label}</span>
+                          className={`text-[10px] block truncate ${
+                            active
+                              ? 'text-[#006D77]/80'
+                              : isDarkStage
+                                ? 'text-white/55'
+                                : 'text-foreground/60'
+                          }`}
+                        >
+                          {c.short}
+                        </span>
                       </button>
                     );
                   })}
@@ -658,48 +628,18 @@ export function ColorWheelDemo({
               </div>
             </div>
 
-            {/* 3 Classic Real-Life Examples */}
-            <div className="pt-4 border-t border-current/10 space-y-2.5">
-              <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#C83E4D]">
-                Common Misconceptions (Click to Demo)
+            {/* Concise Dynamic Takeaway */}
+            <div
+              className={`rounded-xl px-4 py-3.5 border text-xs leading-relaxed ${
+                isDarkStage
+                  ? 'bg-white/[0.04] border-white/10 text-white/80'
+                  : 'bg-[#FFFBF5] border-foreground/10 text-foreground/80'
+              }`}
+            >
+              <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#C83E4D] mb-1">
+                What This Shows
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {UNDERTONE_EXAMPLES.map((ex) => {
-                  const active = activeExampleId === ex.id;
-                  return (
-                    <button
-                      key={ex.id}
-                      type="button"
-                      onClick={() => {
-                        setUndertoneId(ex.undertone);
-                        setOvertoneDepthId(ex.depth);
-                        setSurfaceCastId(ex.cast);
-                        setActiveExampleId(ex.id);
-                      }}
-                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
-                        active
-                          ? 'border-[#8B1538] bg-[#8B1538] text-white'
-                          : isDarkStage
-                            ? 'border-white/15 bg-white/5 text-white/75 hover:text-white'
-                            : 'border-foreground/12 bg-[#FFFBF5] text-foreground/80 hover:border-[#8B1538]'
-                      }`}
-                    >
-                      {ex.label}
-                    </button>
-                  );
-                })}
-              </div>
-              {activeExample && (
-                <p
-                  className={`text-xs leading-relaxed rounded-xl px-3.5 py-2.5 border ${
-                    isDarkStage
-                      ? 'bg-white/[0.04] border-white/10 text-white/80'
-                      : 'bg-[#FFFBF5] border-foreground/10 text-foreground/80'
-                  }`}
-                >
-                  {activeExample.insight}
-                </p>
-              )}
+              {takeawayText}
             </div>
           </div>
         </div>
