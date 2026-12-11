@@ -6,6 +6,8 @@ export interface MakeupProductRec {
   product: string;
   shade: string;
   hex: string;
+  /** Optional 3-pan swatch hexes for tri-color / multi-shade compacts */
+  paletteSwatches?: [string, string, string];
   note: string;
 }
 
@@ -24,7 +26,7 @@ export const MAKEUP_TRACKS: Record<MakeupBrandTier, MakeupTrackMeta> = {
     label: 'Clean / Non-Toxic',
     badge: 'Clean & Non-Toxic Edit',
     shortDesc: 'Non-toxic, clean-ingredient beauty favorites',
-    brandsLine: 'ILIA Beauty, MERIT, Saie, RMS Beauty, Tower 28 & Kosas',
+    brandsLine: 'ILIA Beauty, MERIT, Saie, Westman Atelier, Jane Iredale & more',
     profileSubtitle: (seasonName) =>
       `Clean, non-toxic formulas curated for your ${seasonName} undertone, value, and clarity.`,
   },
@@ -89,6 +91,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         hex: '#E3B69D',
         note: 'Luminous peach-pink shimmer that brightens lids without darkening your eyes.',
       },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'Jane Iredale',
+        product: 'PurePressed Eye Shadow Triple',
+        shade: 'Sweet Spot',
+        hex: '#EDB89C',
+        paletteSwatches: ['#F3E8DC', '#EDB89C', '#966F55'],
+        note: 'Clean mineral trio of off-white, matte warm peach, and soft warm brown tailored to Light Spring’s delicate contrast.',
+      },
     ],
     standard: [
       {
@@ -122,6 +133,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         shade: 'Rosegold',
         hex: '#CFA593',
         note: 'Soft champagne-rose shimmer for effortless one-swipe golden brightness.',
+      },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'NARS',
+        product: 'Quad Eyeshadow',
+        shade: 'St. Paul-de-Vence',
+        hex: '#E5A98D',
+        paletteSwatches: ['#F0DFC6', '#E5A98D', '#A47961'],
+        note: 'Airy champagne gold, shimmering peach, and soft warm sand tones that illuminate Light Spring eyes.',
       },
     ],
   },
@@ -160,6 +180,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         hex: '#C99D5B',
         note: 'Radiant warm gold shimmer that brings out sunlit eye sparkle.',
       },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'Westman Atelier',
+        product: 'Eye Pods Trio',
+        shade: 'Rendez-Vous',
+        hex: '#F0BA92',
+        paletteSwatches: ['#F0BA92', '#8E7B6B', '#6F7D57'],
+        note: 'Clean luminous 3-pan compact pairing golden peach, soft mink, and chic khaki green for sunlit Spring eyes.',
+      },
     ],
     standard: [
       {
@@ -193,6 +222,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         shade: 'Bourbon',
         hex: '#6F4A33',
         note: 'Warm brown liner with subtle golden sheen — softer and warmer than stark black.',
+      },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'Charlotte Tilbury',
+        product: 'Luxury Palette',
+        shade: 'The Golden Goddess',
+        hex: '#CE9852',
+        paletteSwatches: ['#F1D7A8', '#CE9852', '#8B5E34'],
+        note: 'Sun-kissed champagne, antique gold, and warm bronze compact tailored to True Spring’s pure golden warmth.',
       },
     ],
   },
@@ -231,6 +269,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         hex: '#4E372B',
         note: 'Crisp deep brown definition that honors Bright Spring contrast cleanly.',
       },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'RÓEN Beauty',
+        product: 'Eyeshadow Quad',
+        shade: 'Gold Lust',
+        hex: '#D8A348',
+        paletteSwatches: ['#F2D794', '#D8A348', '#8F642B'],
+        note: 'Clean, luminous crystal-gold compact that catches light and echoes Bright Spring’s high-chroma sparkle.',
+      },
     ],
     standard: [
       {
@@ -264,6 +311,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         shade: 'Smog',
         hex: '#8F6138',
         note: 'Glossy warm copper-bronze shimmer that makes clear irises sparkle.',
+      },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'NARS',
+        product: 'Quad Eyeshadow',
+        shade: 'Orgasm',
+        hex: '#EE8B7E',
+        paletteSwatches: ['#F4D3C8', '#EE8B7E', '#C45B4F'],
+        note: 'Crisp pink champagne, golden shimmer, and bright coral tones that match Bright Spring clarity.',
       },
     ],
   },
@@ -302,6 +358,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         hex: '#C8A2B0',
         note: 'Soft cool pink shimmer that brightens lids while preserving gentle contrast.',
       },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'Jane Iredale',
+        product: 'PurePressed Eye Shadow Triple',
+        shade: 'Pink Quartz',
+        hex: '#D8A1B6',
+        paletteSwatches: ['#ECCED8', '#D8A1B6', '#7F5D72'],
+        note: 'Clean mineral trio uniting delicate cool petal pink with a soft cool plum crease shade.',
+      },
     ],
     standard: [
       {
@@ -335,6 +400,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         shade: 'Cobblestone',
         hex: '#928B8A',
         note: 'Soft matte cool grey-taupe for subtle crease definition without harshness.',
+      },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'Charlotte Tilbury',
+        product: 'Luxury Palette',
+        shade: 'The Uptown Girl',
+        hex: '#D6B8C4',
+        paletteSwatches: ['#EBDCE1', '#D6B8C4', '#7C7A82'],
+        note: 'Refined cool oyster pearl, blush pink, and soft smoky grey compact tailored to Light Summer.',
       },
     ],
   },
@@ -373,6 +447,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         hex: '#7C7274',
         note: 'Velvety matte cool taupe that defines eyes cleanly without any brassy warmth.',
       },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'ILIA Beauty',
+        product: 'The Necessary Eyeshadow Palette',
+        shade: 'Cool Nude',
+        hex: '#A69AA8',
+        paletteSwatches: ['#E2CFD2', '#A69AA8', '#5C525E'],
+        note: 'Clean, talc-free compact of cool blush, muted grey-lavender, and slate-plum shades made for True Summer.',
+      },
     ],
     standard: [
       {
@@ -406,6 +489,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         shade: 'Sabbath',
         hex: '#2D3C57',
         note: 'Matte deep slate-navy liner — brightens eye whites more gently than jet black.',
+      },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'Urban Decay',
+        product: 'Naked3 Mini Eyeshadow Palette',
+        shade: 'Naked3 Mini',
+        hex: '#B88FA0',
+        paletteSwatches: ['#E6D3D8', '#B88FA0', '#635564'],
+        note: 'Compact edit of cool ivory sheen, smoky rose-mauve, and muted grey-plum tailored to True Summer.',
       },
     ],
   },
@@ -444,6 +536,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         hex: '#8F7785',
         note: 'Muted soft matte mauve for understated tonal eye shading.',
       },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'Kjaer Weis',
+        product: 'The Quadrants Eyeshadow Compact',
+        shade: 'Wanderer',
+        hex: '#B9A09B',
+        paletteSwatches: ['#E6D2D4', '#B9A09B', '#877578'],
+        note: 'Certified-organic refillable compact of soft rose-pink, cool mocha, and muted mauve-taupe.',
+      },
     ],
     standard: [
       {
@@ -477,6 +578,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         shade: 'Amethyst',
         hex: '#7D6976',
         note: 'Smoky muted mauve-taupe with soft pearl sheen for effortless dimension.',
+      },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'Urban Decay',
+        product: 'Naked2 Basics Palette',
+        shade: 'Naked2 Basics',
+        hex: '#A49899',
+        paletteSwatches: ['#DFD4D0', '#A49899', '#675D60'],
+        note: 'Velvety cool-toned matte taupe compact built for Soft Summer’s smooth, low-contrast shading.',
       },
     ],
   },
@@ -515,6 +625,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         hex: '#98816F',
         note: 'Velvety matte warm taupe-brown for soft, earthy lid definition.',
       },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'Jane Iredale',
+        product: 'PurePressed Eye Shadow Triple',
+        shade: 'Triple Cognac',
+        hex: '#BA9574',
+        paletteSwatches: ['#E7D6C4', '#BA9574', '#6E4E3B'],
+        note: 'Soft mineral trio of pearl beige, matte warm tan, and velvety cocoa made for Soft Autumn.',
+      },
     ],
     standard: [
       {
@@ -548,6 +667,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         shade: 'Strapless',
         hex: '#A88874',
         note: 'Soft satin warm tan-taupe for subtle, blended everyday definition.',
+      },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'Charlotte Tilbury',
+        product: 'Luxury Palette',
+        shade: 'The Sophisticate',
+        hex: '#B8977E',
+        paletteSwatches: ['#E7DACB', '#B8977E', '#6D5242'],
+        note: 'All-matte cream, warm taupe, and soft chocolate compact with zero harsh metallic glare.',
       },
     ],
   },
@@ -586,6 +714,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         hex: '#857845',
         note: 'Golden olive shimmer that makes warm hazel, green, and brown eyes glow.',
       },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'ILIA Beauty',
+        product: 'The Necessary Eyeshadow Palette',
+        shade: 'Warm Nude',
+        hex: '#C37451',
+        paletteSwatches: ['#E5C69A', '#C37451', '#694433'],
+        note: 'Clean, talc-free compact of sunlit gold pearl, terracotta matte, and rich copper-brown.',
+      },
     ],
     standard: [
       {
@@ -619,6 +756,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         shade: 'Copper',
         hex: '#A4643E',
         note: 'Burnished metallic copper shimmer that echoes True Autumn’s golden depth.',
+      },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'Charlotte Tilbury',
+        product: 'Luxury Palette',
+        shade: 'The Bella Sofia',
+        hex: '#B86942',
+        paletteSwatches: ['#E5BE8A', '#B86942', '#6B3D29'],
+        note: 'Warm bronze, glowing copper, and rich terracotta compact tailored to True Autumn’s golden richness.',
       },
     ],
   },
@@ -657,6 +803,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         hex: '#694D3B',
         note: 'Deep burnished bronze shimmer for effortless smoky richness.',
       },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'Westman Atelier',
+        product: 'Eye Pods Trio',
+        shade: 'Les Jours',
+        hex: '#9A6F4D',
+        paletteSwatches: ['#EAE0D2', '#9A6F4D', '#4A3226'],
+        note: 'Clean luxury 3-pan compact pairing iridescent ivory, warm bronze, and rich dark chocolate.',
+      },
     ],
     standard: [
       {
@@ -690,6 +845,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         shade: 'Demolition',
         hex: '#422C22',
         note: 'Deep matte espresso brown — richer and more harmonious than stark blue-black.',
+      },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'NARS',
+        product: 'Quad Eyeshadow',
+        shade: 'Singapore',
+        hex: '#9E6E3B',
+        paletteSwatches: ['#DFC28C', '#9E6E3B', '#6A2E26'],
+        note: 'Burnished pale gold, antique bronze, and deep rust compact matching Dark Autumn’s sumptuous depth.',
       },
     ],
   },
@@ -728,6 +892,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         hex: '#1E1C20',
         note: 'Sharp jet-black precision gel liner built for Bright Winter’s crisp contrast.',
       },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'RÓEN Beauty',
+        product: 'Eyeshadow Quad',
+        shade: '52° Cool',
+        hex: '#8A8694',
+        paletteSwatches: ['#D8D6DC', '#8A8694', '#4B4453'],
+        note: 'Clean glassy-shimmer cool compact of icy silver-taupe, pewter, and smoky plum with zero warmth.',
+      },
     ],
     standard: [
       {
@@ -761,6 +934,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         shade: 'Zero',
         hex: '#1B1A1D',
         note: 'Creamy true jet black for unmistakable clean eye definition.',
+      },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'Charlotte Tilbury',
+        product: 'Luxury Palette',
+        shade: 'The Rock Chick',
+        hex: '#9BA1AD',
+        paletteSwatches: ['#E6E9EE', '#9BA1AD', '#3A3D45'],
+        note: 'Icy silver-white sparkle, cool slate, and crisp charcoal built for Bright Winter’s high contrast.',
       },
     ],
   },
@@ -799,6 +981,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         hex: '#36363D',
         note: 'Cool black-pearl charcoal shimmer for sleek, high-contrast eye definition.',
       },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'Jane Iredale',
+        product: 'PurePressed Eye Shadow Triple',
+        shade: 'Sundown',
+        hex: '#796E7F',
+        paletteSwatches: ['#DDD7D4', '#796E7F', '#333238'],
+        note: 'Clean mineral trio of cool luminous pearl, smoky purple-grey, and deep charcoal.',
+      },
     ],
     standard: [
       {
@@ -832,6 +1023,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         shade: 'Mushroom',
         hex: '#6C686D',
         note: 'Cool metallic pewter-taupe shimmer that complements silver jewelry cleanly.',
+      },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'Clinique',
+        product: 'All About Shadow Quad',
+        shade: 'Smoke and Mirrors',
+        hex: '#8A8E99',
+        paletteSwatches: ['#E5E7EB', '#8A8E99', '#2E313A'],
+        note: 'Pure cool icy highlight, silver slate, and crisp charcoal with zero brassy warmth.',
       },
     ],
   },
@@ -870,6 +1070,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         hex: '#5C414E',
         note: 'Deep cool plum-bronze shimmer for rich nocturnal lid dimension.',
       },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'Westman Atelier',
+        product: 'Eye Pods Trio',
+        shade: 'Les Nuits',
+        hex: '#6E2B3E',
+        paletteSwatches: ['#E8D5DB', '#6E2B3E', '#1F1D21'],
+        note: 'Clean luxury 3-pan compact pairing iridescent pink champagne, deep wine burgundy, and inky noir.',
+      },
     ],
     standard: [
       {
@@ -904,6 +1113,15 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
         hex: '#422A45',
         note: 'Deep dark eggplant-plum with subtle pearl for rich, cool-toned definition.',
       },
+      {
+        category: 'Eyeshadow Compact',
+        brand: 'Charlotte Tilbury',
+        product: 'Luxury Palette',
+        shade: 'The Vintage Vamp',
+        hex: '#7C3248',
+        paletteSwatches: ['#E7D5D9', '#7C3248', '#4A1D2C'],
+        note: 'Velvet deep plum, crimson-burgundy, and luminous highlight crafted for Dark Winter drama.',
+      },
     ],
   },
 };
@@ -915,5 +1133,10 @@ export function getDefaultMakeupProducts(
   if (tier === 'none' || !seasonSlug) return [];
   const list = MAKEUP_PRODUCT_LIBRARY[seasonSlug]?.[tier];
   if (!list) return [];
-  return list.map((item) => ({ ...item }));
+  return list.map((item) => ({
+    ...item,
+    paletteSwatches: item.paletteSwatches
+      ? ([...item.paletteSwatches] as [string, string, string])
+      : undefined,
+  }));
 }

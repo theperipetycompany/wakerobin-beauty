@@ -343,50 +343,84 @@ export function PersonalizedDossier({ data }: { data: PersonalizedSheetData }) {
                 </div>
 
                 <div className="grid md:grid-cols-2 gap-3.5">
-                  {products.map((rec, i) => (
-                    <div
-                      key={`${rec.category}-${rec.brand}-${i}`}
-                      className="rounded-xl bg-[#FFFBF5] border border-foreground/10 p-4 flex gap-3.5 items-start"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => handleCopyHex(rec.hex)}
-                        title={`Copy shade hex (${rec.hex})`}
-                        className="w-11 h-11 rounded-full shrink-0 border border-black/10 shadow-inner mt-0.5 cursor-pointer hover:scale-105 transition-transform"
-                        style={{ backgroundColor: rec.hex }}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-foreground/60">
-                            {rec.category}
-                          </span>
-                          {copiedHex === rec.hex && (
-                            <span className="text-[10px] font-mono text-[#006D77]">Copied</span>
+                  {products.map((rec, i) => {
+                    const isCompact = Boolean(rec.paletteSwatches?.length);
+                    const anyPanCopied =
+                      rec.paletteSwatches?.some((h) => copiedHex === h) || copiedHex === rec.hex;
+
+                    return (
+                      <div
+                        key={`${rec.category}-${rec.brand}-${i}`}
+                        className={`rounded-xl bg-[#FFFBF5] border border-foreground/10 p-4 flex flex-col sm:flex-row gap-3.5 items-start ${
+                          isCompact ? 'md:col-span-2 sm:items-center' : ''
+                        }`}
+                      >
+                        {isCompact && rec.paletteSwatches ? (
+                          <div className="shrink-0">
+                            <div
+                              className="inline-flex items-center gap-1.5 p-2 rounded-xl bg-[#2E1A1F] shadow-sm border border-black/15"
+                              aria-label={`${rec.brand} ${rec.shade} tri-color eyeshadow compact swatches`}
+                            >
+                              {rec.paletteSwatches.map((panHex, panIdx) => (
+                                <button
+                                  key={`${panHex}-${panIdx}`}
+                                  type="button"
+                                  onClick={() => handleCopyHex(panHex)}
+                                  title={`Copy pan ${panIdx + 1} hex (${panHex})`}
+                                  className="w-9 h-9 rounded-lg border border-white/25 shadow-inner cursor-pointer hover:scale-105 transition-transform"
+                                  style={{ backgroundColor: panHex }}
+                                />
+                              ))}
+                            </div>
+                            <div className="text-[9px] uppercase tracking-[0.14em] text-foreground/55 text-center mt-1.5">
+                              Lid · Crease · Depth
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleCopyHex(rec.hex)}
+                            title={`Copy shade hex (${rec.hex})`}
+                            className="w-11 h-11 rounded-full shrink-0 border border-black/10 shadow-inner mt-0.5 cursor-pointer hover:scale-105 transition-transform"
+                            style={{ backgroundColor: rec.hex }}
+                          />
+                        )}
+
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-foreground/60">
+                              {rec.category}
+                            </span>
+                            {anyPanCopied && (
+                              <span className="text-[10px] font-mono text-[#006D77]">
+                                Copied {copiedHex}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-sm text-foreground mt-0.5 leading-snug">
+                            <strong className="font-semibold">{rec.brand}</strong>{' '}
+                            <span className="text-foreground/80">· {rec.product}</span>
+                          </div>
+                          <div className="mt-1.5">
+                            <span
+                              className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                                isClean
+                                  ? 'bg-[#006D77]/10 text-[#006D77]'
+                                  : 'bg-[#8B1538]/10 text-[#8B1538]'
+                              }`}
+                            >
+                              {isCompact ? 'Palette' : 'Shade'}: {rec.shade}
+                            </span>
+                          </div>
+                          {rec.note && (
+                            <p className="text-xs text-foreground/75 mt-2 leading-relaxed">
+                              {rec.note}
+                            </p>
                           )}
                         </div>
-                        <div className="text-sm text-foreground mt-0.5 leading-snug">
-                          <strong className="font-semibold">{rec.brand}</strong>{' '}
-                          <span className="text-foreground/80">· {rec.product}</span>
-                        </div>
-                        <div className="mt-1.5">
-                          <span
-                            className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
-                              isClean
-                                ? 'bg-[#006D77]/10 text-[#006D77]'
-                                : 'bg-[#8B1538]/10 text-[#8B1538]'
-                            }`}
-                          >
-                            Shade: {rec.shade}
-                          </span>
-                        </div>
-                        {rec.note && (
-                          <p className="text-xs text-foreground/75 mt-2 leading-relaxed">
-                            {rec.note}
-                          </p>
-                        )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 <p className="text-[11px] text-foreground/55 mt-4 pt-3 border-t border-foreground/8">

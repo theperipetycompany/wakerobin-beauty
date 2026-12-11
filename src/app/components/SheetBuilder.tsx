@@ -1537,29 +1537,49 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
 
               {makeupBrandTier !== 'none' && activeMakeupProducts.length > 0 && (
                 <div className="pt-3 border-t border-foreground/8 grid sm:grid-cols-2 gap-2.5">
-                  {activeMakeupProducts.map((rec, idx) => (
-                    <div
-                      key={`${rec.category}-${idx}`}
-                      className="rounded-xl bg-[#FFFBF5] border border-foreground/10 px-3.5 py-2.5 flex items-center gap-3"
-                    >
-                      <span
-                        className="w-8 h-8 rounded-full shrink-0 border border-black/10 shadow-inner"
-                        style={{ backgroundColor: rec.hex }}
-                      />
-                      <div className="min-w-0">
-                        <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-foreground/55">
-                          {rec.category}
-                        </div>
-                        <div className="text-xs font-semibold text-foreground truncate">
-                          {rec.brand}{' '}
-                          <span className="font-normal text-foreground/75">· {rec.product}</span>
-                        </div>
-                        <div className="text-[11px] font-medium text-[#8B1538] truncate">
-                          Shade: {rec.shade}
+                  {activeMakeupProducts.map((rec, idx) => {
+                    const isCompact = Boolean(rec.paletteSwatches?.length);
+                    return (
+                      <div
+                        key={`${rec.category}-${idx}`}
+                        className={`rounded-xl bg-[#FFFBF5] border border-foreground/10 px-3.5 py-2.5 flex items-center gap-3 ${
+                          isCompact ? 'sm:col-span-2' : ''
+                        }`}
+                      >
+                        {isCompact && rec.paletteSwatches ? (
+                          <span
+                            className="inline-flex items-center gap-1 p-1.5 rounded-lg bg-[#2E1A1F] shrink-0 border border-black/15"
+                            aria-hidden="true"
+                          >
+                            {rec.paletteSwatches.map((panHex, panIdx) => (
+                              <span
+                                key={`${panHex}-${panIdx}`}
+                                className="w-5 h-5 rounded-sm border border-white/25"
+                                style={{ backgroundColor: panHex }}
+                              />
+                            ))}
+                          </span>
+                        ) : (
+                          <span
+                            className="w-8 h-8 rounded-full shrink-0 border border-black/10 shadow-inner"
+                            style={{ backgroundColor: rec.hex }}
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-foreground/55">
+                            {rec.category}
+                          </div>
+                          <div className="text-xs font-semibold text-foreground truncate">
+                            {rec.brand}{' '}
+                            <span className="font-normal text-foreground/75">· {rec.product}</span>
+                          </div>
+                          <div className="text-[11px] font-medium text-[#8B1538] truncate">
+                            {isCompact ? 'Palette' : 'Shade'}: {rec.shade}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -1736,67 +1756,98 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                       </div>
 
                       <div className="grid md:grid-cols-2 gap-3">
-                        {activeMakeupProducts.map((rec, idx) => (
-                          <div
-                            key={`edit-rec-${rec.category}-${idx}`}
-                            className="rounded-xl bg-[#FFFBF5] border border-foreground/12 p-3.5 space-y-2.5"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#8B1538]">
-                                {rec.category}
-                              </span>
-                              <input
-                                type="color"
-                                aria-label={`${rec.category} shade swatch`}
-                                value={rec.hex}
-                                onChange={(e) =>
-                                  handleUpdateMakeupProduct(idx, {
-                                    hex: e.target.value.toUpperCase(),
-                                  })
-                                }
-                                className="w-6 h-6 rounded-full border border-black/15 cursor-pointer bg-transparent"
-                              />
-                            </div>
-                            <div className="grid grid-cols-2 gap-2">
+                        {activeMakeupProducts.map((rec, idx) => {
+                          const isCompact = Boolean(rec.paletteSwatches?.length);
+                          return (
+                            <div
+                              key={`edit-rec-${rec.category}-${idx}`}
+                              className={`rounded-xl bg-[#FFFBF5] border border-foreground/12 p-3.5 space-y-2.5 ${
+                                isCompact ? 'md:col-span-2' : ''
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#8B1538]">
+                                  {rec.category}
+                                </span>
+                                {isCompact && rec.paletteSwatches ? (
+                                  <div className="inline-flex items-center gap-1.5">
+                                    {rec.paletteSwatches.map((panHex, panIdx) => (
+                                      <input
+                                        key={`pan-${idx}-${panIdx}`}
+                                        type="color"
+                                        aria-label={`${rec.category} pan ${panIdx + 1} swatch`}
+                                        value={panHex}
+                                        onChange={(e) => {
+                                          const nextPans = [...rec.paletteSwatches!] as [
+                                            string,
+                                            string,
+                                            string,
+                                          ];
+                                          nextPans[panIdx] = e.target.value.toUpperCase();
+                                          handleUpdateMakeupProduct(idx, {
+                                            paletteSwatches: nextPans,
+                                            hex: nextPans[1],
+                                          });
+                                        }}
+                                        className="w-6 h-6 rounded-md border border-black/15 cursor-pointer bg-transparent"
+                                      />
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <input
+                                    type="color"
+                                    aria-label={`${rec.category} shade swatch`}
+                                    value={rec.hex}
+                                    onChange={(e) =>
+                                      handleUpdateMakeupProduct(idx, {
+                                        hex: e.target.value.toUpperCase(),
+                                      })
+                                    }
+                                    className="w-6 h-6 rounded-full border border-black/15 cursor-pointer bg-transparent"
+                                  />
+                                )}
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <input
+                                  type="text"
+                                  value={rec.brand}
+                                  onChange={(e) =>
+                                    handleUpdateMakeupProduct(idx, { brand: e.target.value })
+                                  }
+                                  placeholder="Brand (e.g. ILIA Beauty)"
+                                  className={inputClass}
+                                />
+                                <input
+                                  type="text"
+                                  value={rec.shade}
+                                  onChange={(e) =>
+                                    handleUpdateMakeupProduct(idx, { shade: e.target.value })
+                                  }
+                                  placeholder={isCompact ? 'Palette / colorway' : 'Shade name'}
+                                  className={inputClass}
+                                />
+                              </div>
                               <input
                                 type="text"
-                                value={rec.brand}
+                                value={rec.product}
                                 onChange={(e) =>
-                                  handleUpdateMakeupProduct(idx, { brand: e.target.value })
+                                  handleUpdateMakeupProduct(idx, { product: e.target.value })
                                 }
-                                placeholder="Brand (e.g. ILIA Beauty)"
+                                placeholder="Product name"
                                 className={inputClass}
                               />
                               <input
                                 type="text"
-                                value={rec.shade}
+                                value={rec.note}
                                 onChange={(e) =>
-                                  handleUpdateMakeupProduct(idx, { shade: e.target.value })
+                                  handleUpdateMakeupProduct(idx, { note: e.target.value })
                                 }
-                                placeholder="Shade name"
+                                placeholder="Short wearing note"
                                 className={inputClass}
                               />
                             </div>
-                            <input
-                              type="text"
-                              value={rec.product}
-                              onChange={(e) =>
-                                handleUpdateMakeupProduct(idx, { product: e.target.value })
-                              }
-                              placeholder="Product name"
-                              className={inputClass}
-                            />
-                            <input
-                              type="text"
-                              value={rec.note}
-                              onChange={(e) =>
-                                handleUpdateMakeupProduct(idx, { note: e.target.value })
-                              }
-                              placeholder="Short wearing note"
-                              className={inputClass}
-                            />
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}
