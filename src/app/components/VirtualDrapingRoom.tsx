@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   Columns2,
+  Columns4,
   Grid2x2,
   Heart,
   Images,
@@ -27,6 +28,8 @@ import {
   SEASON_FAMILIES,
   getColorTypeBySlug,
   getColorTypesByFamily,
+  type ColorTypeData,
+  type PaletteSwatch,
 } from '@/data/colorTypes';
 import type { ClientPhotoSlot, PowerSwatch } from '@/data/sheetDefaults';
 
@@ -55,7 +58,22 @@ interface PhotoFraming {
   offsetY: number;
 }
 
-type DemoMode = 'intake' | 'compare' | 'quad' | 'palette';
+type DemoMode = 'intake' | 'compare' | 'quad' | 'palette' | 'full-palette';
+type PaletteBarSubset = 'all' | 'colors' | 'neutrals';
+
+function getSeasonPaletteBars(
+  season: ColorTypeData,
+  subset: PaletteBarSubset,
+): Array<PaletteSwatch & { group: string }> {
+  const light = season.palette.lightNeutrals.map((c) => ({ ...c, group: 'Light Neutral' }));
+  const sig = season.palette.signatureColors.map((c) => ({ ...c, group: 'Signature' }));
+  const acc = season.palette.accents.map((c) => ({ ...c, group: 'Accent' }));
+  const dark = season.palette.darkNeutrals.map((c) => ({ ...c, group: 'Dark Neutral' }));
+
+  if (subset === 'colors') return [...sig, ...acc];
+  if (subset === 'neutrals') return [...light, ...dark];
+  return [...light, ...sig, ...acc, ...dark];
+}
 
 const DEFAULT_FRAMING: PhotoFraming = { zoom: 1.12, offsetX: 0, offsetY: -6 };
 
@@ -488,6 +506,181 @@ function DrapeFrame({
   );
 }
 
+interface FullPaletteDrapeFrameProps {
+  photoUrl: string;
+  season: ColorTypeData;
+  subset: PaletteBarSubset;
+  drapeStyle: 'collar' | 'frame';
+  zoom: number;
+  offsetX: number;
+  offsetY: number;
+  isAssigned?: boolean;
+}
+
+function FullPaletteDrapeFrame({
+  photoUrl,
+  season,
+  subset,
+  drapeStyle,
+  zoom,
+  offsetX,
+  offsetY,
+  isAssigned = false,
+}: FullPaletteDrapeFrameProps) {
+  const uid = useId().replace(/:/g, '');
+  const [hoveredBar, setHoveredBar] = useState<(PaletteSwatch & { group: string }) | null>(null);
+  const bars = useMemo(() => getSeasonPaletteBars(season, subset), [season, subset]);
+  const barWidth = 400 / Math.max(bars.length, 1);
+
+  const subsetLabel =
+    subset === 'colors'
+      ? `Colors Only · ${bars.length} bars`
+      : subset === 'neutrals'
+        ? `Neutrals Only · ${bars.length} bars`
+        : `Full Palette · ${bars.length} colors`;
+
+  return (
+    <div className="relative rounded-2xl overflow-hidden ring-1 ring-white/15 shadow-lg select-none">
+      <div
+        className="relative w-full overflow-hidden aspect-[4/4.8]"
+        style={{ backgroundColor: '#D6D8DC' }}
+      >
+        {drapeStyle === 'frame' ? (
+          <>
+            {/* Edge-to-edge full-season vertical color bars behind portrait */}
+            <div className="absolute inset-0 flex w-full h-full" aria-hidden="true">
+              {bars.map((bar, idx) => (
+                <div
+                  key={`${bar.hex}-${idx}`}
+                  className="flex-1 h-full"
+                  style={{ backgroundColor: bar.hex }}
+                />
+              ))}
+            </div>
+
+            <div className="absolute inset-0 flex items-center justify-center p-[11%]">
+              <div className="relative w-full h-full rounded-[46%] overflow-hidden shadow-[0_8px_30px_rgba(0,0,0,0.28)] ring-2 ring-black/10">
+                <img
+                  src={photoUrl}
+                  alt={`Client portrait framed by ${season.name} full palette`}
+                  draggable={false}
+                  className="w-full h-full object-cover"
+                  style={{
+                    transform: `translate(${offsetX}%, ${offsetY}%) scale(${zoom})`,
+                    transformOrigin: 'center center',
+                  }}
+                />
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <img
+              src={photoUrl}
+              alt={`Client portrait draped with ${season.name} full palette`}
+              draggable={false}
+              className="w-full h-full object-cover"
+              style={{
+                transform: `translate(${offsetX}%, ${offsetY}%) scale(${zoom})`,
+                transformOrigin: 'center center',
+              }}
+            />
+
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 400 220"
+              preserveAspectRatio="none"
+              className="absolute inset-x-0 bottom-0 w-full h-[47%] pointer-events-none"
+            >
+              <defs>
+                <clipPath id={`fp-clip-${uid}`}>
+                  <path d={CAPE_PATH} />
+                </clipPath>
+                <linearGradient id={`fp-folds-${uid}`} x1="0%" y1="0%" x2="100%" y2="15%">
+                  <stop offset="0%" stopColor="#000000" stopOpacity="0.14" />
+                  <stop offset="18%" stopColor="#FFFFFF" stopOpacity="0.1" />
+                  <stop offset="36%" stopColor="#000000" stopOpacity="0.06" />
+                  <stop offset="52%" stopColor="#FFFFFF" stopOpacity="0.1" />
+                  <stop offset="72%" stopColor="#000000" stopOpacity="0.1" />
+                  <stop offset="88%" stopColor="#FFFFFF" stopOpacity="0.08" />
+                  <stop offset="100%" stopColor="#000000" stopOpacity="0.14" />
+                </linearGradient>
+                <radialGradient id={`fp-chin-${uid}`} cx="50%" cy="18%" r="44%">
+                  <stop offset="0%" stopColor="#000000" stopOpacity="0.26" />
+                  <stop offset="55%" stopColor="#000000" stopOpacity="0.07" />
+                  <stop offset="100%" stopColor="#000000" stopOpacity="0" />
+                </radialGradient>
+              </defs>
+
+              <g clipPath={`url(#fp-clip-${uid})`}>
+                {bars.map((bar, idx) => (
+                  <rect
+                    key={`${bar.hex}-${idx}`}
+                    x={idx * barWidth}
+                    y={0}
+                    width={barWidth + 0.5}
+                    height={220}
+                    fill={bar.hex}
+                  />
+                ))}
+              </g>
+              <path d={CAPE_PATH} fill={`url(#fp-folds-${uid})`} opacity={0.55} />
+              <path d={CAPE_PATH} fill={`url(#fp-chin-${uid})`} />
+              <path
+                d={CAPE_NECKLINE_CURVE}
+                fill="none"
+                stroke="rgba(0,0,0,0.2)"
+                strokeWidth="2.5"
+              />
+            </svg>
+          </>
+        )}
+
+        {isAssigned && (
+          <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#2E1A1F]/85 text-[#FFB84D] text-[10px] font-semibold uppercase tracking-wider backdrop-blur-xs">
+            <Check aria-hidden="true" className="w-3 h-3" />
+            Assigned Type
+          </span>
+        )}
+      </div>
+
+      {/* Interactive thin vertical-bar swatch strip for inspecting individual hues */}
+      <div
+        className="flex h-3 w-full bg-[#1C1719]"
+        onMouseLeave={() => setHoveredBar(null)}
+        aria-label={`${season.name} palette color strip`}
+      >
+        {bars.map((bar, idx) => (
+          <button
+            key={`strip-${bar.hex}-${idx}`}
+            type="button"
+            onMouseEnter={() => setHoveredBar(bar)}
+            onFocus={() => setHoveredBar(bar)}
+            title={`${bar.name} (${bar.hex})`}
+            aria-label={`${bar.name} ${bar.hex}`}
+            className="flex-1 h-full transition-transform hover:scale-y-125 focus:outline-none"
+            style={{ backgroundColor: bar.hex }}
+          />
+        ))}
+      </div>
+
+      <div className="bg-[#231D20] text-[#FFFBF5] px-4 py-3 flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-sm font-semibold truncate">{season.name}</div>
+          <div className="text-[11px] text-[#FFFBF5]/65 truncate">
+            {hoveredBar
+              ? `${hoveredBar.name} · ${hoveredBar.group}`
+              : `${season.primaryTrait} · ${season.secondaryTrait}`}
+          </div>
+        </div>
+        <span className="text-[11px] font-mono text-[#FFFBF5]/60 shrink-0 uppercase">
+          {hoveredBar ? hoveredBar.hex : subsetLabel}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 interface VirtualDrapingRoomProps {
   isActive?: boolean;
   /** Unique ID of the active client session/draft so intake resets cleanly when opening a new client */
@@ -570,9 +763,12 @@ export function VirtualDrapingRoom({
   const [activeTestKey, setActiveTestKey] = useState<string>('warm-cool');
   const [pairIdx, setPairIdx] = useState(0);
 
-  // Mode: Try Palette state — NEVER defaults to a season until Chiara chooses one (or client is already typed)
+  // Mode: Try Palette & Full Palette state — NEVER defaults to a season until Chiara chooses one (or client is already typed)
   const [paletteSource, setPaletteSource] = useState<string>(seasonSlug || '');
   const [paletteIdx, setPaletteIdx] = useState(0);
+  const [paletteBarSubset, setPaletteBarSubset] = useState<PaletteBarSubset>('all');
+  const [fullPaletteCompare, setFullPaletteCompare] = useState(false);
+  const [comparePaletteSlug, setComparePaletteSlug] = useState<string>('');
 
   // Mode: 4-Season state
   const [quadIdx, setQuadIdx] = useState(0);
@@ -585,6 +781,9 @@ export function VirtualDrapingRoom({
     setPairIdx(0);
     setPaletteSource(seasonSlug || '');
     setPaletteIdx(0);
+    setPaletteBarSubset('all');
+    setFullPaletteCompare(false);
+    setComparePaletteSlug('');
     if (!seasonSlug && photos.length >= 2) {
       setMode('intake');
     } else if (photos.length > 0 && mode === 'intake' && photos.length < 2) {
@@ -601,6 +800,8 @@ export function VirtualDrapingRoom({
     } else {
       setPaletteSource('');
       setPaletteIdx(0);
+      setFullPaletteCompare(false);
+      setComparePaletteSlug('');
       setActiveTestKey((cur) => (cur === 'sister' ? 'warm-cool' : cur));
     }
   }, [seasonSlug]);
@@ -670,6 +871,14 @@ export function VirtualDrapingRoom({
 
   const activePaletteSeason =
     paletteSource && paletteSource !== 'metals' ? getColorTypeBySlug(paletteSource) ?? null : null;
+  const fullPaletteSeason = activePaletteSeason ?? assignedSeason ?? null;
+  const compareFullPaletteSeason = useMemo(() => {
+    if (!fullPaletteSeason) return null;
+    if (comparePaletteSlug && comparePaletteSlug !== fullPaletteSeason.slug) {
+      return getColorTypeBySlug(comparePaletteSlug) ?? null;
+    }
+    return getColorTypeBySlug(fullPaletteSeason.sisterSeason.slug) ?? null;
+  }, [fullPaletteSeason, comparePaletteSlug]);
   const activePaletteDrape =
     paletteSwatches.length > 0 ? paletteSwatches[paletteIdx % paletteSwatches.length] : null;
   const currentQuad = FOUR_SEASON_QUADS[quadIdx];
@@ -681,6 +890,11 @@ export function VirtualDrapingRoom({
     } else if (mode === 'palette' && paletteSwatches.length > 0) {
       const len = paletteSwatches.length;
       setPaletteIdx((i) => (i + delta + len) % len);
+    } else if (mode === 'full-palette' && fullPaletteSeason) {
+      const idx = COLOR_TYPES.findIndex((t) => t.slug === fullPaletteSeason.slug);
+      const next = COLOR_TYPES[(idx + delta + COLOR_TYPES.length) % COLOR_TYPES.length];
+      setPaletteSource(next.slug);
+      setPaletteIdx(0);
     } else if (mode === 'quad') {
       const len = FOUR_SEASON_QUADS.length;
       setQuadIdx((i) => (i + delta + len) % len);
@@ -788,7 +1002,11 @@ export function VirtualDrapingRoom({
         ? `${currentTest.title} · ${activePair.label} (${safePairIdx + 1}/${currentTest.pairs.length})`
         : presentationModeResolved === 'palette' && activePaletteDrape
           ? `${activePaletteDrape.name} (${(paletteIdx % paletteSwatches.length) + 1}/${paletteSwatches.length})`
-          : `4-Season ${currentQuad.label} (${quadIdx + 1}/${FOUR_SEASON_QUADS.length})`;
+          : presentationModeResolved === 'full-palette' && fullPaletteSeason
+            ? fullPaletteCompare && compareFullPaletteSeason
+              ? `Full Palette · ${fullPaletteSeason.name} vs. ${compareFullPaletteSeason.name}`
+              : `Full Palette · ${fullPaletteSeason.name} (${COLOR_TYPES.findIndex((t) => t.slug === fullPaletteSeason.slug) + 1}/12)`
+            : `4-Season ${currentQuad.label} (${quadIdx + 1}/${FOUR_SEASON_QUADS.length})`;
 
     return (
       <div className="fixed inset-0 z-[100] bg-[#1F1F22] text-[#FFFBF5] flex flex-col justify-between p-5 sm:p-8 overflow-y-auto">
@@ -841,6 +1059,53 @@ export function VirtualDrapingRoom({
                 Surround
               </button>
             </div>
+
+            {presentationModeResolved === 'full-palette' && fullPaletteSeason && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !fullPaletteCompare;
+                    setFullPaletteCompare(next);
+                    if (
+                      next &&
+                      (!comparePaletteSlug || comparePaletteSlug === fullPaletteSeason.slug)
+                    ) {
+                      setComparePaletteSlug(fullPaletteSeason.sisterSeason.slug);
+                    }
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs transition-colors mr-1 ${
+                    fullPaletteCompare
+                      ? 'bg-white text-[#2E1A1F] font-semibold'
+                      : 'bg-white/10 text-white/80 hover:bg-white/20'
+                  }`}
+                >
+                  {fullPaletteCompare ? '2 Seasons' : 'Compare 2'}
+                </button>
+                <div className="inline-flex gap-1 p-1 rounded-lg bg-white/10 text-xs mr-1">
+                  {(
+                    [
+                      { id: 'all', label: 'All 24' },
+                      { id: 'colors', label: 'Colors' },
+                      { id: 'neutrals', label: 'Neutrals' },
+                    ] as const
+                  ).map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setPaletteBarSubset(s.id)}
+                      className={`px-2 py-1 rounded-md transition-colors ${
+                        paletteBarSubset === s.id
+                          ? 'bg-[#FFB84D] text-[#2E1A1F] font-semibold'
+                          : 'text-white/75 hover:text-white'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
 
             <button
               type="button"
@@ -917,6 +1182,46 @@ export function VirtualDrapingRoom({
                 }
               />
             </div>
+          )}
+
+          {presentationModeResolved === 'full-palette' && fullPaletteSeason && (
+            fullPaletteCompare && compareFullPaletteSeason ? (
+              <div className="grid sm:grid-cols-2 gap-6 max-w-4xl mx-auto">
+                <FullPaletteDrapeFrame
+                  photoUrl={photoUrl}
+                  season={fullPaletteSeason}
+                  subset={paletteBarSubset}
+                  drapeStyle={drapeStyle}
+                  zoom={currentFraming.zoom}
+                  offsetX={currentFraming.offsetX}
+                  offsetY={currentFraming.offsetY}
+                  isAssigned={fullPaletteSeason.slug === seasonSlug}
+                />
+                <FullPaletteDrapeFrame
+                  photoUrl={photoUrl}
+                  season={compareFullPaletteSeason}
+                  subset={paletteBarSubset}
+                  drapeStyle={drapeStyle}
+                  zoom={currentFraming.zoom}
+                  offsetX={currentFraming.offsetX}
+                  offsetY={currentFraming.offsetY}
+                  isAssigned={compareFullPaletteSeason.slug === seasonSlug}
+                />
+              </div>
+            ) : (
+              <div className="max-w-md mx-auto">
+                <FullPaletteDrapeFrame
+                  photoUrl={photoUrl}
+                  season={fullPaletteSeason}
+                  subset={paletteBarSubset}
+                  drapeStyle={drapeStyle}
+                  zoom={currentFraming.zoom}
+                  offsetX={currentFraming.offsetX}
+                  offsetY={currentFraming.offsetY}
+                  isAssigned={fullPaletteSeason.slug === seasonSlug}
+                />
+              </div>
+            )
           )}
 
           {presentationModeResolved === 'quad' && (
@@ -1132,6 +1437,7 @@ export function VirtualDrapingRoom({
               { id: 'compare', label: 'Compare (A/B)', icon: Columns2 },
               { id: 'quad', label: '4-Season', icon: Grid2x2 },
               { id: 'palette', label: 'Try Palette', icon: Palette },
+              { id: 'full-palette', label: 'Full Palette', icon: Columns4 },
             ].map((m) => {
               const Icon = m.icon;
               const active = mode === m.id;
@@ -1197,7 +1503,10 @@ export function VirtualDrapingRoom({
 
               <button
                 type="button"
-                disabled={mode === 'palette' && !activePaletteDrape}
+                disabled={
+                  (mode === 'palette' && !activePaletteDrape) ||
+                  (mode === 'full-palette' && !fullPaletteSeason)
+                }
                 onClick={() => setPresentationMode(true)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#FFB84D] text-[#2E1A1F] text-xs font-semibold uppercase tracking-wider hover:brightness-105 transition-all disabled:opacity-45"
               >
@@ -1646,6 +1955,18 @@ export function VirtualDrapingRoom({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      {activePaletteSeason && (
+                        <button
+                          type="button"
+                          onClick={() => setMode('full-palette')}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/12 hover:bg-white/20 text-[#FFB84D] text-xs font-semibold transition-colors"
+                          title="Drape all 24 colors of this season together in vertical bars"
+                        >
+                          <Columns4 aria-hidden="true" className="w-3.5 h-3.5" />
+                          Full Palette Bars
+                        </button>
+                      )}
+
                       {activePaletteSeason && activePaletteSeason.slug !== seasonSlug && (
                         <button
                           type="button"
@@ -1727,6 +2048,319 @@ export function VirtualDrapingRoom({
                 </>
               )}
             </div>
+          </div>
+        )}
+
+        {/* ================================================================
+            MODE 4: FULL PALETTE — ALL SEASONAL COLORS IN VERTICAL BARS
+            ================================================================ */}
+        {mode === 'full-palette' && (
+          <div className="space-y-5">
+            {!fullPaletteSeason ? (
+              <div className="grid lg:grid-cols-12 gap-6 items-start">
+                <div className="lg:col-span-5 max-w-md mx-auto w-full">
+                  <div className="rounded-2xl overflow-hidden ring-1 ring-white/15 shadow-lg">
+                    <div className="relative aspect-[4/4.8] w-full bg-[#B6B8BC] p-3">
+                      <img
+                        src={photoUrl}
+                        alt="Client portrait awaiting full palette drape"
+                        className="w-full h-full object-cover object-top rounded-xl"
+                      />
+                    </div>
+                    <div className="bg-[#231D20] px-4 py-3 text-xs text-white/70">
+                      No season selected — pick a palette on the right to drape all 24 vertical bars.
+                    </div>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-7 space-y-4">
+                  <div>
+                    <div className="text-xs font-semibold uppercase tracking-[0.18em] text-[#FFB84D]">
+                      Full Palette Vertical-Bar Drape
+                    </div>
+                    <p className="text-xs text-white/70 mt-1">
+                      Nothing is pre-loaded. Select any of the 12 seasons to drape its entire
+                      24-color palette in crisp vertical bars on {clientName.trim() || 'this client'}.
+                    </p>
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    {SEASON_FAMILIES.map((fam) => (
+                      <div
+                        key={fam.family}
+                        className="rounded-2xl bg-black/25 border border-white/10 p-3 space-y-1.5"
+                      >
+                        <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-white/55 px-1">
+                          {fam.family}
+                        </div>
+                        {getColorTypesByFamily(fam.family).map((t) => (
+                          <button
+                            key={t.slug}
+                            type="button"
+                            onClick={() => {
+                              setPaletteSource(t.slug);
+                              setPaletteIdx(0);
+                            }}
+                            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-white/15 text-xs font-medium text-[#FFFBF5] transition-colors"
+                          >
+                            <span>{t.name}</span>
+                            <span
+                              className="flex h-3.5 w-16 rounded-sm overflow-hidden ring-1 ring-black/30 shrink-0"
+                              aria-hidden="true"
+                            >
+                              {getSeasonPaletteBars(t, 'all').map((bar, idx) => (
+                                <span
+                                  key={`${t.slug}-${bar.hex}-${idx}`}
+                                  className="flex-1 h-full"
+                                  style={{ backgroundColor: bar.hex }}
+                                />
+                              ))}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <>
+                {/* Top Controls Row: Single vs Compare 2 + Bar Subset Filter + Assign Action */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="inline-flex gap-1 p-1 rounded-xl bg-black/30 border border-white/10 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setFullPaletteCompare(false)}
+                        className={`px-3 py-1 rounded-lg transition-colors ${
+                          !fullPaletteCompare
+                            ? 'bg-white/20 text-white font-medium'
+                            : 'text-white/65 hover:text-white'
+                        }`}
+                      >
+                        Single Season
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFullPaletteCompare(true);
+                          if (!comparePaletteSlug || comparePaletteSlug === fullPaletteSeason.slug) {
+                            setComparePaletteSlug(fullPaletteSeason.sisterSeason.slug);
+                          }
+                        }}
+                        className={`px-3 py-1 rounded-lg transition-colors ${
+                          fullPaletteCompare
+                            ? 'bg-white/20 text-white font-medium'
+                            : 'text-white/65 hover:text-white'
+                        }`}
+                      >
+                        Compare 2 Seasons
+                      </button>
+                    </div>
+
+                    <div className="inline-flex gap-1 p-1 rounded-xl bg-black/30 border border-white/10 text-xs">
+                      {(
+                        [
+                          { id: 'all', label: 'All 24 Colors' },
+                          { id: 'colors', label: 'Colors Only (16)' },
+                          { id: 'neutrals', label: 'Neutrals Only (8)' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setPaletteBarSubset(opt.id)}
+                          className={`px-2.5 py-1 rounded-lg transition-colors ${
+                            paletteBarSubset === opt.id
+                              ? 'bg-[#FFB84D] text-[#2E1A1F] font-semibold'
+                              : 'text-white/70 hover:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {fullPaletteSeason.slug !== seasonSlug && (
+                      <button
+                        type="button"
+                        onClick={() => onAssignSeason(fullPaletteSeason.slug)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#8B1538] hover:bg-[#A31B44] text-white text-xs font-semibold transition-colors"
+                      >
+                        <Check aria-hidden="true" className="w-3.5 h-3.5" />
+                        Assign as {fullPaletteSeason.name}
+                      </button>
+                    )}
+
+                    {fullPaletteCompare &&
+                      compareFullPaletteSeason &&
+                      compareFullPaletteSeason.slug !== seasonSlug && (
+                        <button
+                          type="button"
+                          onClick={() => onAssignSeason(compareFullPaletteSeason.slug)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/12 hover:bg-[#8B1538] text-white text-xs font-semibold transition-colors"
+                        >
+                          <Check aria-hidden="true" className="w-3.5 h-3.5" />
+                          Assign {compareFullPaletteSeason.name}
+                        </button>
+                      )}
+                  </div>
+                </div>
+
+                {/* Main Vertical-Bar Drape Stage */}
+                {fullPaletteCompare && compareFullPaletteSeason ? (
+                  <div className="space-y-4">
+                    <div className="grid sm:grid-cols-2 gap-5 max-w-4xl mx-auto">
+                      <div className="space-y-2">
+                        <div className="relative flex items-center">
+                          <select
+                            aria-label="Left comparison season"
+                            value={fullPaletteSeason.slug}
+                            onChange={(e) => {
+                              setPaletteSource(e.target.value);
+                              setPaletteIdx(0);
+                            }}
+                            className="w-full appearance-none pl-3.5 pr-9 py-2 rounded-xl bg-black/30 border border-white/15 text-xs font-semibold text-white outline-none focus:border-[#FFB84D]"
+                          >
+                            {COLOR_TYPES.map((t) => (
+                              <option key={t.slug} value={t.slug} className="text-foreground">
+                                Left: {t.name}
+                                {t.slug === seasonSlug ? ' (Assigned)' : ''}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown
+                            aria-hidden="true"
+                            className="pointer-events-none absolute right-3 w-3.5 h-3.5 text-white/70"
+                          />
+                        </div>
+                        <FullPaletteDrapeFrame
+                          photoUrl={photoUrl}
+                          season={fullPaletteSeason}
+                          subset={paletteBarSubset}
+                          drapeStyle={drapeStyle}
+                          zoom={currentFraming.zoom}
+                          offsetX={currentFraming.offsetX}
+                          offsetY={currentFraming.offsetY}
+                          isAssigned={fullPaletteSeason.slug === seasonSlug}
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="relative flex items-center">
+                          <select
+                            aria-label="Right comparison season"
+                            value={compareFullPaletteSeason.slug}
+                            onChange={(e) => setComparePaletteSlug(e.target.value)}
+                            className="w-full appearance-none pl-3.5 pr-9 py-2 rounded-xl bg-black/30 border border-white/15 text-xs font-semibold text-white outline-none focus:border-[#FFB84D]"
+                          >
+                            {COLOR_TYPES.map((t) => (
+                              <option key={t.slug} value={t.slug} className="text-foreground">
+                                Right: {t.name}
+                                {t.slug === fullPaletteSeason.sisterSeason.slug ? ' (Sister)' : ''}
+                                {t.slug === seasonSlug ? ' (Assigned)' : ''}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown
+                            aria-hidden="true"
+                            className="pointer-events-none absolute right-3 w-3.5 h-3.5 text-white/70"
+                          />
+                        </div>
+                        <FullPaletteDrapeFrame
+                          photoUrl={photoUrl}
+                          season={compareFullPaletteSeason}
+                          subset={paletteBarSubset}
+                          drapeStyle={drapeStyle}
+                          zoom={currentFraming.zoom}
+                          offsetX={currentFraming.offsetX}
+                          offsetY={currentFraming.offsetY}
+                          isAssigned={compareFullPaletteSeason.slug === seasonSlug}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <div className="max-w-md mx-auto">
+                      <FullPaletteDrapeFrame
+                        photoUrl={photoUrl}
+                        season={fullPaletteSeason}
+                        subset={paletteBarSubset}
+                        drapeStyle={drapeStyle}
+                        zoom={currentFraming.zoom}
+                        offsetX={currentFraming.offsetX}
+                        offsetY={currentFraming.offsetY}
+                        isAssigned={fullPaletteSeason.slug === seasonSlug}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 max-w-md mx-auto">
+                      <button
+                        type="button"
+                        onClick={() => stepActiveView(-1)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-medium text-white transition-colors"
+                      >
+                        <ArrowLeft aria-hidden="true" className="w-3.5 h-3.5" />
+                        Prev Season
+                      </button>
+                      <span className="text-[11px] text-white/55">
+                        Hover bottom strip to inspect any bar
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => stepActiveView(1)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-medium text-white transition-colors"
+                      >
+                        Next Season
+                        <ArrowRight aria-hidden="true" className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Quick 12-Season Vertical-Bar Switcher Grid */}
+                <div className="pt-4 border-t border-white/10 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2">
+                  {COLOR_TYPES.map((t) => {
+                    const isPrimary = t.slug === fullPaletteSeason.slug;
+                    const isRight =
+                      fullPaletteCompare && compareFullPaletteSeason?.slug === t.slug;
+                    return (
+                      <button
+                        key={`fp-pick-${t.slug}`}
+                        type="button"
+                        onClick={() => {
+                          setPaletteSource(t.slug);
+                          setPaletteIdx(0);
+                        }}
+                        className={`text-left rounded-xl overflow-hidden border transition-all ${
+                          isPrimary
+                            ? 'border-[#FFB84D] ring-2 ring-[#FFB84D]/35 bg-white/15'
+                            : isRight
+                              ? 'border-white/50 bg-white/10'
+                              : 'border-white/10 bg-white/[0.04] hover:border-white/30'
+                        }`}
+                      >
+                        <div className="flex h-4 w-full" aria-hidden="true">
+                          {getSeasonPaletteBars(t, paletteBarSubset).map((bar, idx) => (
+                            <span
+                              key={`mini-${t.slug}-${bar.hex}-${idx}`}
+                              className="flex-1 h-full"
+                              style={{ backgroundColor: bar.hex }}
+                            />
+                          ))}
+                        </div>
+                        <div className="px-2.5 py-1.5 text-[11px] font-medium text-[#FFFBF5] truncate">
+                          {t.name}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
           </div>
         )}
       </div>
