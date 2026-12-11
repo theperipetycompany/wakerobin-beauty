@@ -4,6 +4,7 @@ import {
   Calendar,
   Check,
   ChevronDown,
+  Compass,
   Download,
   FileJson,
   FileText,
@@ -43,6 +44,7 @@ import {
   PhoneSwatchCardPreview,
 } from '@/app/components/PersonalizedDossierView';
 import { VirtualDrapingRoom } from '@/app/components/VirtualDrapingRoom';
+import { ColorWheelDemo } from '@/app/components/ColorWheelDemo';
 import { StudioSchedule } from '@/app/components/StudioSchedule';
 import { downloadPhoneSwatchCardPng } from '@/app/utils/exportPhoneCard';
 import { WakerobinLogo } from '@/app/components/WakerobinLogo';
@@ -53,7 +55,7 @@ const AUTH_SESSION_KEY = 'wakerobin:studio-unlocked';
 const STUDIO_PASSCODE =
   (import.meta.env.VITE_STUDIO_PASSCODE as string | undefined)?.trim() || 'wakerobin2026';
 
-type EditorTab = 'schedule' | 'drape' | 'build' | 'dossier' | 'phone';
+type EditorTab = 'schedule' | 'wheel' | 'drape' | 'build' | 'dossier' | 'phone';
 
 function rgbToHex(r: number, g: number, b: number): string {
   return (
@@ -817,6 +819,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
             >
               {[
                 { id: 'schedule', label: 'Schedule', icon: Calendar },
+                { id: 'wheel', label: 'Color Wheel', icon: Compass },
                 { id: 'drape', label: 'Color Demos', icon: Sparkles },
                 { id: 'build', label: 'Build Profile', icon: SlidersHorizontal },
                 { id: 'dossier', label: 'Color Profile', icon: FileText },
@@ -888,6 +891,17 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                   : `Loaded ${booking.clientName} (${loadedPhotos.length} photos) — ready to analyze`,
               );
             }}
+          />
+        )}
+
+        {/* ==================================================================
+            TAB: INTERACTIVE COLOR WHEEL & 12-SEASON TEACHING DEMO
+            ================================================================== */}
+        {tab === 'wheel' && (
+          <ColorWheelDemo
+            clientName={sheet.clientName}
+            assignedSeasonSlug={sheet.seasonSlug}
+            onGoToColorDemos={() => setTab('drape')}
           />
         )}
 
