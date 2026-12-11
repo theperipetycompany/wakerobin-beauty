@@ -37,7 +37,7 @@ const agendaItems = [
   {
     step: '06',
     title: 'Makeup',
-    detail: 'Translating your seasonal palette into foolproof lip, cheek, eye, and brow tones tailored to your everyday routine.',
+    detail: 'Translating your seasonal palette into foolproof lip, cheek, and eye tones — with curated Clean / Non-Toxic or mainstream product recommendations.',
     accent: '#FFB84D',
   },
 ];

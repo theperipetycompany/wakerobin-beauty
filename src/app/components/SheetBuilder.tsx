@@ -8,11 +8,14 @@ import {
   Download,
   FileJson,
   FileText,
+  Leaf,
   Lock,
   LogOut,
+  Palette,
   Pipette,
   Plus,
   Printer,
+  RotateCcw,
   Save,
   SlidersHorizontal,
   Smartphone,
@@ -39,6 +42,12 @@ import {
   type LeanMode,
   type PersonalizedSheetData,
 } from '@/data/sheetDefaults';
+import {
+  MAKEUP_TRACKS,
+  getDefaultMakeupProducts,
+  type MakeupBrandTier,
+  type MakeupProductRec,
+} from '@/data/makeupProducts';
 import {
   PersonalizedDossier,
   PhoneSwatchCardPreview,
@@ -92,8 +101,12 @@ const UPLOAD_PHOTO_LABELS: Array<{ label: string; shortLabel: string }> = [
   { label: '3 · Close-Up Features', shortLabel: 'Close-Up' },
 ];
 
-function initQuickSheet(seasonSlug: string, clientName = ''): PersonalizedSheetData {
-  const base = createDefaultSheetForSeason(seasonSlug, clientName);
+function initQuickSheet(
+  seasonSlug: string,
+  clientName = '',
+  makeupBrandTier: MakeupBrandTier = 'clean',
+): PersonalizedSheetData {
+  const base = createDefaultSheetForSeason(seasonSlug, clientName, makeupBrandTier);
   const presetIds = ['black-closet', 'wrong-metal'];
   return {
     ...base,
@@ -142,6 +155,10 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   const sisterSeason = season ? getColorTypeBySlug(season.sisterSeason.slug) ?? null : null;
   const leanMode: LeanMode = sheet.leanMode ?? 'sister';
   const activePresetIds = sheet.selectedClosetPresets ?? [];
+  const makeupBrandTier: MakeupBrandTier =
+    sheet.makeupBrandTier ?? (sheet.makeupProducts?.length ? 'clean' : 'none');
+  const activeMakeupProducts = sheet.makeupProducts ?? [];
+  const fineTuneMakeupRef = useRef<HTMLDivElement | null>(null);
 
   // Keep /studio out of search indexes
   useEffect(() => {
@@ -201,7 +218,8 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   };
 
   const handleSelectSeason = (newSlug: string) => {
-    const fresh = initQuickSheet(newSlug, sheet.clientName);
+    const targetTier: MakeupBrandTier = sheet.makeupBrandTier ?? 'clean';
+    const fresh = initQuickSheet(newSlug, sheet.clientName, targetTier);
     const nextPresetIds = activePresetIds.length > 0 ? activePresetIds : ['black-closet', 'wrong-metal'];
     const wheelCopy = buildWheelCopy(newSlug, leanMode);
 
@@ -232,6 +250,8 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
       clientNotes: sheet.clientNotes,
       chiaraNote: sheet.chiaraNote || fresh.chiaraNote,
       leanMode,
+      makeupBrandTier: targetTier,
+      makeupProducts: getDefaultMakeupProducts(newSlug, targetTier),
       subPlacement: wheelCopy.subPlacement,
       wheelNote: wheelCopy.wheelNote,
       colorDna: mergedDna,
@@ -242,6 +262,34 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
         .filter((n): n is { topic: string; guidance: string } => Boolean(n)),
     });
     showToast(`Assigned ${getColorTypeBySlug(newSlug)?.name}`);
+  };
+
+  const handleSelectMakeupTier = (tier: MakeupBrandTier) => {
+    if (!season) return;
+    setSheet((prev) => ({
+      ...prev,
+      makeupBrandTier: tier,
+      makeupProducts: getDefaultMakeupProducts(season.slug, tier),
+    }));
+    showToast(`Makeup picks: ${MAKEUP_TRACKS[tier].label}`);
+  };
+
+  const handleUpdateMakeupProduct = (idx: number, patch: Partial<MakeupProductRec>) => {
+    setSheet((prev) => ({
+      ...prev,
+      makeupProducts: (prev.makeupProducts ?? []).map((item, i) =>
+        i === idx ? { ...item, ...patch } : item,
+      ),
+    }));
+  };
+
+  const handleResetMakeupProducts = () => {
+    if (!season) return;
+    setSheet((prev) => ({
+      ...prev,
+      makeupProducts: getDefaultMakeupProducts(season.slug, makeupBrandTier),
+    }));
+    showToast(`Reset makeup picks to ${season.name} defaults`);
   };
 
   const handleClearSeason = () => {
@@ -1403,11 +1451,124 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
               )}
             </section>
 
-            {/* CARD 4: Clickable Closet Topics + Optional Closing Note */}
+            {/* CARD 4: Makeup Product Recommendations Track (Clean vs Standard vs Off) */}
+            <section className="rounded-2xl bg-white border border-foreground/10 p-6 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C83E4D] mb-1">
+                    6 · Makeup Product Recommendations
+                  </div>
+                  <p className="text-xs text-foreground/65">
+                    Select a curated {season.name} brand collection to include on{' '}
+                    {sheet.clientName.trim() || 'the client’s'} Color Profile.
+                  </p>
+                </div>
+                {makeupBrandTier !== 'none' && activeMakeupProducts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowFineTune(true);
+                      window.setTimeout(() => {
+                        fineTuneMakeupRef.current?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'nearest',
+                        });
+                      }, 80);
+                    }}
+                    className="text-[11px] font-semibold uppercase tracking-wider text-[#8B1538] hover:underline underline-offset-4"
+                  >
+                    Customize Shades ↓
+                  </button>
+                )}
+              </div>
+
+              <div className="grid md:grid-cols-3 gap-3">
+                {(['clean', 'standard', 'none'] as MakeupBrandTier[]).map((tierId) => {
+                  const meta = MAKEUP_TRACKS[tierId];
+                  const active = makeupBrandTier === tierId;
+                  const activeStyle =
+                    tierId === 'clean'
+                      ? 'border-[#006D77] bg-[#006D77]/8 ring-1 ring-[#006D77]/25'
+                      : tierId === 'standard'
+                        ? 'border-[#8B1538] bg-[#8B1538]/8 ring-1 ring-[#8B1538]/25'
+                        : 'border-[#2E1A1F] bg-[#2E1A1F]/6 ring-1 ring-[#2E1A1F]/20';
+                  const iconColor =
+                    tierId === 'clean'
+                      ? 'text-[#006D77]'
+                      : tierId === 'standard'
+                        ? 'text-[#8B1538]'
+                        : 'text-foreground/70';
+                  return (
+                    <button
+                      key={tierId}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => handleSelectMakeupTier(tierId)}
+                      className={`text-left rounded-xl border p-4 transition-all ${
+                        active
+                          ? activeStyle
+                          : 'border-foreground/12 bg-[#FFFBF5] hover:border-foreground/30'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <span className={`inline-flex items-center gap-1.5 text-xs font-semibold ${iconColor}`}>
+                          {tierId === 'clean' && <Leaf aria-hidden="true" className="w-3.5 h-3.5" />}
+                          {tierId === 'standard' && (
+                            <Sparkles aria-hidden="true" className="w-3.5 h-3.5" />
+                          )}
+                          {tierId === 'none' && (
+                            <Palette aria-hidden="true" className="w-3.5 h-3.5" />
+                          )}
+                          {meta.label}
+                        </span>
+                        {active && (
+                          <span className="w-4 h-4 rounded-full bg-[#2E1A1F] text-[#FFFBF5] inline-flex items-center justify-center shrink-0">
+                            <Check aria-hidden="true" className="w-2.5 h-2.5" />
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-foreground/75 leading-relaxed">
+                        {meta.brandsLine}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {makeupBrandTier !== 'none' && activeMakeupProducts.length > 0 && (
+                <div className="pt-3 border-t border-foreground/8 grid sm:grid-cols-2 gap-2.5">
+                  {activeMakeupProducts.map((rec, idx) => (
+                    <div
+                      key={`${rec.category}-${idx}`}
+                      className="rounded-xl bg-[#FFFBF5] border border-foreground/10 px-3.5 py-2.5 flex items-center gap-3"
+                    >
+                      <span
+                        className="w-8 h-8 rounded-full shrink-0 border border-black/10 shadow-inner"
+                        style={{ backgroundColor: rec.hex }}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-foreground/55">
+                          {rec.category}
+                        </div>
+                        <div className="text-xs font-semibold text-foreground truncate">
+                          {rec.brand}{' '}
+                          <span className="font-normal text-foreground/75">· {rec.product}</span>
+                        </div>
+                        <div className="text-[11px] font-medium text-[#8B1538] truncate">
+                          Shade: {rec.shade}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* CARD 5: Clickable Closet Topics + Optional Closing Note */}
             <section className="rounded-2xl bg-white border border-foreground/10 p-6 space-y-5">
               <div>
                 <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C83E4D] mb-1">
-                  6 · Topics Discussed in Their Session (Click to Include)
+                  7 · Topics Discussed in Their Session (Click to Include)
                 </div>
                 <p className="text-xs text-foreground/65 mb-3">
                   Each selected topic automatically adds tailored {season.name} guidance to their
@@ -1440,7 +1601,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                   htmlFor="chiara-note-input"
                   className="block text-[11px] font-semibold uppercase tracking-[0.18em] text-foreground/70 mb-1.5"
                 >
-                  7 · Personal Closing Note From Chiara (Optional)
+                  8 · Personal Closing Note From Chiara (Optional)
                 </label>
                 <textarea
                   id="chiara-note-input"
@@ -1550,6 +1711,95 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                       </div>
                     </div>
                   </div>
+                  {makeupBrandTier !== 'none' && activeMakeupProducts.length > 0 && (
+                    <div
+                      ref={fineTuneMakeupRef}
+                      className="pt-4 border-t border-foreground/10 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-foreground/75">
+                            Curated Makeup Product Picks ({MAKEUP_TRACKS[makeupBrandTier].label})
+                          </div>
+                          <p className="text-[11px] text-foreground/55">
+                            Swap any brand, product, or shade name for this specific client.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleResetMakeupProducts}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-foreground/15 text-[11px] font-medium text-foreground/75 hover:border-[#8B1538] hover:text-[#8B1538] transition-colors"
+                        >
+                          <RotateCcw aria-hidden="true" className="w-3 h-3" />
+                          Reset to {season.name} Defaults
+                        </button>
+                      </div>
+
+                      <div className="grid md:grid-cols-2 gap-3">
+                        {activeMakeupProducts.map((rec, idx) => (
+                          <div
+                            key={`edit-rec-${rec.category}-${idx}`}
+                            className="rounded-xl bg-[#FFFBF5] border border-foreground/12 p-3.5 space-y-2.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#8B1538]">
+                                {rec.category}
+                              </span>
+                              <input
+                                type="color"
+                                aria-label={`${rec.category} shade swatch`}
+                                value={rec.hex}
+                                onChange={(e) =>
+                                  handleUpdateMakeupProduct(idx, {
+                                    hex: e.target.value.toUpperCase(),
+                                  })
+                                }
+                                className="w-6 h-6 rounded-full border border-black/15 cursor-pointer bg-transparent"
+                              />
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <input
+                                type="text"
+                                value={rec.brand}
+                                onChange={(e) =>
+                                  handleUpdateMakeupProduct(idx, { brand: e.target.value })
+                                }
+                                placeholder="Brand (e.g. ILIA Beauty)"
+                                className={inputClass}
+                              />
+                              <input
+                                type="text"
+                                value={rec.shade}
+                                onChange={(e) =>
+                                  handleUpdateMakeupProduct(idx, { shade: e.target.value })
+                                }
+                                placeholder="Shade name"
+                                className={inputClass}
+                              />
+                            </div>
+                            <input
+                              type="text"
+                              value={rec.product}
+                              onChange={(e) =>
+                                handleUpdateMakeupProduct(idx, { product: e.target.value })
+                              }
+                              placeholder="Product name"
+                              className={inputClass}
+                            />
+                            <input
+                              type="text"
+                              value={rec.note}
+                              onChange={(e) =>
+                                handleUpdateMakeupProduct(idx, { note: e.target.value })
+                              }
+                              placeholder="Short wearing note"
+                              className={inputClass}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Ban, Gem, Heart, Scissors, Shirt } from 'lucide-react';
+import { Ban, Gem, Heart, Leaf, Scissors, Shirt, Sparkles } from 'lucide-react';
 import { COLOR_TYPES, getColorTypeBySlug } from '@/data/colorTypes';
+import { MAKEUP_TRACKS, type MakeupBrandTier } from '@/data/makeupProducts';
 import type { PersonalizedSheetData } from '@/data/sheetDefaults';
 import { WakerobinLogo } from '@/app/components/WakerobinLogo';
 
@@ -272,37 +273,129 @@ export function PersonalizedDossier({ data }: { data: PersonalizedSheetData }) {
           </div>
         </section>
 
-        {/* SECTION 4: Makeup Color Families */}
-        <section className="pt-10 border-t border-foreground/10 break-inside-avoid">
-          <div className="text-xs font-medium tracking-[0.2em] uppercase text-[#C83E4D] mb-2">
-            04 · Makeup Color Direction
-          </div>
-          <h2 className="text-3xl sm:text-4xl text-foreground mb-6" style={{ fontWeight: 500 }}>
-            Your Best Makeup Color Families
-          </h2>
+        {/* SECTION 4: Makeup Color Families & Optional Curated Product Picks */}
+        <section className="pt-10 border-t border-foreground/10 space-y-6">
+          <div className="break-inside-avoid">
+            <div className="text-xs font-medium tracking-[0.2em] uppercase text-[#C83E4D] mb-2">
+              04 · Makeup Color Direction
+            </div>
+            <h2 className="text-3xl sm:text-4xl text-foreground mb-6" style={{ fontWeight: 500 }}>
+              Your Best Makeup Color Families
+            </h2>
 
-          <div className="grid md:grid-cols-2 gap-4">
-            {data.makeupColors.map((m, i) => (
-              <div
-                key={`${m.category}-${i}`}
-                className="rounded-2xl bg-white border border-foreground/10 p-5 flex gap-4"
-              >
+            <div className="grid md:grid-cols-2 gap-4">
+              {data.makeupColors.map((m, i) => (
                 <div
-                  className="w-12 h-12 rounded-full shrink-0 border border-black/10 shadow-inner mt-0.5"
-                  style={{ backgroundColor: m.hex }}
-                />
-                <div>
-                  <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#8B1538]">
-                    {m.category}
+                  key={`${m.category}-${i}`}
+                  className="rounded-2xl bg-white border border-foreground/10 p-5 flex gap-4"
+                >
+                  <div
+                    className="w-12 h-12 rounded-full shrink-0 border border-black/10 shadow-inner mt-0.5"
+                    style={{ backgroundColor: m.hex }}
+                  />
+                  <div>
+                    <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#8B1538]">
+                      {m.category}
+                    </div>
+                    <div className="text-sm font-semibold text-foreground mt-1 leading-snug">
+                      {m.tone}
+                    </div>
+                    <p className="text-xs text-foreground/75 mt-1.5 leading-relaxed">{m.tip}</p>
                   </div>
-                  <div className="text-sm font-semibold text-foreground mt-1 leading-snug">
-                    {m.tone}
-                  </div>
-                  <p className="text-xs text-foreground/75 mt-1.5 leading-relaxed">{m.tip}</p>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
+
+          {(() => {
+            const tier: MakeupBrandTier =
+              data.makeupBrandTier ?? (data.makeupProducts?.length ? 'clean' : 'none');
+            const products = data.makeupProducts ?? [];
+            if (tier === 'none' || products.length === 0) return null;
+            const isClean = tier === 'clean';
+            const trackMeta = MAKEUP_TRACKS[tier];
+
+            return (
+              <div className="rounded-2xl bg-white border border-foreground/12 p-5 sm:p-7 break-inside-avoid">
+                <div className="flex flex-wrap items-start justify-between gap-3 mb-5">
+                  <div>
+                    <div
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-semibold uppercase tracking-[0.16em] mb-2 ${
+                        isClean
+                          ? 'bg-[#006D77]/10 text-[#006D77] border border-[#006D77]/20'
+                          : 'bg-[#8B1538]/10 text-[#8B1538] border border-[#8B1538]/20'
+                      }`}
+                    >
+                      {isClean ? (
+                        <Leaf aria-hidden="true" className="w-3 h-3" />
+                      ) : (
+                        <Sparkles aria-hidden="true" className="w-3 h-3" />
+                      )}
+                      {trackMeta.badge}
+                    </div>
+                    <h3 className="text-2xl text-foreground" style={{ fontWeight: 600 }}>
+                      Curated Product Recommendations
+                    </h3>
+                    <p className="text-xs text-foreground/70 mt-1">
+                      {trackMeta.profileSubtitle(season.name)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid md:grid-cols-2 gap-3.5">
+                  {products.map((rec, i) => (
+                    <div
+                      key={`${rec.category}-${rec.brand}-${i}`}
+                      className="rounded-xl bg-[#FFFBF5] border border-foreground/10 p-4 flex gap-3.5 items-start"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleCopyHex(rec.hex)}
+                        title={`Copy shade hex (${rec.hex})`}
+                        className="w-11 h-11 rounded-full shrink-0 border border-black/10 shadow-inner mt-0.5 cursor-pointer hover:scale-105 transition-transform"
+                        style={{ backgroundColor: rec.hex }}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-foreground/60">
+                            {rec.category}
+                          </span>
+                          {copiedHex === rec.hex && (
+                            <span className="text-[10px] font-mono text-[#006D77]">Copied</span>
+                          )}
+                        </div>
+                        <div className="text-sm text-foreground mt-0.5 leading-snug">
+                          <strong className="font-semibold">{rec.brand}</strong>{' '}
+                          <span className="text-foreground/80">· {rec.product}</span>
+                        </div>
+                        <div className="mt-1.5">
+                          <span
+                            className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                              isClean
+                                ? 'bg-[#006D77]/10 text-[#006D77]'
+                                : 'bg-[#8B1538]/10 text-[#8B1538]'
+                            }`}
+                          >
+                            Shade: {rec.shade}
+                          </span>
+                        </div>
+                        {rec.note && (
+                          <p className="text-xs text-foreground/75 mt-2 leading-relaxed">
+                            {rec.note}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <p className="text-[11px] text-foreground/55 mt-4 pt-3 border-t border-foreground/8">
+                  Shades are matched to your {season.name} undertone and contrast level. Always
+                  review product labels for individual skin sensitivities.
+                </p>
+              </div>
+            );
+          })()}
         </section>
 
         {/* SECTION 5: Color Pairing Formulas, Hair Undertone, Jewelry & Closet Notes */}

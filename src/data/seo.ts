@@ -42,7 +42,7 @@ export const HOMEPAGE_FAQS: FaqItem[] = [
   {
     question: 'What do I receive after my 1-hour color analysis?',
     answer:
-      'Every $100 Personal Color Analysis includes your bespoke digital Personal Color Profile prepared under your name — featuring your exact season placement, sampled Personal Color DNA, Power 5 signature shades, full seasonal palette of neutrals and accents, shades to avoid, jewelry metal and makeup undertone guidance, and a pocket Phone Swatch Card sized for your camera roll while shopping.',
+      'Every $100 Personal Color Analysis includes your bespoke digital Personal Color Profile prepared under your name — featuring your exact season placement, sampled Personal Color DNA, Power 5 signature shades, full seasonal palette of neutrals and accents, shades to avoid, jewelry metal guidance, curated Clean / Non-Toxic or standard makeup product recommendations, and a pocket Phone Swatch Card sized for your camera roll while shopping.',
   },
   {
     question: 'What is your rescheduling and cancellation policy?',

@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import { ArrowLeft, ArrowRight, Check, FileText, Printer, Smartphone, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, FileText, Leaf, Printer, Smartphone, Sparkles } from 'lucide-react';
 import { SAMPLE_CLIENT_SHEET } from '@/data/sheetDefaults';
+import { getDefaultMakeupProducts } from '@/data/makeupProducts';
 import {
   PersonalizedDossier,
   PhoneSwatchCardPreview,
@@ -13,6 +14,16 @@ interface SamplePersonalizedSheetProps {
 
 export function SamplePersonalizedSheet({ navigate }: SamplePersonalizedSheetProps) {
   const [viewMode, setViewMode] = useState<'dossier' | 'mobile-card'>('dossier');
+  const [sampleMakeupTier, setSampleMakeupTier] = useState<'clean' | 'standard'>('clean');
+
+  const sampleData = useMemo(
+    () => ({
+      ...SAMPLE_CLIENT_SHEET,
+      makeupBrandTier: sampleMakeupTier,
+      makeupProducts: getDefaultMakeupProducts(SAMPLE_CLIENT_SHEET.seasonSlug, sampleMakeupTier),
+    }),
+    [sampleMakeupTier],
+  );
 
   return (
     <div className="min-h-screen bg-[#F7F1E8] pt-24 sm:pt-32 pb-24 px-4 print:bg-white print:p-0">
@@ -81,7 +92,7 @@ export function SamplePersonalizedSheet({ navigate }: SamplePersonalizedSheetPro
         </div>
 
         {/* Sample Explainer Banner */}
-        <div className="mb-8 rounded-2xl border border-[#8B1538]/20 bg-[#FFFBF5] px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 print:hidden">
+        <div className="mb-8 rounded-2xl border border-[#8B1538]/20 bg-[#FFFBF5] px-5 py-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4 print:hidden">
           <div className="text-sm text-foreground/85">
             <span className="font-semibold text-[#8B1538] uppercase tracking-wider text-xs mr-2">
               Sample Deliverable
@@ -89,17 +100,53 @@ export function SamplePersonalizedSheet({ navigate }: SamplePersonalizedSheetPro
             This is an example of the custom <strong>Personal Color Profile</strong> &amp;{' '}
             <strong>Phone Shopping Card</strong> included with every 1-hour $100 Color Analysis.
           </div>
-          <a
-            href="/#book"
-            onClick={(e) => {
-              e.preventDefault();
-              navigate('/#book');
-            }}
-            className="shrink-0 inline-flex items-center gap-1.5 text-xs font-semibold tracking-wider uppercase text-[#8B1538] hover:underline underline-offset-4"
-          >
-            Book Yours ($100)
-            <ArrowRight aria-hidden="true" className="w-3.5 h-3.5" />
-          </a>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            {viewMode === 'dossier' && (
+              <div
+                role="group"
+                aria-label="Preview makeup brand track"
+                className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F5ECE2] border border-foreground/10"
+              >
+                <button
+                  type="button"
+                  aria-pressed={sampleMakeupTier === 'clean'}
+                  onClick={() => setSampleMakeupTier('clean')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors ${
+                    sampleMakeupTier === 'clean'
+                      ? 'bg-[#006D77] text-white shadow-xs'
+                      : 'text-foreground/75 hover:text-foreground'
+                  }`}
+                >
+                  <Leaf aria-hidden="true" className="w-3 h-3" />
+                  Clean Makeup
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={sampleMakeupTier === 'standard'}
+                  onClick={() => setSampleMakeupTier('standard')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors ${
+                    sampleMakeupTier === 'standard'
+                      ? 'bg-[#8B1538] text-white shadow-xs'
+                      : 'text-foreground/75 hover:text-foreground'
+                  }`}
+                >
+                  <Sparkles aria-hidden="true" className="w-3 h-3" />
+                  Standard Makeup
+                </button>
+              </div>
+            )}
+            <a
+              href="/#book"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate('/#book');
+              }}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wider uppercase text-[#8B1538] hover:underline underline-offset-4"
+            >
+              Book Yours ($100)
+              <ArrowRight aria-hidden="true" className="w-3.5 h-3.5" />
+            </a>
+          </div>
         </div>
 
         {viewMode === 'dossier' ? (
@@ -109,7 +156,7 @@ export function SamplePersonalizedSheet({ navigate }: SamplePersonalizedSheetPro
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.35 }}
           >
-            <PersonalizedDossier data={SAMPLE_CLIENT_SHEET} />
+            <PersonalizedDossier data={sampleData} />
           </motion.div>
         ) : (
           <motion.div

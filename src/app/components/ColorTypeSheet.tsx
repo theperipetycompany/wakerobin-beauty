@@ -39,7 +39,7 @@ const personalizedUnlocks = [
   {
     icon: Gem,
     title: 'Makeup & Jewelry Color Guide',
-    detail: 'Your flattering lip, blush, and eye undertone families paired with your ideal jewelry metals, finishes, and stone tones.',
+    detail: 'Your flattering lip, blush, and eye undertone families — with curated Clean / Non-Toxic or classic makeup shade picks — plus ideal jewelry metals and stones.',
   },
   {
     icon: Scissors,

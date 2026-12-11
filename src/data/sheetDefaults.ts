@@ -1,4 +1,11 @@
 import { COLOR_TYPES, getColorTypeBySlug, type PaletteSwatch } from '@/data/colorTypes';
+import {
+  getDefaultMakeupProducts,
+  type MakeupBrandTier,
+  type MakeupProductRec,
+} from '@/data/makeupProducts';
+
+export type { MakeupBrandTier, MakeupProductRec };
 
 export interface DnaSwatch {
   feature: string;
@@ -207,6 +214,8 @@ export interface PersonalizedSheetData {
   anchorNeutrals: AnchorNeutral[];
   borrowFromSister: SisterBorrow[];
   makeupColors: MakeupColorRow[];
+  makeupBrandTier?: MakeupBrandTier;
+  makeupProducts?: MakeupProductRec[];
   colorFormulas: ColorFormulaRow[];
   hairUndertone: string;
   metals: string;
@@ -368,6 +377,7 @@ function shortLabel(name: string): string {
 export function createDefaultSheetForSeason(
   seasonSlug: string,
   clientName = '',
+  makeupBrandTier: MakeupBrandTier = 'clean',
 ): PersonalizedSheetData {
   const type = getColorTypeBySlug(seasonSlug) ?? COLOR_TYPES[0];
   const sister = getColorTypeBySlug(type.sisterSeason.slug) ?? COLOR_TYPES[0];
@@ -516,6 +526,8 @@ export function createDefaultSheetForSeason(
     anchorNeutrals,
     borrowFromSister,
     makeupColors,
+    makeupBrandTier,
+    makeupProducts: getDefaultMakeupProducts(type.slug, makeupBrandTier),
     colorFormulas,
     hairUndertone: HAIR_UNDERTONE_DEFAULTS[type.slug] ?? '',
     metals: metalInfo.metals,
@@ -602,6 +614,8 @@ export const SAMPLE_CLIENT_SHEET: PersonalizedSheetData = {
       tip: 'Use cool charcoal, smoky taupe, slate blue, or muted plum for definition instead of stark jet black or warm bronze.',
     },
   ],
+  makeupBrandTier: 'clean',
+  makeupProducts: getDefaultMakeupProducts('true-summer', 'clean'),
   colorFormulas: [
     {
       label: 'Tonal Light + Mid Pairing',
@@ -703,6 +717,8 @@ export function createUntypedSheet(
     anchorNeutrals: [],
     borrowFromSister: [],
     makeupColors: [],
+    makeupBrandTier: 'clean',
+    makeupProducts: [],
     colorFormulas: [],
     hairUndertone: '',
     metals: '',
