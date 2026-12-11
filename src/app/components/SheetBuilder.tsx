@@ -54,6 +54,7 @@ import {
 } from '@/app/components/PersonalizedDossierView';
 import { VirtualDrapingRoom } from '@/app/components/VirtualDrapingRoom';
 import { ColorWheelDemo } from '@/app/components/ColorWheelDemo';
+import { ColorDnaPhotoSampler } from '@/app/components/ColorDnaPhotoSampler';
 import { StudioSchedule } from '@/app/components/StudioSchedule';
 import { downloadPhoneSwatchCardPng } from '@/app/utils/exportPhoneCard';
 import { WakerobinLogo } from '@/app/components/WakerobinLogo';
@@ -65,16 +66,6 @@ const STUDIO_PASSCODE =
   (import.meta.env.VITE_STUDIO_PASSCODE as string | undefined)?.trim() || 'wakerobin2026';
 
 type EditorTab = 'schedule' | 'wheel' | 'drape' | 'build' | 'dossier' | 'phone';
-
-function rgbToHex(r: number, g: number, b: number): string {
-  return (
-    '#' +
-    [r, g, b]
-      .map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0'))
-      .join('')
-      .toUpperCase()
-  );
-}
 
 function loadSavedDrafts(): PersonalizedSheetData[] {
   try {
@@ -145,7 +136,6 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   const [activePhotoIndex, setActivePhotoIndex] = useState<number>(0);
   const [activeDnaIndex, setActiveDnaIndex] = useState<number>(0);
   const ownedBlobUrlsRef = useRef<Set<string>>(new Set());
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
 
   const activePhoto = clientPhotos[activePhotoIndex] ?? clientPhotos[0] ?? null;
@@ -170,24 +160,6 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
       document.head.removeChild(meta);
     };
   }, []);
-
-  // Draw uploaded client photo onto canvas for pixel sampling
-  useEffect(() => {
-    if (!photoUrl || !canvasRef.current) return;
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
-
-    const img = new Image();
-    img.onload = () => {
-      const maxW = 460;
-      const scale = Math.min(1, maxW / img.width);
-      canvas.width = Math.round(img.width * scale);
-      canvas.height = Math.round(img.height * scale);
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    };
-    img.src = photoUrl;
-  }, [photoUrl, tab]);
 
   const showToast = (msg: string) => {
     setSaveToast(msg);
@@ -423,31 +395,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
     });
   };
 
-  const handleCanvasSample = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
-
-    const rect = canvas.getBoundingClientRect();
-    const x = Math.round(((e.clientX - rect.left) / rect.width) * canvas.width);
-    const y = Math.round(((e.clientY - rect.top) / rect.height) * canvas.height);
-
-    const sx = Math.max(0, x - 2);
-    const sy = Math.max(0, y - 2);
-    const sw = Math.min(5, canvas.width - sx);
-    const sh = Math.min(5, canvas.height - sy);
-    const pixels = ctx.getImageData(sx, sy, sw, sh).data;
-    let r = 0;
-    let g = 0;
-    let b = 0;
-    const count = pixels.length / 4;
-    for (let i = 0; i < pixels.length; i += 4) {
-      r += pixels[i];
-      g += pixels[i + 1];
-      b += pixels[i + 2];
-    }
-    const hex = rgbToHex(r / count, g / count, b / count);
+  const handleSampleDnaHex = (hex: string) => {
     const sampledFeature = sheet.colorDna[activeDnaIndex]?.feature ?? 'DNA';
 
     setSheet((prev) => ({
@@ -1209,13 +1157,11 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
               <div className={photoUrl ? 'grid lg:grid-cols-12 gap-5 items-start' : ''}>
                 {photoUrl && (
                   <div className="lg:col-span-5">
-                    <div className="rounded-xl overflow-hidden border-2 border-[#8B1538]/35 bg-black/5 inline-block">
-                      <canvas
-                        ref={canvasRef}
-                        onClick={handleCanvasSample}
-                        className="max-w-full h-auto block cursor-crosshair"
-                      />
-                    </div>
+                    <ColorDnaPhotoSampler
+                      photoUrl={photoUrl}
+                      activeFeature={sheet.colorDna[activeDnaIndex]?.feature ?? 'Color DNA'}
+                      onSampleHex={handleSampleDnaHex}
+                    />
                   </div>
                 )}
 
