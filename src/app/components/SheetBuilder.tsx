@@ -949,7 +949,6 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
           <ColorWheelDemo
             clientName={sheet.clientName}
             assignedSeasonSlug={sheet.seasonSlug}
-            onGoToColorDemos={() => setTab('drape')}
           />
         )}
 
