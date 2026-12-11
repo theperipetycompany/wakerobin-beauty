@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeftRight,
   ArrowRight,
   Compass,
   Eye,
   EyeOff,
+  Layers,
   Maximize2,
   Minimize2,
   Palette,
@@ -11,7 +13,10 @@ import {
 } from 'lucide-react';
 import { getColorTypeBySlug, type ColorTypeData } from '@/data/colorTypes';
 
-type WheelTab = 'theory' | 'seasons';
+type WheelTab = 'theory' | 'undertone' | 'seasons';
+type UndertoneId = 'cool' | 'neutral' | 'warm';
+type OvertoneDepthId = 'fair' | 'light' | 'medium' | 'tan' | 'deep';
+type SurfaceCastId = 'even' | 'redness' | 'tan-glow' | 'olive';
 
 interface RybHue {
   index: number;
@@ -19,6 +24,7 @@ interface RybHue {
   short: string;
   hslHue: number;
   temp: 'Warm' | 'Cool';
+  complementTip: string;
 }
 
 /**
@@ -26,19 +32,248 @@ interface RybHue {
  * Yellow↔Violet sit directly opposite, split cleanly into Warm and Cool halves.
  */
 const RYB_HUES: RybHue[] = [
-  { index: 0, name: 'Red', short: 'Red', hslHue: 0, temp: 'Warm' },
-  { index: 1, name: 'Red-Orange', short: 'R-O', hslHue: 18, temp: 'Warm' },
-  { index: 2, name: 'Orange', short: 'Orange', hslHue: 33, temp: 'Warm' },
-  { index: 3, name: 'Yellow-Orange', short: 'Y-O', hslHue: 44, temp: 'Warm' },
-  { index: 4, name: 'Yellow', short: 'Yellow', hslHue: 54, temp: 'Warm' },
-  { index: 5, name: 'Yellow-Green', short: 'Y-G', hslHue: 84, temp: 'Warm' },
-  { index: 6, name: 'Green', short: 'Green', hslHue: 136, temp: 'Cool' },
-  { index: 7, name: 'Blue-Green', short: 'B-G', hslHue: 176, temp: 'Cool' },
-  { index: 8, name: 'Blue', short: 'Blue', hslHue: 214, temp: 'Cool' },
-  { index: 9, name: 'Blue-Violet', short: 'B-V', hslHue: 248, temp: 'Cool' },
-  { index: 10, name: 'Violet', short: 'Violet', hslHue: 278, temp: 'Cool' },
-  { index: 11, name: 'Red-Violet', short: 'R-V', hslHue: 326, temp: 'Cool' },
+  {
+    index: 0,
+    name: 'Red',
+    short: 'Red',
+    hslHue: 0,
+    temp: 'Warm',
+    complementTip: 'Red & Green sit opposite: green cancels redness when layered, yet makes red pop side by side.',
+  },
+  {
+    index: 1,
+    name: 'Red-Orange',
+    short: 'R-O',
+    hslHue: 18,
+    temp: 'Warm',
+    complementTip: 'Red-Orange & Blue-Green sit opposite: teal intensifies warm red-orange tones next to the face.',
+  },
+  {
+    index: 2,
+    name: 'Orange',
+    short: 'Orange',
+    hslHue: 33,
+    temp: 'Warm',
+    complementTip: 'Orange & Blue sit opposite: warm peach/orange cancels blue undereye shadows and makes blue eyes pop.',
+  },
+  {
+    index: 3,
+    name: 'Yellow-Orange',
+    short: 'Y-O',
+    hslHue: 44,
+    temp: 'Warm',
+    complementTip: 'Yellow-Orange & Blue-Violet sit opposite: warm gold brightens deep indigo/periwinkle eyes.',
+  },
+  {
+    index: 4,
+    name: 'Yellow',
+    short: 'Yellow',
+    hslHue: 54,
+    temp: 'Warm',
+    complementTip: 'Yellow & Violet sit opposite: lavender neutralizes sallow yellow cast; together they create crisp contrast.',
+  },
+  {
+    index: 5,
+    name: 'Yellow-Green',
+    short: 'Y-G',
+    hslHue: 84,
+    temp: 'Warm',
+    complementTip: 'Yellow-Green & Red-Violet sit opposite: berry and plum make hazel-green eyes come alive.',
+  },
+  {
+    index: 6,
+    name: 'Green',
+    short: 'Green',
+    hslHue: 136,
+    temp: 'Cool',
+    complementTip: 'Green & Red sit opposite: green concealer neutralizes skin redness, while wearing stark green near flushed cheeks can spotlight redness.',
+  },
+  {
+    index: 7,
+    name: 'Blue-Green',
+    short: 'B-G',
+    hslHue: 176,
+    temp: 'Cool',
+    complementTip: 'Blue-Green & Red-Orange sit opposite: teal and coral create vibrant high-energy contrast.',
+  },
+  {
+    index: 8,
+    name: 'Blue',
+    short: 'Blue',
+    hslHue: 214,
+    temp: 'Cool',
+    complementTip: 'Blue & Orange sit opposite: wearing crisp blue makes warm amber/copper tones glow beside it.',
+  },
+  {
+    index: 9,
+    name: 'Blue-Violet',
+    short: 'B-V',
+    hslHue: 248,
+    temp: 'Cool',
+    complementTip: 'Blue-Violet & Yellow-Orange sit opposite: cool periwinkle brings out golden flecks in warm eyes.',
+  },
+  {
+    index: 10,
+    name: 'Violet',
+    short: 'Violet',
+    hslHue: 278,
+    temp: 'Cool',
+    complementTip: 'Violet & Yellow sit opposite: soft violet tones counteract brassy yellow in hair or skin.',
+  },
+  {
+    index: 11,
+    name: 'Red-Violet',
+    short: 'R-V',
+    hslHue: 326,
+    temp: 'Cool',
+    complementTip: 'Red-Violet & Yellow-Green sit opposite: cool plum and raspberry make green and hazel irises sparkle.',
+  },
 ];
+
+const UNDERTONE_OPTIONS: Array<{
+  id: UndertoneId;
+  label: string;
+  baseHex: string;
+  tintHex: string;
+  short: string;
+  harmonyNote: string;
+}> = [
+  {
+    id: 'cool',
+    label: 'Cool',
+    baseHex: '#D5B2C6',
+    tintHex: '#B89FC0',
+    short: 'Blue / Rosy Base',
+    harmonyNote: 'Harmonizes with cool blue-based colors & silver (Summer / Winter).',
+  },
+  {
+    id: 'neutral',
+    label: 'Neutral',
+    baseHex: '#DBC4B4',
+    tintHex: '#D6BEAC',
+    short: 'Balanced Base',
+    harmonyNote: 'Sits near a season border — leans subtly warm-neutral or cool-neutral.',
+  },
+  {
+    id: 'warm',
+    label: 'Warm',
+    baseHex: '#EAC58E',
+    tintHex: '#E8B872',
+    short: 'Golden / Peach Base',
+    harmonyNote: 'Harmonizes with warm yellow-based colors & gold (Spring / Autumn).',
+  },
+];
+
+const OVERTONE_DEPTHS: Array<{ id: OvertoneDepthId; label: string; hex: string }> = [
+  { id: 'fair', label: 'Fair', hex: '#F3E1D7' },
+  { id: 'light', label: 'Light', hex: '#E5C6B4' },
+  { id: 'medium', label: 'Medium', hex: '#CE9F84' },
+  { id: 'tan', label: 'Tan', hex: '#B17E60' },
+  { id: 'deep', label: 'Deep', hex: '#6E4735' },
+];
+
+const SURFACE_CASTS: Array<{
+  id: SurfaceCastId;
+  label: string;
+  overlayHex: string | null;
+  weight: number;
+  swatchHex: string;
+  note: string;
+}> = [
+  {
+    id: 'even',
+    label: 'Even Surface',
+    overlayHex: null,
+    weight: 0,
+    swatchHex: '#E5D5C8',
+    note: 'Minimal surface cast — your underlying undertone reads fairly cleanly.',
+  },
+  {
+    id: 'redness',
+    label: 'Rosy Redness',
+    overlayHex: '#DC7580',
+    weight: 0.22,
+    swatchHex: '#E39AA2',
+    note: 'Surface pinkness/flushing sits on top of skin — it does NOT automatically mean a cool undertone.',
+  },
+  {
+    id: 'tan-glow',
+    label: 'Summer Tan',
+    overlayHex: '#C98A49',
+    weight: 0.24,
+    swatchHex: '#C98A49',
+    note: 'A golden surface tan temporarily deepens and warms the surface without changing your true undertone.',
+  },
+  {
+    id: 'olive',
+    label: 'Olive Cast',
+    overlayHex: '#9FA374',
+    weight: 0.2,
+    swatchHex: '#A7AA7F',
+    note: 'A muted greenish-golden surface cast can appear on either cool or warm undertones.',
+  },
+];
+
+const UNDERTONE_EXAMPLES: Array<{
+  id: string;
+  label: string;
+  undertone: UndertoneId;
+  depth: OvertoneDepthId;
+  cast: SurfaceCastId;
+  insight: string;
+}> = [
+  {
+    id: 'warm-redness',
+    label: 'Warm + Surface Redness',
+    undertone: 'warm',
+    depth: 'light',
+    cast: 'redness',
+    insight:
+      'Rosy cheeks or redness sit in the overtone. Because the undertone underneath is warm, cool pinks clash while warm peaches calm the redness.',
+  },
+  {
+    id: 'cool-tan',
+    label: 'Cool + Summer Tan',
+    undertone: 'cool',
+    depth: 'tan',
+    cast: 'tan-glow',
+    insight:
+      'A golden tan warms the surface overtone in summer, yet the cool undertone beneath stays permanent — cool berries and silver still glow best.',
+  },
+  {
+    id: 'deep-cool',
+    label: 'Deep Skin + Cool Undertone',
+    undertone: 'cool',
+    depth: 'deep',
+    cast: 'even',
+    insight:
+      'Skin depth (fair to deep) is overtone, not undertone. Rich deep complexions can carry pure cool, neutral, or warm undertones.',
+  },
+];
+
+function blendHex(hexA: string, hexB: string, weightB: number): string {
+  const parse = (h: string) => {
+    const clean = h.replace('#', '');
+    return [
+      parseInt(clean.slice(0, 2), 16),
+      parseInt(clean.slice(2, 4), 16),
+      parseInt(clean.slice(4, 6), 16),
+    ];
+  };
+  const [r1, g1, b1] = parse(hexA);
+  const [r2, g2, b2] = parse(hexB);
+  const w = Math.max(0, Math.min(1, weightB));
+  const r = Math.round(r1 * (1 - w) + r2 * w);
+  const g = Math.round(g1 * (1 - w) + g2 * w);
+  const b = Math.round(b1 * (1 - w) + b2 * w);
+  return (
+    '#' +
+    [r, g, b]
+      .map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0'))
+      .join('')
+      .toUpperCase()
+  );
+}
 
 /** Canonical continuous 12-season chromatic flow wheel (clockwise starting at 12 o'clock). */
 const TWELVE_SEASON_FLOW_SLUGS = [
@@ -154,8 +389,15 @@ export function ColorWheelDemo({
   const [valueLevel, setValueLevel] = useState<number>(52);
   const [chromaLevel, setChromaLevel] = useState<number>(78);
   const [showTempSplit, setShowTempSplit] = useState<boolean>(true);
+  const [showComplement, setShowComplement] = useState<boolean>(false);
 
-  // Tab 2: 12-Season Flow Wheel state (never pre-reveals client's type automatically)
+  // Tab 2: Undertone vs. Overtone visualizer state
+  const [undertoneId, setUndertoneId] = useState<UndertoneId>('warm');
+  const [overtoneDepthId, setOvertoneDepthId] = useState<OvertoneDepthId>('light');
+  const [surfaceCastId, setSurfaceCastId] = useState<SurfaceCastId>('redness');
+  const [activeExampleId, setActiveExampleId] = useState<string | null>('warm-redness');
+
+  // Tab 3: 12-Season Flow Wheel state (never pre-reveals client's type automatically)
   const [inspectSeasonSlug, setInspectSeasonSlug] = useState<string | null>(null);
   const [revealClientType, setRevealClientType] = useState<boolean>(false);
 
@@ -175,10 +417,41 @@ export function ColorWheelDemo({
   }, [assignedSeasonSlug]);
 
   const activeHue = RYB_HUES[selectedHueIdx];
+  const complementHueIdx = (selectedHueIdx + 6) % 12;
+  const complementHue = RYB_HUES[complementHueIdx];
   const liveHex = useMemo(
     () => hslToHex(activeHue.hslHue, chromaLevel, valueLevel),
     [activeHue.hslHue, chromaLevel, valueLevel],
   );
+  const complementHex = useMemo(
+    () => hslToHex(complementHue.hslHue, chromaLevel, valueLevel),
+    [complementHue.hslHue, chromaLevel, valueLevel],
+  );
+
+  // Undertone + Overtone computed blended appearance
+  const activeUndertone =
+    UNDERTONE_OPTIONS.find((u) => u.id === undertoneId) ?? UNDERTONE_OPTIONS[2];
+  const activeDepth =
+    OVERTONE_DEPTHS.find((d) => d.id === overtoneDepthId) ?? OVERTONE_DEPTHS[1];
+  const activeCast =
+    SURFACE_CASTS.find((c) => c.id === surfaceCastId) ?? SURFACE_CASTS[0];
+  const activeExample =
+    UNDERTONE_EXAMPLES.find((ex) => ex.id === activeExampleId) ?? null;
+
+  const overtoneDisplayHex = useMemo(
+    () =>
+      activeCast.overlayHex
+        ? blendHex(activeDepth.hex, activeCast.overlayHex, activeCast.weight)
+        : activeDepth.hex,
+    [activeDepth.hex, activeCast.overlayHex, activeCast.weight],
+  );
+
+  const combinedSkinHex = useMemo(() => {
+    const withUndertone = blendHex(activeDepth.hex, activeUndertone.tintHex, 0.24);
+    return activeCast.overlayHex
+      ? blendHex(withUndertone, activeCast.overlayHex, activeCast.weight)
+      : withUndertone;
+  }, [activeDepth.hex, activeUndertone.tintHex, activeCast.overlayHex, activeCast.weight]);
 
   const flowSeasons: ColorTypeData[] = useMemo(
     () =>
@@ -196,7 +469,8 @@ export function ColorWheelDemo({
     : null;
 
   const isDarkStage = presentationMode;
-  const isDefaultWheel = selectedHueIdx === 0 && valueLevel === 52 && chromaLevel === 78;
+  const isDefaultWheel =
+    selectedHueIdx === 0 && valueLevel === 52 && chromaLevel === 78 && !showComplement;
 
   const content = (
     <div className={presentationMode ? 'max-w-5xl w-full mx-auto space-y-5' : 'space-y-5'}>
@@ -234,6 +508,24 @@ export function ColorWheelDemo({
           >
             <Palette aria-hidden="true" className="w-3.5 h-3.5" />
             Color Wheel
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={wheelTab === 'undertone'}
+            onClick={() => setWheelTab('undertone')}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition-colors ${
+              wheelTab === 'undertone'
+                ? isDarkStage
+                  ? 'bg-[#FFFBF5] text-[#2E1A1F]'
+                  : 'bg-[#2E1A1F] text-[#FFFBF5]'
+                : isDarkStage
+                  ? 'text-white/75 hover:text-white'
+                  : 'text-foreground/75 hover:text-foreground'
+            }`}
+          >
+            <Layers aria-hidden="true" className="w-3.5 h-3.5" />
+            Undertone vs. Overtone
           </button>
           <button
             type="button"
@@ -329,18 +621,33 @@ export function ColorWheelDemo({
                   Warm hues carry a golden-yellow base; cool hues carry a crisp blue base.
                 </p>
               </div>
-              <button
-                type="button"
-                aria-pressed={showTempSplit}
-                onClick={() => setShowTempSplit((v) => !v)}
-                className={`px-3 py-1.5 rounded-lg text-[11px] font-medium border transition-colors shrink-0 ${
-                  showTempSplit
-                    ? 'border-[#FFB84D]/50 bg-[#FFB84D]/15 text-[#FFB84D]'
-                    : 'border-white/15 bg-white/5 text-white/70 hover:text-white'
-                }`}
-              >
-                Warm / Cool Split
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  aria-pressed={showTempSplit}
+                  onClick={() => setShowTempSplit((v) => !v)}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
+                    showTempSplit
+                      ? 'border-[#FFB84D]/50 bg-[#FFB84D]/15 text-[#FFB84D]'
+                      : 'border-white/15 bg-white/5 text-white/70 hover:text-white'
+                  }`}
+                >
+                  Warm / Cool
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={showComplement}
+                  onClick={() => setShowComplement((v) => !v)}
+                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
+                    showComplement
+                      ? 'border-[#2EC4B6]/60 bg-[#2EC4B6]/18 text-[#7AE7DC]'
+                      : 'border-white/15 bg-white/5 text-white/70 hover:text-white'
+                  }`}
+                >
+                  <ArrowLeftRight aria-hidden="true" className="w-3 h-3" />
+                  Complementary
+                </button>
+              </div>
             </div>
 
             <div className="w-full max-w-[440px] mx-auto">
@@ -383,6 +690,8 @@ export function ColorWheelDemo({
                   const endAngle = startAngle + 30;
                   const midAngle = idx * 30;
                   const isSelected = idx === selectedHueIdx;
+                  const isComplement = showComplement && idx === complementHueIdx;
+                  const isDimmed = showComplement && !isSelected && !isComplement;
                   const fill = hslToHex(hue.hslHue, chromaLevel, valueLevel);
                   const labelPos = polarToCartesian(240, 215, 174, midAngle);
                   const labelAnchor =
@@ -410,22 +719,69 @@ export function ColorWheelDemo({
                       <path
                         d={describeAnnularWedge(240, 215, 86, 154, startAngle, endAngle)}
                         fill={fill}
-                        stroke={isSelected ? '#FFFFFF' : '#231C20'}
-                        strokeWidth={isSelected ? 4 : 2}
+                        stroke={
+                          isSelected ? '#FFFFFF' : isComplement ? '#7AE7DC' : '#231C20'
+                        }
+                        strokeWidth={isSelected ? 4 : isComplement ? 3.5 : 2}
+                        strokeDasharray={isComplement ? '6 4' : undefined}
+                        opacity={isDimmed ? 0.36 : 1}
                       />
                       <text
                         x={labelPos.x}
                         y={labelPos.y + 4}
                         textAnchor={labelAnchor}
-                        fill={isSelected ? '#FFB84D' : 'rgba(255,251,245,0.82)'}
-                        fontSize={isSelected ? '12' : '11'}
-                        fontWeight={isSelected ? '700' : '500'}
+                        fill={
+                          isSelected
+                            ? '#FFB84D'
+                            : isComplement
+                              ? '#7AE7DC'
+                              : 'rgba(255,251,245,0.82)'
+                        }
+                        fontSize={isSelected || isComplement ? '12' : '11'}
+                        fontWeight={isSelected || isComplement ? '700' : '500'}
                       >
                         {hue.short}
                       </text>
                     </g>
                   );
                 })}
+
+                {/* Complementary Opposite Axis Line (180° across wheel) */}
+                {showComplement &&
+                  (() => {
+                    const pA = polarToCartesian(240, 215, 120, selectedHueIdx * 30);
+                    const pB = polarToCartesian(240, 215, 120, complementHueIdx * 30);
+                    return (
+                      <g pointerEvents="none">
+                        <line
+                          x1={pA.x}
+                          y1={pA.y}
+                          x2={pB.x}
+                          y2={pB.y}
+                          stroke="#FFFFFF"
+                          strokeWidth="2.5"
+                          strokeDasharray="6 4"
+                          opacity="0.92"
+                        />
+                        <circle
+                          cx={pA.x}
+                          cy={pA.y}
+                          r="6"
+                          fill="#FFFFFF"
+                          stroke="#231C20"
+                          strokeWidth="2"
+                        />
+                        <circle
+                          cx={pB.x}
+                          cy={pB.y}
+                          r="6"
+                          fill="#7AE7DC"
+                          stroke="#231C20"
+                          strokeWidth="2"
+                        />
+                      </g>
+                    );
+                  })()}
 
                 {/* Warm / Cool Axis Line */}
                 {showTempSplit &&
@@ -441,41 +797,106 @@ export function ColorWheelDemo({
                         stroke="#FFFBF5"
                         strokeWidth="1.5"
                         strokeDasharray="5 5"
-                        opacity="0.72"
+                        opacity={showComplement ? 0.35 : 0.72}
                         pointerEvents="none"
                       />
                     );
                   })()}
 
-                {/* Clean Center Live Swatch */}
-                <circle
-                  cx="240"
-                  cy="215"
-                  r="66"
-                  fill={liveHex}
-                  stroke="#FFFBF5"
-                  strokeWidth="3.5"
-                />
-                <text
-                  x="240"
-                  y="211"
-                  textAnchor="middle"
-                  fill={getReadableText(liveHex)}
-                  fontSize="15"
-                  fontWeight="700"
-                >
-                  {activeHue.name}
-                </text>
-                <text
-                  x="240"
-                  y="230"
-                  textAnchor="middle"
-                  fill={getReadableText(liveHex)}
-                  fontSize="11"
-                  opacity="0.88"
-                >
-                  {activeHue.temp}
-                </text>
+                {/* Clean Center Live Swatch (splits cleanly when Complementary is ON) */}
+                {showComplement ? (
+                  <g>
+                    <defs>
+                      <clipPath id="wheel-center-left">
+                        <rect x="170" y="145" width="70" height="140" />
+                      </clipPath>
+                      <clipPath id="wheel-center-right">
+                        <rect x="240" y="145" width="70" height="140" />
+                      </clipPath>
+                    </defs>
+                    <circle
+                      cx="240"
+                      cy="215"
+                      r="66"
+                      fill={liveHex}
+                      clipPath="url(#wheel-center-left)"
+                    />
+                    <circle
+                      cx="240"
+                      cy="215"
+                      r="66"
+                      fill={complementHex}
+                      clipPath="url(#wheel-center-right)"
+                    />
+                    <line
+                      x1="240"
+                      y1="149"
+                      x2="240"
+                      y2="281"
+                      stroke="#FFFBF5"
+                      strokeWidth="2"
+                    />
+                    <circle
+                      cx="240"
+                      cy="215"
+                      r="66"
+                      fill="none"
+                      stroke="#FFFBF5"
+                      strokeWidth="3.5"
+                    />
+                    <text
+                      x="208"
+                      y="219"
+                      textAnchor="middle"
+                      fill={getReadableText(liveHex)}
+                      fontSize="11.5"
+                      fontWeight="700"
+                    >
+                      {activeHue.short}
+                    </text>
+                    <text
+                      x="272"
+                      y="219"
+                      textAnchor="middle"
+                      fill={getReadableText(complementHue.index >= 0 ? complementHex : liveHex)}
+                      fontSize="11.5"
+                      fontWeight="700"
+                    >
+                      {complementHue.short}
+                    </text>
+                  </g>
+                ) : (
+                  <>
+                    <circle
+                      cx="240"
+                      cy="215"
+                      r="66"
+                      fill={liveHex}
+                      stroke="#FFFBF5"
+                      strokeWidth="3.5"
+                    />
+                    <text
+                      x="240"
+                      y="211"
+                      textAnchor="middle"
+                      fill={getReadableText(liveHex)}
+                      fontSize="15"
+                      fontWeight="700"
+                    >
+                      {activeHue.name}
+                    </text>
+                    <text
+                      x="240"
+                      y="230"
+                      textAnchor="middle"
+                      fill={getReadableText(liveHex)}
+                      fontSize="11"
+                      opacity="0.88"
+                    >
+                      {activeHue.temp}
+                    </text>
+                  </>
+                )}
               </svg>
             </div>
           </div>
@@ -489,21 +910,65 @@ export function ColorWheelDemo({
             }`}
           >
             <div className="space-y-6">
-              {/* Live Color Preview */}
-              <div
-                className="rounded-2xl p-6 flex flex-col justify-end min-h-[136px] border border-black/10 shadow-sm transition-colors"
-                style={{ backgroundColor: liveHex, color: getReadableText(liveHex) }}
-              >
-                <div className="text-[11px] font-semibold uppercase tracking-[0.2em] opacity-80">
-                  {activeHue.temp} Hue
+              {/* Live Color Preview (automatically shows Opposite Pair when Complementary is ON) */}
+              {showComplement ? (
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-2 rounded-2xl overflow-hidden border border-black/10 shadow-sm min-h-[124px]">
+                    <div
+                      className="p-4 flex flex-col justify-end transition-colors"
+                      style={{ backgroundColor: liveHex, color: getReadableText(liveHex) }}
+                    >
+                      <div className="text-[10px] font-semibold uppercase tracking-[0.18em] opacity-80">
+                        Selected ({activeHue.temp})
+                      </div>
+                      <div className="text-2xl font-semibold display-text leading-tight mt-0.5">
+                        {activeHue.name}
+                      </div>
+                    </div>
+                    <div
+                      className="p-4 flex flex-col justify-end transition-colors border-l border-white/25"
+                      style={{
+                        backgroundColor: complementHex,
+                        color: getReadableText(complementHex),
+                      }}
+                    >
+                      <div className="text-[10px] font-semibold uppercase tracking-[0.18em] opacity-80">
+                        Opposite ({complementHue.temp})
+                      </div>
+                      <div className="text-2xl font-semibold display-text leading-tight mt-0.5">
+                        {complementHue.name}
+                      </div>
+                    </div>
+                  </div>
+                  <p
+                    className={`text-[11px] leading-relaxed rounded-xl px-3.5 py-2.5 border ${
+                      isDarkStage
+                        ? 'bg-white/[0.04] border-white/10 text-white/75'
+                        : 'bg-[#FFFBF5] border-foreground/10 text-foreground/75'
+                    }`}
+                  >
+                    <strong className={isDarkStage ? 'text-[#7AE7DC]' : 'text-[#006D77]'}>
+                      How Complements Work:
+                    </strong>{' '}
+                    {activeHue.complementTip}
+                  </p>
                 </div>
-                <div className="text-3xl font-semibold display-text leading-tight mt-0.5">
-                  {activeHue.name}
+              ) : (
+                <div
+                  className="rounded-2xl p-6 flex flex-col justify-end min-h-[136px] border border-black/10 shadow-sm transition-colors"
+                  style={{ backgroundColor: liveHex, color: getReadableText(liveHex) }}
+                >
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.2em] opacity-80">
+                    {activeHue.temp} Hue
+                  </div>
+                  <div className="text-3xl font-semibold display-text leading-tight mt-0.5">
+                    {activeHue.name}
+                  </div>
+                  <div className="text-xs opacity-85 mt-1">
+                    {describeValueLabel(valueLevel)} · {describeChromaLabel(chromaLevel)}
+                  </div>
                 </div>
-                <div className="text-xs opacity-85 mt-1">
-                  {describeValueLabel(valueLevel)} · {describeChromaLabel(chromaLevel)}
-                </div>
-              </div>
+              )}
 
               {/* Slider 1: Value (Dark ↔ Light) */}
               <div className="space-y-2">
@@ -599,6 +1064,7 @@ export function ColorWheelDemo({
                   setSelectedHueIdx(0);
                   setValueLevel(52);
                   setChromaLevel(78);
+                  setShowComplement(false);
                 }}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors disabled:opacity-40 ${
                   isDarkStage
@@ -615,7 +1081,304 @@ export function ColorWheelDemo({
       )}
 
       {/* ====================================================================
-          TAB 2: STREAMLINED 12-SEASON WHEEL
+          TAB 2: UNDERTONE VS. OVERTONE VISUALIZER
+          ==================================================================== */}
+      {wheelTab === 'undertone' && (
+        <div className="grid lg:grid-cols-12 gap-5 items-stretch">
+          {/* Left 7 cols: Visual Layer Stack (Undertone + Overtone = What You See) */}
+          <div
+            className={`lg:col-span-7 rounded-2xl p-6 flex flex-col justify-between gap-5 ${
+              isDarkStage
+                ? 'bg-[#28272B] border border-white/10 text-[#FFFBF5]'
+                : 'bg-[#231C20] text-[#FFFBF5] border border-foreground/10 shadow-sm'
+            }`}
+          >
+            <div>
+              <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#FFB84D] block">
+                Undertone vs. Overtone
+              </span>
+              <p className="text-xs text-white/70 mt-1">
+                Your <strong>undertone</strong> sits permanently beneath the surface and sets your
+                season; your <strong>overtone</strong> is the surface depth or cast you see first.
+              </p>
+            </div>
+
+            {/* 3-Step Visual Layer Diagram */}
+            <div className="space-y-3 my-auto">
+              {/* Layer 1: Undertone (Base) */}
+              <div className="rounded-2xl bg-white/[0.06] border border-white/12 p-4 flex items-center gap-4">
+                <div
+                  className="w-16 h-16 rounded-xl shrink-0 border border-white/25 shadow-inner transition-colors"
+                  style={{ backgroundColor: activeUndertone.baseHex }}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#FFB84D]">
+                      Base Layer · Undertone (Permanent)
+                    </span>
+                    <span className="text-[11px] font-semibold text-white/90">
+                      {activeUndertone.label}
+                    </span>
+                  </div>
+                  <div className="text-sm font-semibold text-[#FFFBF5] mt-0.5">
+                    {activeUndertone.short}
+                  </div>
+                  <p className="text-[11px] text-white/65 mt-0.5">{activeUndertone.harmonyNote}</p>
+                </div>
+              </div>
+
+              <div className="text-center text-xs font-semibold text-white/45" aria-hidden="true">
+                + layered beneath
+              </div>
+
+              {/* Layer 2: Overtone (Surface) */}
+              <div className="rounded-2xl bg-white/[0.06] border border-white/12 p-4 flex items-center gap-4">
+                <div
+                  className="w-16 h-16 rounded-xl shrink-0 border border-white/25 shadow-inner transition-colors"
+                  style={{ backgroundColor: overtoneDisplayHex }}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#7DD3FC]">
+                      Surface Layer · Overtone (Shifts With Sun / Flushing)
+                    </span>
+                    <span className="text-[11px] font-semibold text-white/90">
+                      {activeDepth.label} · {activeCast.label}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-white/70 mt-1 leading-relaxed">
+                    {activeCast.note}
+                  </p>
+                </div>
+              </div>
+
+              <div className="text-center text-xs font-semibold text-white/45" aria-hidden="true">
+                = what you see in the mirror
+              </div>
+
+              {/* Combined Skin Appearance + Live Warm vs Cool Drape Test Bar */}
+              <div className="rounded-2xl overflow-hidden border border-white/15 shadow-md">
+                <div
+                  className="px-5 py-5 flex items-center justify-between gap-4 transition-colors"
+                  style={{
+                    backgroundColor: combinedSkinHex,
+                    color: getReadableText(combinedSkinHex),
+                  }}
+                >
+                  <div>
+                    <div className="text-[10px] font-semibold uppercase tracking-[0.18em] opacity-80">
+                      Visible Surface Complexion
+                    </div>
+                    <div className="text-xl font-semibold display-text leading-tight mt-0.5">
+                      {activeDepth.label} {activeCast.id !== 'even' ? `with ${activeCast.label}` : 'Skin'}
+                    </div>
+                  </div>
+                  <span
+                    className="px-3 py-1 rounded-full text-[11px] font-semibold shrink-0"
+                    style={{
+                      backgroundColor:
+                        getReadableText(combinedSkinHex) === '#2E1A1F'
+                          ? 'rgba(46,26,31,0.12)'
+                          : 'rgba(255,255,255,0.2)',
+                    }}
+                  >
+                    True Undertone: {activeUndertone.label}
+                  </span>
+                </div>
+
+                {/* Live Warm vs. Cool Drape Strip directly touching the combined tone */}
+                <div className="grid grid-cols-2 text-center text-[11px] font-semibold">
+                  <div
+                    className="py-2.5 px-3 flex items-center justify-center gap-2"
+                    style={{ backgroundColor: '#EA6B4F', color: '#FFFBF5' }}
+                  >
+                    <span>Warm Coral &amp; Gold</span>
+                    {undertoneId === 'warm' && (
+                      <span className="px-1.5 py-0.5 rounded bg-black/25 text-[9px] uppercase tracking-wider">
+                        Harmonizes
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    className="py-2.5 px-3 flex items-center justify-center gap-2"
+                    style={{ backgroundColor: '#B54E7B', color: '#FFFBF5' }}
+                  >
+                    <span>Cool Berry &amp; Silver</span>
+                    {undertoneId === 'cool' && (
+                      <span className="px-1.5 py-0.5 rounded bg-black/25 text-[9px] uppercase tracking-wider">
+                        Harmonizes
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Right 5 cols: Simple Controls + 3 Real-Life Myth-Buster Demos */}
+          <div
+            className={`lg:col-span-5 rounded-2xl p-6 flex flex-col justify-between gap-5 ${
+              isDarkStage
+                ? 'bg-[#28272B] border border-white/10 text-[#FFFBF5]'
+                : 'bg-white border border-foreground/10 text-foreground'
+            }`}
+          >
+            <div className="space-y-5">
+              {/* Control 1: Undertone */}
+              <div>
+                <div className="text-xs font-semibold uppercase tracking-[0.16em] mb-1">
+                  1 · Undertone (Beneath)
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {UNDERTONE_OPTIONS.map((u) => {
+                    const active = undertoneId === u.id;
+                    return (
+                      <button
+                        key={u.id}
+                        type="button"
+                        onClick={() => {
+                          setUndertoneId(u.id);
+                          setActiveExampleId(null);
+                        }}
+                        className={`rounded-xl border px-3 py-2.5 text-left transition-all ${
+                          active
+                            ? 'border-[#8B1538] bg-[#8B1538] text-white shadow-xs'
+                            : isDarkStage
+                              ? 'border-white/12 bg-white/5 text-white/80 hover:border-white/30'
+                              : 'border-foreground/12 bg-[#FFFBF5] text-foreground/85 hover:border-[#8B1538]'
+                        }`}
+                      >
+                        <span
+                          className="block w-full h-3 rounded-md mb-1.5 border border-black/10"
+                          style={{ backgroundColor: u.baseHex }}
+                        />
+                        <span className="text-xs font-semibold block">{u.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Control 2: Overtone Depth */}
+              <div>
+                <div className="text-xs font-semibold uppercase tracking-[0.16em] mb-1.5">
+                  2 · Overtone Depth (Surface)
+                </div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {OVERTONE_DEPTHS.map((d) => {
+                    const active = overtoneDepthId === d.id;
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => {
+                          setOvertoneDepthId(d.id);
+                          setActiveExampleId(null);
+                        }}
+                        className={`rounded-xl border p-1.5 text-center transition-all ${
+                          active
+                            ? 'border-[#2E1A1F] ring-2 ring-[#8B1538]/35'
+                            : isDarkStage
+                              ? 'border-white/12 hover:border-white/35'
+                              : 'border-foreground/12 hover:border-foreground/35'
+                        }`}
+                      >
+                        <span
+                          className="block h-6 w-full rounded-lg border border-black/10"
+                          style={{ backgroundColor: d.hex }}
+                        />
+                        <span className="text-[10px] font-medium block mt-1">{d.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Control 3: Surface Cast */}
+              <div>
+                <div className="text-xs font-semibold uppercase tracking-[0.16em] mb-1.5">
+                  3 · Surface Cast (Optional)
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {SURFACE_CASTS.map((c) => {
+                    const active = surfaceCastId === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          setSurfaceCastId(c.id);
+                          setActiveExampleId(null);
+                        }}
+                        className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-medium transition-all ${
+                          active
+                            ? 'border-[#006D77] bg-[#006D77]/12 text-[#006D77] font-semibold'
+                            : isDarkStage
+                              ? 'border-white/12 bg-white/5 text-white/80 hover:border-white/30'
+                              : 'border-foreground/12 bg-[#FFFBF5] text-foreground/80 hover:border-foreground/30'
+                        }`}
+                      >
+                        <span
+                          className="w-3.5 h-3.5 rounded-full shrink-0 border border-black/15"
+                          style={{ backgroundColor: c.swatchHex }}
+                        />
+                        <span className="truncate">{c.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* 3 Classic Real-Life Examples */}
+            <div className="pt-4 border-t border-current/10 space-y-2.5">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#C83E4D]">
+                Common Misconceptions (Click to Demo)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {UNDERTONE_EXAMPLES.map((ex) => {
+                  const active = activeExampleId === ex.id;
+                  return (
+                    <button
+                      key={ex.id}
+                      type="button"
+                      onClick={() => {
+                        setUndertoneId(ex.undertone);
+                        setOvertoneDepthId(ex.depth);
+                        setSurfaceCastId(ex.cast);
+                        setActiveExampleId(ex.id);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
+                        active
+                          ? 'border-[#8B1538] bg-[#8B1538] text-white'
+                          : isDarkStage
+                            ? 'border-white/15 bg-white/5 text-white/75 hover:text-white'
+                            : 'border-foreground/12 bg-[#FFFBF5] text-foreground/80 hover:border-[#8B1538]'
+                      }`}
+                    >
+                      {ex.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {activeExample && (
+                <p
+                  className={`text-xs leading-relaxed rounded-xl px-3.5 py-2.5 border ${
+                    isDarkStage
+                      ? 'bg-white/[0.04] border-white/10 text-white/80'
+                      : 'bg-[#FFFBF5] border-foreground/10 text-foreground/80'
+                  }`}
+                >
+                  {activeExample.insight}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ====================================================================
+          TAB 3: STREAMLINED 12-SEASON WHEEL
           ==================================================================== */}
       {wheelTab === 'seasons' && (
         <div className="grid lg:grid-cols-12 gap-5 items-stretch">
