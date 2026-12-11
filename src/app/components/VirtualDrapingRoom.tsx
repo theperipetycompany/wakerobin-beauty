@@ -365,6 +365,23 @@ interface DrapeFrameProps {
   onTogglePowerFive?: () => void;
 }
 
+function getCrispPortraitStyle(
+  zoom: number,
+  offsetX: number,
+  offsetY: number,
+): React.CSSProperties {
+  const sizePct = zoom * 100;
+  return {
+    position: 'absolute',
+    width: `${sizePct}%`,
+    height: `${sizePct}%`,
+    maxWidth: 'none',
+    maxHeight: 'none',
+    left: `${50 - sizePct / 2 + offsetX}%`,
+    top: `${50 - sizePct / 2 + offsetY}%`,
+  };
+}
+
 function DrapeFrame({
   photoUrl,
   drape,
@@ -380,6 +397,7 @@ function DrapeFrame({
   const fillStyle: React.CSSProperties = drape.metallicGradient
     ? { background: drape.metallicGradient }
     : { backgroundColor: drape.hex };
+  const portraitStyle = getCrispPortraitStyle(zoom, offsetX, offsetY);
 
   return (
     <div className="relative rounded-2xl overflow-hidden ring-1 ring-white/15 shadow-lg select-none">
@@ -394,11 +412,8 @@ function DrapeFrame({
                 src={photoUrl}
                 alt="Client portrait for color demo"
                 draggable={false}
-                className="w-full h-full object-cover"
-                style={{
-                  transform: `translate(${offsetX}%, ${offsetY}%) scale(${zoom})`,
-                  transformOrigin: 'center center',
-                }}
+                className="object-cover"
+                style={portraitStyle}
               />
             </div>
           </div>
@@ -408,11 +423,8 @@ function DrapeFrame({
               src={photoUrl}
               alt="Client portrait for color demo"
               draggable={false}
-              className="w-full h-full object-cover"
-              style={{
-                transform: `translate(${offsetX}%, ${offsetY}%) scale(${zoom})`,
-                transformOrigin: 'center center',
-              }}
+              className="object-cover"
+              style={portraitStyle}
             />
 
             <svg
@@ -470,10 +482,10 @@ function DrapeFrame({
             type="button"
             onClick={onTogglePowerFive}
             title={isInPowerFive ? 'Remove from Power 5' : 'Save to Power 5'}
-            className={`absolute top-3 right-3 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-medium backdrop-blur-sm transition-all ${
+            className={`absolute top-3 right-3 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-medium transition-colors ${
               isInPowerFive
                 ? 'bg-[#8B1538] text-white shadow-md'
-                : 'bg-[#1F1A1D]/75 text-white/90 hover:bg-[#8B1538]'
+                : 'bg-[#1F1A1D]/85 text-white/95 hover:bg-[#8B1538]'
             }`}
           >
             <Heart
@@ -538,6 +550,7 @@ function FullPaletteDrapeFrame({
       : subset === 'neutrals'
         ? `Neutrals Only · ${bars.length} bars`
         : `Full Palette · ${bars.length} colors`;
+  const portraitStyle = getCrispPortraitStyle(zoom, offsetX, offsetY);
 
   return (
     <div className="relative rounded-2xl overflow-hidden ring-1 ring-white/15 shadow-lg select-none">
@@ -564,11 +577,8 @@ function FullPaletteDrapeFrame({
                   src={photoUrl}
                   alt={`Client portrait framed by ${season.name} full palette`}
                   draggable={false}
-                  className="w-full h-full object-cover"
-                  style={{
-                    transform: `translate(${offsetX}%, ${offsetY}%) scale(${zoom})`,
-                    transformOrigin: 'center center',
-                  }}
+                  className="object-cover"
+                  style={portraitStyle}
                 />
               </div>
             </div>
@@ -579,11 +589,8 @@ function FullPaletteDrapeFrame({
               src={photoUrl}
               alt={`Client portrait draped with ${season.name} full palette`}
               draggable={false}
-              className="w-full h-full object-cover"
-              style={{
-                transform: `translate(${offsetX}%, ${offsetY}%) scale(${zoom})`,
-                transformOrigin: 'center center',
-              }}
+              className="object-cover"
+              style={portraitStyle}
             />
 
             <svg
@@ -637,7 +644,7 @@ function FullPaletteDrapeFrame({
         )}
 
         {isAssigned && (
-          <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#2E1A1F]/85 text-[#FFB84D] text-[10px] font-semibold uppercase tracking-wider backdrop-blur-xs">
+          <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#2E1A1F]/92 text-[#FFB84D] text-[10px] font-semibold uppercase tracking-wider">
             <Check aria-hidden="true" className="w-3 h-3" />
             Assigned Type
           </span>
@@ -1721,7 +1728,7 @@ export function VirtualDrapingRoom({
                         className="w-full h-full object-cover object-top rounded-xl shadow-sm"
                       />
                       {isSelected && (
-                        <span className="absolute top-4 left-4 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#2E1A1F]/85 text-[#FFB84D] text-[10px] font-semibold uppercase tracking-wider backdrop-blur-xs">
+                        <span className="absolute top-4 left-4 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#2E1A1F]/92 text-[#FFB84D] text-[10px] font-semibold uppercase tracking-wider">
                           <Check aria-hidden="true" className="w-3 h-3" />
                           Selected
                         </span>
