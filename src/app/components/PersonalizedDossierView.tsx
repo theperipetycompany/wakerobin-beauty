@@ -136,15 +136,15 @@ export function PersonalizedDossier({
       {/* Quick-Jump Section Bar (Thumb-friendly navigation for clients shopping on mobile; hidden in print) */}
       <nav
         aria-label="Jump to Color Profile section"
-        className="bg-[#FFFBF5] border-b border-foreground/10 px-4 sm:px-14 py-2.5 overflow-x-auto print:hidden"
+        className="bg-[#FFFBF5] border-b border-foreground/10 px-4 sm:px-14 py-2.5 overflow-x-auto no-scrollbar print:hidden"
       >
-        <div className="flex items-center gap-1.5 min-w-max">
+        <div className="flex items-center sm:justify-start gap-1.5 min-w-max">
           {[
-            { id: 'dossier-dna', label: '01 · Color DNA' },
-            { id: 'dossier-power5', label: '02 · Power 5' },
-            { id: 'dossier-palette', label: '03 · 24 Palette' },
-            { id: 'dossier-makeup', label: '04 · Makeup' },
-            { id: 'dossier-styling', label: '05 · Styling' },
+            { id: 'dossier-dna', label: 'Color DNA' },
+            { id: 'dossier-power5', label: 'Power 5' },
+            { id: 'dossier-palette', label: '24 Palette' },
+            { id: 'dossier-makeup', label: 'Makeup' },
+            { id: 'dossier-styling', label: 'Styling' },
           ].map((item) => (
             <button
               key={item.id}
@@ -728,7 +728,7 @@ export function PhoneSwatchCardPreview({ data }: { data: PersonalizedSheetData }
                     className="h-14 rounded-lg shadow-xs border border-black/5"
                     style={{ backgroundColor: c.hex }}
                   />
-                  <div className="text-[9px] text-foreground/85 mt-1 leading-tight text-center break-words">
+                  <div className="text-[8.5px] sm:text-[9px] tracking-tight text-foreground/85 mt-1 leading-tight text-center truncate">
                     {c.shortName || c.name}
                   </div>
                 </div>

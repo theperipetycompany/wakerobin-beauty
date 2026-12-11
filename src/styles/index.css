@@ -94,6 +94,14 @@ select.appearance-none::-ms-expand {
   color: #ffffff;
 }
 
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* Preserve exact colors & clean 4-page editorial Letter booklet pagination when exporting to PDF */
 @media print {
   * {
