@@ -37,6 +37,11 @@ const PhotoUploadRequestPage = lazy(() =>
     default: m.PhotoUploadRequestPage,
   })),
 );
+const ClientColorProfilePage = lazy(() =>
+  import('@/app/components/ClientColorProfilePage').then((m) => ({
+    default: m.ClientColorProfilePage,
+  })),
+);
 
 function updateMetaTag(selector: string, attr: 'content' | 'href', value: string) {
   const el = document.querySelector(selector);
@@ -132,6 +137,11 @@ export default function App() {
       upsertJsonLd(null);
       return;
     }
+    if (route.page === 'profile') {
+      document.title = 'Personal Color Profile — Wakerobin Beauty';
+      upsertJsonLd(null);
+      return;
+    }
 
     const seo =
       route.page === 'types'
@@ -157,15 +167,16 @@ export default function App() {
   }, [confirmedSessionId, photoUploadToken, route]);
 
   const isStudio = route.page === 'studio';
+  const isPrivatePortal = isStudio || route.page === 'profile';
 
   return (
     <MotionConfig reducedMotion="user">
       <div
         data-studio={isStudio ? 'true' : undefined}
-        className="relative min-h-screen overflow-x-clip"
+        className="relative min-h-screen overflow-x-clip print:overflow-visible print:min-h-0"
       >
-        {!isStudio && <CustomCursor />}
-        {!isStudio && <Navigation route={route} navigate={handleNavigate} />}
+        {!isPrivatePortal && <CustomCursor />}
+        {!isPrivatePortal && <Navigation route={route} navigate={handleNavigate} />}
 
         <main className="relative">
           {confirmedSessionId ? (
@@ -204,12 +215,16 @@ export default function App() {
                 )}
 
                 {route.page === 'studio' && <SheetBuilder navigate={handleNavigate} />}
+
+                {route.page === 'profile' && (
+                  <ClientColorProfilePage token={route.token} navigate={handleNavigate} />
+                )}
               </Suspense>
             </>
           )}
         </main>
 
-        {!isStudio && <Footer navigate={handleNavigate} />}
+        {!isPrivatePortal && <Footer navigate={handleNavigate} />}
       </div>
     </MotionConfig>
   );

@@ -17,6 +17,7 @@ import type {
 const LOCAL_AVAILABILITY_KEY = 'wakerobin:availability:v1';
 const LOCAL_BOOKINGS_KEY = 'wakerobin:bookings:v1';
 const LOCAL_MANUAL_CLIENTS_KEY = 'wakerobin:manual-clients:v1';
+const LOCAL_PUBLISHED_PROFILES_KEY = 'wakerobin:published-profiles:v1';
 const LOCAL_IDB_NAME = 'wakerobin-studio-local';
 const LOCAL_IDB_STORE = 'manualClients';
 
@@ -960,4 +961,223 @@ export async function deleteAdminManualClient(
 
   await removeLocalManualClient(clientId);
   return { mode: 'preview' };
+}
+
+// ============================================================================
+// PERSISTENT CLIENT COLOR PROFILE SHARE LINKS (/profile?id=<token>)
+// ============================================================================
+
+export interface PublishedClientProfileResponse {
+  token: string;
+  publishedAt: string;
+  updatedAt: string;
+  sheet: PersonalizedSheetData;
+  coverPhotoUrl: string | null;
+}
+
+export interface PublishClientProfileInput {
+  existingToken?: string;
+  sheet: PersonalizedSheetData;
+  /** Selected cover photo slot, or null if Chiara chose "No Photo" */
+  coverSlot: ClientPhotoSlot | null;
+}
+
+export interface PublishClientProfileResult {
+  token: string;
+  url: string;
+  publishedAt: string;
+  updatedAt: string;
+  updated: boolean;
+  mode: 'live' | 'preview';
+}
+
+function readLocalPublishedProfiles(): Record<string, PublishedClientProfileResponse> {
+  try {
+    const raw = localStorage.getItem(LOCAL_PUBLISHED_PROFILES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalPublishedProfiles(map: Record<string, PublishedClientProfileResponse>) {
+  try {
+    localStorage.setItem(LOCAL_PUBLISHED_PROFILES_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore quota errors in preview mode
+  }
+}
+
+export async function publishClientProfile(
+  input: PublishClientProfileInput,
+  studioPasscode: string,
+): Promise<PublishClientProfileResult> {
+  const { existingToken, sheet, coverSlot } = input;
+
+  if (BOOKING_API_BASE) {
+    // Determine cover photo source cleanly
+    if (coverSlot?.file && !coverSlot.r2Key) {
+      const formData = new FormData();
+      const prepared = await prepareManualPhotoForUpload(coverSlot.file);
+      formData.append('cover_photo', prepared, prepared.name);
+      formData.append(
+        'payload',
+        JSON.stringify({
+          existingToken,
+          sheet,
+          coverSource: { kind: 'upload' },
+        }),
+      );
+
+      const res = await fetch(`${BOOKING_API_BASE}/api/admin/profiles/publish`, {
+        method: 'POST',
+        headers: { 'X-Studio-Passcode': studioPasscode },
+        body: formData,
+      });
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errData.error || 'Could not publish client profile link');
+      }
+      const data = (await res.json()) as Omit<PublishClientProfileResult, 'mode'>;
+      return { ...data, mode: 'live' };
+    }
+
+    let coverSource:
+      | { kind: 'none' }
+      | { kind: 'keep' }
+      | { kind: 'static'; url: string }
+      | { kind: 'r2'; key: string };
+
+    if (!coverSlot) {
+      coverSource = { kind: 'none' };
+    } else if (coverSlot.r2Key) {
+      coverSource = { kind: 'r2', key: coverSlot.r2Key };
+    } else if (coverSlot.staticUrl || coverSlot.url.startsWith('/')) {
+      coverSource = { kind: 'static', url: coverSlot.staticUrl || coverSlot.url };
+    } else if (existingToken) {
+      coverSource = { kind: 'keep' };
+    } else {
+      coverSource = { kind: 'none' };
+    }
+
+    const res = await fetch(`${BOOKING_API_BASE}/api/admin/profiles/publish`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Studio-Passcode': studioPasscode,
+      },
+      body: JSON.stringify({
+        existingToken,
+        sheet,
+        coverSource,
+      }),
+    });
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'Could not publish client profile link');
+    }
+    const data = (await res.json()) as Omit<PublishClientProfileResult, 'mode'>;
+    return { ...data, mode: 'live' };
+  }
+
+  // Local preview mode fallback
+  const existingMap = readLocalPublishedProfiles();
+  const prev = existingToken ? existingMap[existingToken] : undefined;
+  const slugName = (sheet.clientName || 'client')
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)[0]
+    ?.replace(/[^a-z0-9]/g, '');
+  const token =
+    prev?.token ||
+    `${slugName || 'profile'}-${Math.random().toString(16).slice(2, 14).padEnd(12, '0')}`;
+  const nowIso = new Date().toISOString();
+  let coverPhotoUrl: string | null = null;
+  if (coverSlot?.file) {
+    coverPhotoUrl = (await createMediumPreviewDataUrl(coverSlot.file)) ?? null;
+  } else if (coverSlot?.staticUrl || coverSlot?.url.startsWith('/')) {
+    coverPhotoUrl = coverSlot.staticUrl || coverSlot.url;
+  } else if (coverSlot?.url.startsWith('data:')) {
+    coverPhotoUrl = coverSlot.url;
+  } else if (coverSlot && prev?.coverPhotoUrl) {
+    coverPhotoUrl = prev.coverPhotoUrl;
+  }
+
+  const record: PublishedClientProfileResponse = {
+    token,
+    publishedAt: prev?.publishedAt ?? nowIso,
+    updatedAt: nowIso,
+    sheet: {
+      ...sheet,
+      clientNotes: undefined,
+      bookingId: undefined,
+      publishedToken: token,
+      publishedAt: prev?.publishedAt ?? nowIso,
+      updatedAt: nowIso,
+    },
+    coverPhotoUrl,
+  };
+  existingMap[token] = record;
+  writeLocalPublishedProfiles(existingMap);
+
+  return {
+    token,
+    url: `${window.location.origin}/profile?id=${encodeURIComponent(token)}`,
+    publishedAt: record.publishedAt,
+    updatedAt: record.updatedAt,
+    updated: Boolean(prev),
+    mode: 'preview',
+  };
+}
+
+export async function revokePublishedClientProfile(
+  token: string,
+  studioPasscode: string,
+): Promise<{ mode: 'live' | 'preview' }> {
+  if (BOOKING_API_BASE) {
+    const res = await fetch(
+      `${BOOKING_API_BASE}/api/admin/profiles/${encodeURIComponent(token)}`,
+      {
+        method: 'DELETE',
+        headers: { 'X-Studio-Passcode': studioPasscode },
+      },
+    );
+    if (!res.ok && res.status !== 404) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'Could not unpublish client link');
+    }
+    return { mode: 'live' };
+  }
+
+  const map = readLocalPublishedProfiles();
+  delete map[token];
+  writeLocalPublishedProfiles(map);
+  return { mode: 'preview' };
+}
+
+export async function fetchPublishedClientProfile(
+  token: string,
+): Promise<PublishedClientProfileResponse> {
+  if (!token.trim()) {
+    throw new Error('Missing Color Profile link token.');
+  }
+  if (BOOKING_API_BASE) {
+    const res = await fetch(`${BOOKING_API_BASE}/api/profiles/${encodeURIComponent(token)}`);
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(
+        errData.error || 'This Personal Color Profile link is unavailable or was removed.',
+      );
+    }
+    return (await res.json()) as PublishedClientProfileResponse;
+  }
+
+  const map = readLocalPublishedProfiles();
+  const found = map[token];
+  if (!found) {
+    throw new Error('This Personal Color Profile link is unavailable or was removed.');
+  }
+  return found;
 }

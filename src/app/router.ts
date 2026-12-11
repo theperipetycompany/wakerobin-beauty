@@ -6,9 +6,10 @@ export type Route =
   | { page: 'type-detail'; slug: string }
   | { page: 'sample-sheet' }
   | { page: 'studio' }
-  | { page: 'upload-photos' };
+  | { page: 'upload-photos' }
+  | { page: 'profile'; token: string };
 
-export function parseRoute(pathname: string): Route {
+export function parseRoute(pathname: string, search = ''): Route {
   const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean === '/types') {
     return { page: 'types' };
@@ -22,6 +23,15 @@ export function parseRoute(pathname: string): Route {
   if (clean === '/upload-photos') {
     return { page: 'upload-photos' };
   }
+  if (clean === '/profile') {
+    const params = new URLSearchParams(search);
+    const token = (params.get('id') || params.get('token') || '').trim();
+    return { page: 'profile', token };
+  }
+  if (clean.startsWith('/profile/')) {
+    const token = decodeURIComponent(clean.slice('/profile/'.length)).trim();
+    return { page: 'profile', token };
+  }
   if (clean.startsWith('/types/')) {
     const slug = clean.slice('/types/'.length).toLowerCase();
     if (slug) {
@@ -32,25 +42,32 @@ export function parseRoute(pathname: string): Route {
 }
 
 export function useRouter() {
-  const [pathname, setPathname] = useState<string>(() => window.location.pathname);
+  const [locationState, setLocationState] = useState<{ pathname: string; search: string }>(() => ({
+    pathname: window.location.pathname,
+    search: window.location.search,
+  }));
 
   useEffect(() => {
     const onPopState = () => {
-      setPathname(window.location.pathname);
+      setLocationState({ pathname: window.location.pathname, search: window.location.search });
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
   const navigate = useCallback((to: string) => {
-    const [rawPath, hashPart] = to.split('#');
+    const [rawUrl, hashPart] = to.split('#');
+    const [rawPath, rawSearch] = (rawUrl || '/').split('?');
     const targetPath = rawPath || '/';
+    const targetSearch = rawSearch ? `?${rawSearch}` : '';
     const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
     const normalizedTarget = targetPath.replace(/\/+$/, '') || '/';
+    const currentSearch = window.location.search;
 
-    if (normalizedTarget !== currentPath) {
-      window.history.pushState(null, '', hashPart ? `${normalizedTarget}#${hashPart}` : normalizedTarget);
-      setPathname(normalizedTarget);
+    if (normalizedTarget !== currentPath || targetSearch !== currentSearch) {
+      const nextUrl = `${normalizedTarget}${targetSearch}${hashPart ? `#${hashPart}` : ''}`;
+      window.history.pushState(null, '', nextUrl);
+      setLocationState({ pathname: normalizedTarget, search: targetSearch });
 
       if (hashPart) {
         requestAnimationFrame(() => {
@@ -62,7 +79,7 @@ export function useRouter() {
         window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
       }
     } else if (hashPart) {
-      window.history.replaceState(null, '', `${normalizedTarget}#${hashPart}`);
+      window.history.replaceState(null, '', `${normalizedTarget}${targetSearch}#${hashPart}`);
       document.getElementById(hashPart)?.scrollIntoView({ behavior: 'smooth' });
     } else {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -70,8 +87,8 @@ export function useRouter() {
   }, []);
 
   return {
-    pathname,
-    route: parseRoute(pathname),
+    pathname: locationState.pathname,
+    route: parseRoute(locationState.pathname, locationState.search),
     navigate,
   };
 }

@@ -33,6 +33,16 @@ interface ManualClientRecord {
   photos: ManualClientPhotoMeta[];
 }
 
+interface PublishedProfileRecord {
+  token: string;
+  publishedAt: string;
+  updatedAt: string;
+  sheet: Record<string, unknown>;
+  coverPhotoKey?: string;
+  coverPhotoContentType?: string;
+  coverPhotoStaticUrl?: string;
+}
+
 interface BookingPhotoRequestSummary {
   token: string;
   requestedAt: string;
@@ -110,7 +120,9 @@ type RuntimeEnv = Env & WorkerSecrets;
 const AVAILABILITY_KEY = 'studio:availability:v1';
 const BOOKINGS_INDEX_KEY = 'studio:bookings:index:v1';
 const MANUAL_CLIENTS_INDEX_KEY = 'studio:manual-clients:index:v1';
+const PUBLISHED_PROFILES_INDEX_KEY = 'studio:published-profiles:index:v1';
 const MAX_MANUAL_CLIENTS = 200;
+const MAX_PUBLISHED_PROFILES = 1000;
 const MAX_MANUAL_PHOTOS = 3;
 const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
 const SLOT_HOLD_SECONDS = 20 * 60; // 20-minute Stripe checkout reservation hold
@@ -506,6 +518,332 @@ async function handleDeleteManualClient(
   );
 
   return jsonResponse({ ok: true, id: clientId }, request, env);
+}
+
+// ============================================================================
+// PERSISTENT CLIENT COLOR PROFILES (/profile?id=<token>)
+// Token-gated unlisted links with independent R2 cover snapshots & noindex headers
+// ============================================================================
+
+function isValidProfileToken(token: string): boolean {
+  return /^[a-z0-9-]{12,80}$/.test(token);
+}
+
+function generateProfileToken(clientName: string): string {
+  const firstWord = clientName
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)[0]
+    ?.replace(/[^a-z0-9]/g, '')
+    .slice(0, 18);
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return firstWord ? `${firstWord}-${hex}` : `profile-${hex}`;
+}
+
+function sanitizePublishedSheet(raw: Record<string, unknown>): Record<string, unknown> {
+  const cleaned: Record<string, unknown> = { ...raw };
+  // Never leak private analyst intake notes or internal booking references to client-facing profile
+  delete cleaned.clientNotes;
+  delete cleaned.bookingId;
+  delete cleaned.naturalHairStatus;
+  delete cleaned.naturalHairDetail;
+  return cleaned;
+}
+
+type CoverSourcePayload =
+  | { kind: 'none' }
+  | { kind: 'keep' }
+  | { kind: 'static'; url: string }
+  | { kind: 'r2'; key: string }
+  | { kind: 'upload' };
+
+async function handlePublishProfile(request: Request, env: RuntimeEnv): Promise<Response> {
+  let existingToken = '';
+  let sheetData: Record<string, unknown> | null = null;
+  let coverSource: CoverSourcePayload = { kind: 'none' };
+  let uploadedCoverFile: File | null = null;
+
+  const contentTypeHeader = request.headers.get('Content-Type') ?? '';
+  if (contentTypeHeader.includes('multipart/form-data')) {
+    try {
+      const formData = await request.formData();
+      const parsed = JSON.parse(String(formData.get('payload') ?? '')) as {
+        existingToken?: string;
+        sheet?: Record<string, unknown>;
+        coverSource?: CoverSourcePayload;
+      };
+      existingToken = typeof parsed.existingToken === 'string' ? parsed.existingToken.trim() : '';
+      sheetData = parsed.sheet && typeof parsed.sheet === 'object' ? parsed.sheet : null;
+      coverSource = parsed.coverSource ?? { kind: 'none' };
+      const fileEntry = formData.get('cover_photo');
+      if (fileEntry instanceof File && fileEntry.size > 0) {
+        uploadedCoverFile = fileEntry;
+      }
+    } catch {
+      return jsonResponse({ error: 'Invalid publish payload.' }, request, env, 400);
+    }
+  } else {
+    try {
+      const parsed = (await request.json()) as {
+        existingToken?: string;
+        sheet?: Record<string, unknown>;
+        coverSource?: CoverSourcePayload;
+      };
+      existingToken = typeof parsed.existingToken === 'string' ? parsed.existingToken.trim() : '';
+      sheetData = parsed.sheet && typeof parsed.sheet === 'object' ? parsed.sheet : null;
+      coverSource = parsed.coverSource ?? { kind: 'none' };
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON publish payload.' }, request, env, 400);
+    }
+  }
+
+  if (!sheetData) {
+    return jsonResponse({ error: 'Missing Color Profile data.' }, request, env, 400);
+  }
+
+  const seasonSlug = typeof sheetData.seasonSlug === 'string' ? sheetData.seasonSlug.trim() : '';
+  if (!seasonSlug) {
+    return jsonResponse(
+      { error: 'Assign a Color Type before publishing a shareable client link.' },
+      request,
+      env,
+      400,
+    );
+  }
+
+  const existingRecord =
+    existingToken && isValidProfileToken(existingToken)
+      ? await env.BOOKING_KV.get<PublishedProfileRecord>(`published-profile:${existingToken}`, 'json')
+      : null;
+
+  const clientName = typeof sheetData.clientName === 'string' ? sheetData.clientName : '';
+  const token = existingRecord ? existingRecord.token : generateProfileToken(clientName);
+  const oldCoverKey = existingRecord?.coverPhotoKey;
+
+  let nextCoverKey: string | undefined;
+  let nextCoverContentType: string | undefined;
+  let nextCoverStaticUrl: string | undefined;
+
+  if (coverSource.kind === 'keep' && existingRecord) {
+    nextCoverKey = existingRecord.coverPhotoKey;
+    nextCoverContentType = existingRecord.coverPhotoContentType;
+    nextCoverStaticUrl = existingRecord.coverPhotoStaticUrl;
+  } else if (
+    coverSource.kind === 'static' &&
+    typeof coverSource.url === 'string' &&
+    coverSource.url.startsWith('/') &&
+    !coverSource.url.includes('..')
+  ) {
+    nextCoverStaticUrl = coverSource.url.slice(0, 200);
+  } else if (coverSource.kind === 'r2' && typeof coverSource.key === 'string') {
+    const srcKey = coverSource.key.trim();
+    const allowedSrc =
+      (srcKey.startsWith('bookings/') || srcKey.startsWith('manual/')) &&
+      !srcKey.includes('..') &&
+      !srcKey.includes('\\');
+    if (allowedSrc) {
+      const srcObj = await env.HEADSHOTS_BUCKET.get(srcKey);
+      if (srcObj) {
+        const mime = srcObj.httpMetadata?.contentType ?? 'image/jpeg';
+        const ext = (srcKey.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const destKey = `published/${token}/cover-${crypto.randomUUID()}.${ext || 'jpg'}`;
+        await env.HEADSHOTS_BUCKET.put(destKey, srcObj.body, {
+          httpMetadata: { contentType: mime },
+          customMetadata: { profileToken: token },
+        });
+        nextCoverKey = destKey;
+        nextCoverContentType = mime;
+      }
+    }
+  } else if (coverSource.kind === 'upload' && uploadedCoverFile) {
+    if (uploadedCoverFile.size > MAX_PHOTO_BYTES) {
+      return jsonResponse({ error: 'Cover photo exceeds 15 MB limit.' }, request, env, 400);
+    }
+    const mime = uploadedCoverFile.type || 'image/jpeg';
+    if (!mime.startsWith('image/')) {
+      return jsonResponse({ error: 'Cover photo must be an image file.' }, request, env, 400);
+    }
+    const safeExt = (uploadedCoverFile.name.split('.').pop() || 'jpg')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '');
+    const destKey = `published/${token}/cover-${crypto.randomUUID()}.${safeExt || 'jpg'}`;
+    await env.HEADSHOTS_BUCKET.put(destKey, uploadedCoverFile.stream(), {
+      httpMetadata: { contentType: mime },
+      customMetadata: { profileToken: token },
+    });
+    nextCoverKey = destKey;
+    nextCoverContentType = mime;
+  }
+
+  const nowIso = new Date().toISOString();
+  const sanitized = sanitizePublishedSheet(sheetData);
+  const record: PublishedProfileRecord = {
+    token,
+    publishedAt: existingRecord?.publishedAt ?? nowIso,
+    updatedAt: nowIso,
+    sheet: {
+      ...sanitized,
+      publishedToken: token,
+      publishedAt: existingRecord?.publishedAt ?? nowIso,
+      updatedAt: nowIso,
+    },
+    coverPhotoKey: nextCoverKey,
+    coverPhotoContentType: nextCoverContentType,
+    coverPhotoStaticUrl: nextCoverStaticUrl,
+  };
+
+  await env.BOOKING_KV.put(`published-profile:${token}`, JSON.stringify(record));
+
+  const existingIds =
+    (await env.BOOKING_KV.get<string[]>(PUBLISHED_PROFILES_INDEX_KEY, 'json')) ?? [];
+  const nextIds = [token, ...existingIds.filter((t) => t !== token)].slice(
+    0,
+    MAX_PUBLISHED_PROFILES,
+  );
+  await env.BOOKING_KV.put(PUBLISHED_PROFILES_INDEX_KEY, JSON.stringify(nextIds));
+
+  // Clean up superseded cover photo in R2 if replaced or removed
+  if (oldCoverKey && oldCoverKey !== nextCoverKey && oldCoverKey.startsWith(`published/${token}/`)) {
+    await env.HEADSHOTS_BUCKET.delete(oldCoverKey).catch(() => undefined);
+  }
+
+  const profileUrl = `${env.ALLOWED_ORIGIN}/profile?id=${encodeURIComponent(token)}`;
+  console.log(
+    JSON.stringify({
+      message: existingRecord ? 'published_profile_updated' : 'published_profile_created',
+      token,
+      seasonSlug,
+      hasCover: Boolean(nextCoverKey || nextCoverStaticUrl),
+    }),
+  );
+
+  return jsonResponse(
+    {
+      ok: true,
+      token,
+      url: profileUrl,
+      publishedAt: record.publishedAt,
+      updatedAt: record.updatedAt,
+      updated: Boolean(existingRecord),
+    },
+    request,
+    env,
+  );
+}
+
+async function handleDeletePublishedProfile(
+  request: Request,
+  env: RuntimeEnv,
+  token: string,
+): Promise<Response> {
+  if (!isValidProfileToken(token)) {
+    return jsonResponse({ error: 'Invalid profile token.' }, request, env, 400);
+  }
+
+  const existing = await env.BOOKING_KV.get<PublishedProfileRecord>(
+    `published-profile:${token}`,
+    'json',
+  );
+  if (!existing) {
+    return jsonResponse({ error: 'Published profile not found.' }, request, env, 404);
+  }
+
+  if (existing.coverPhotoKey && existing.coverPhotoKey.startsWith(`published/${token}/`)) {
+    await env.HEADSHOTS_BUCKET.delete(existing.coverPhotoKey).catch(() => undefined);
+  }
+  await env.BOOKING_KV.delete(`published-profile:${token}`);
+
+  const existingIds =
+    (await env.BOOKING_KV.get<string[]>(PUBLISHED_PROFILES_INDEX_KEY, 'json')) ?? [];
+  await env.BOOKING_KV.put(
+    PUBLISHED_PROFILES_INDEX_KEY,
+    JSON.stringify(existingIds.filter((t) => t !== token)),
+  );
+
+  console.log(JSON.stringify({ message: 'published_profile_revoked', token }));
+  return jsonResponse({ ok: true, token }, request, env);
+}
+
+async function handleGetPublishedProfile(
+  request: Request,
+  env: RuntimeEnv,
+  token: string,
+): Promise<Response> {
+  if (!isValidProfileToken(token)) {
+    return jsonResponse({ error: 'Invalid Color Profile link.' }, request, env, 404);
+  }
+
+  const record = await env.BOOKING_KV.get<PublishedProfileRecord>(
+    `published-profile:${token}`,
+    'json',
+  );
+  if (!record) {
+    return jsonResponse(
+      { error: 'This Personal Color Profile link is unavailable or was removed.' },
+      request,
+      env,
+      404,
+    );
+  }
+
+  const apiOrigin = new URL(request.url).origin;
+  const coverPhotoUrl = record.coverPhotoKey
+    ? `${apiOrigin}/api/profiles/${encodeURIComponent(token)}/cover?v=${encodeURIComponent(record.updatedAt)}`
+    : record.coverPhotoStaticUrl ?? null;
+
+  return new Response(
+    JSON.stringify({
+      token: record.token,
+      publishedAt: record.publishedAt,
+      updatedAt: record.updatedAt,
+      sheet: record.sheet,
+      coverPhotoUrl,
+    }),
+    {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Robots-Tag': 'noindex, nofollow',
+        'Cache-Control': 'private, max-age=60',
+        ...getCorsHeaders(request, env),
+      },
+    },
+  );
+}
+
+async function handleGetPublishedProfileCover(
+  request: Request,
+  env: RuntimeEnv,
+  token: string,
+): Promise<Response> {
+  if (!isValidProfileToken(token)) {
+    return new Response('Not found', { status: 404 });
+  }
+
+  const record = await env.BOOKING_KV.get<PublishedProfileRecord>(
+    `published-profile:${token}`,
+    'json',
+  );
+  if (!record?.coverPhotoKey || !record.coverPhotoKey.startsWith(`published/${token}/`)) {
+    return new Response('Not found', { status: 404 });
+  }
+
+  const obj = await env.HEADSHOTS_BUCKET.get(record.coverPhotoKey);
+  if (!obj) {
+    return new Response('Not found', { status: 404 });
+  }
+
+  return new Response(obj.body, {
+    status: 200,
+    headers: {
+      'Content-Type': obj.httpMetadata?.contentType ?? record.coverPhotoContentType ?? 'image/jpeg',
+      'X-Robots-Tag': 'noindex, nofollow',
+      'Cache-Control': 'private, max-age=3600',
+      ...getCorsHeaders(request, env),
+    },
+  });
 }
 
 function slotLockKey(date: string, time: string): string {
@@ -2812,6 +3150,17 @@ export default {
         return await handleUploadRequestedPhotos(request, env);
       }
 
+      // Public token-gated Persistent Client Color Profile endpoints (noindex, unguessable token)
+      if (request.method === 'GET' && pathname.startsWith('/api/profiles/')) {
+        const rest = pathname.slice('/api/profiles/'.length);
+        if (rest.endsWith('/cover')) {
+          const token = decodeURIComponent(rest.slice(0, -'/cover'.length)).trim();
+          return await handleGetPublishedProfileCover(request, env, token);
+        }
+        const token = decodeURIComponent(rest).trim();
+        return await handleGetPublishedProfile(request, env, token);
+      }
+
       // Authenticated Private Studio endpoints
       if (pathname.startsWith('/api/admin/')) {
         const authed = await isAuthorizedStudio(request, env);
@@ -2849,6 +3198,18 @@ export default {
             pathname.slice('/api/admin/manual-clients/'.length),
           ).trim();
           return await handleDeleteManualClient(request, env, clientId);
+        }
+
+        // Publish / Update / Revoke Persistent Client Color Profile Links
+        if (request.method === 'POST' && pathname === '/api/admin/profiles/publish') {
+          return await handlePublishProfile(request, env);
+        }
+
+        if (request.method === 'DELETE' && pathname.startsWith('/api/admin/profiles/')) {
+          const token = decodeURIComponent(
+            pathname.slice('/api/admin/profiles/'.length),
+          ).trim();
+          return await handleDeletePublishedProfile(request, env, token);
         }
 
         // Request better/replacement daylight headshots from a client via a private upload link

@@ -413,7 +413,7 @@ async function main() {
     await writeRouteFile(`types/${type.slug}.html`, html);
   }
 
-  // 5. Private /studio entry (direct HTTP 200 on GitHub Pages without 404.html redirect; strictly noindex, excluded from sitemap)
+  // 5. Private /studio & unlisted /profile entries (direct HTTP 200 on GitHub Pages without 404.html redirect; strictly noindex, excluded from sitemap)
   const studioHtml = templateHtml
     .replace(
       /<title>[\s\S]*?<\/title>/i,
@@ -421,6 +421,14 @@ async function main() {
     )
     .replace(/<link\s+rel="canonical"[^>]*\/>\s*/i, '');
   await writeRouteFile('studio.html', studioHtml);
+
+  const profileHtml = templateHtml
+    .replace(
+      /<title>[\s\S]*?<\/title>/i,
+      '<title>Personal Color Profile — Wakerobin Beauty</title>\n    <meta name="robots" content="noindex, nofollow" />',
+    )
+    .replace(/<link\s+rel="canonical"[^>]*\/>\s*/i, '');
+  await writeRouteFile('profile.html', profileHtml);
 
   // 6. Generate dist/sitemap.xml (15 indexable URLs + 37 image entries)
   const sitemapXml = buildSitemapXml({ SITE_ORIGIN, DEFAULT_OG_IMAGE, COLOR_TYPES });

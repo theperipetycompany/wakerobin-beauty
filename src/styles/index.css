@@ -94,7 +94,7 @@ select.appearance-none::-ms-expand {
   color: #ffffff;
 }
 
-/* Preserve exact swatch & header colors when exporting Dossier to PDF via Print */
+/* Preserve exact colors & clean 4-page editorial Letter booklet pagination when exporting to PDF */
 @media print {
   * {
     -webkit-print-color-adjust: exact !important;
@@ -103,6 +103,33 @@ select.appearance-none::-ms-expand {
   }
 
   @page {
-    margin: 0.45in;
+    size: letter portrait;
+    margin: 0.35in 0.4in;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  .dossier-printable {
+    overflow: visible !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    background: #ffffff !important;
+  }
+
+  .print-page-break {
+    break-before: page;
+    page-break-before: always;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }

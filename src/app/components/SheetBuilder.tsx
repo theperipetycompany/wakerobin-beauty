@@ -5,16 +5,20 @@ import {
   Check,
   ChevronDown,
   Compass,
+  Copy,
   Download,
+  ExternalLink,
   FileJson,
   FileText,
   Leaf,
+  Link2,
   Lock,
   LogOut,
   Palette,
   Pipette,
   Plus,
   Printer,
+  RefreshCw,
   RotateCcw,
   Save,
   SlidersHorizontal,
@@ -66,6 +70,8 @@ import {
   deleteAdminManualClient,
   fetchAdminManualClients,
   fetchAdminManualPhotoBlobUrl,
+  publishClientProfile,
+  revokePublishedClientProfile,
   saveAdminManualClient,
 } from '@/app/utils/bookingApi';
 import { downloadPhoneSwatchCardPng } from '@/app/utils/exportPhoneCard';
@@ -143,6 +149,10 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   const [savingClient, setSavingClient] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [confirmDeleteActive, setConfirmDeleteActive] = useState(false);
+  const [publishingLink, setPublishingLink] = useState(false);
+  const [revokingLink, setRevokingLink] = useState(false);
+  const [confirmRevokeLink, setConfirmRevokeLink] = useState(false);
+  const [showShareBanner, setShowShareBanner] = useState(false);
   const [manualPhotoUrls, setManualPhotoUrls] = useState<Record<string, string>>({});
   const [sheet, setSheet] = useState<PersonalizedSheetData>(() => createUntypedSheet(''));
 
@@ -172,6 +182,9 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   const isManualWorkspace = !sheet.bookingId && !isSamplePreview;
   const isSavedManualClient = manualClients.some((c) => c.id === sheet.id);
   const isSavedDraft = drafts.some((d) => d.id === sheet.id);
+  const publishedProfileUrl = sheet.publishedToken
+    ? `${window.location.origin}/profile?id=${encodeURIComponent(sheet.publishedToken)}`
+    : null;
 
   const season = sheet.seasonSlug ? getColorTypeBySlug(sheet.seasonSlug) ?? null : null;
   const sisterSeason = season ? getColorTypeBySlug(season.sisterSeason.slug) ?? null : null;
@@ -287,6 +300,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
 
   const persistManualClient = async (opts?: {
     silentToast?: boolean;
+    syncActive?: boolean;
     targetSheet?: PersonalizedSheetData;
     targetPhotos?: ClientPhotoSlot[];
     targetCoverIdx?: number | null;
@@ -351,7 +365,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
       }
 
       setManualClients((prev) => [saved, ...prev.filter((c) => c.id !== saved.id)]);
-      if (!opts?.targetSheet) {
+      if (!opts?.targetSheet || opts.syncActive) {
         setSheet(saved.sheet);
         setClientPhotos(reconciledPhotos);
         setCoverPhotoIndex(saved.coverPhotoIndex);
@@ -428,6 +442,105 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
     await persistManualClient();
   };
 
+  const handlePublishOrUpdateShareLink = async () => {
+    if (!season) {
+      showToast('Assign a Color Type first to publish a client link');
+      return;
+    }
+
+    setPublishingLink(true);
+    try {
+      const coverSlot =
+        coverPhotoIndex !== null ? clientPhotos[coverPhotoIndex] ?? null : null;
+      const res = await publishClientProfile(
+        {
+          existingToken: sheet.publishedToken,
+          sheet: { ...sheet, coverPhotoIndex },
+          coverSlot,
+        },
+        activePasscode,
+      );
+
+      const nextSheet: PersonalizedSheetData = {
+        ...sheet,
+        coverPhotoIndex,
+        publishedToken: res.token,
+        publishedAt: res.publishedAt,
+        updatedAt: res.updatedAt,
+      };
+      setSheet(nextSheet);
+      setShowShareBanner(true);
+      setConfirmRevokeLink(false);
+
+      // Persist the live link token back onto the client's saved record automatically
+      if (nextSheet.bookingId) {
+        const exists = drafts.some((d) => d.id === nextSheet.id);
+        persistDrafts(
+          exists
+            ? drafts.map((d) => (d.id === nextSheet.id ? nextSheet : d))
+            : [nextSheet, ...drafts],
+        );
+        setHasUnsavedChanges(false);
+      } else if (!nextSheet.id.startsWith('sample-')) {
+        await persistManualClient({
+          silentToast: true,
+          syncActive: true,
+          targetSheet: nextSheet,
+          targetPhotos: clientPhotos,
+          targetCoverIdx: coverPhotoIndex,
+        });
+      }
+
+      void navigator.clipboard?.writeText(res.url).catch(() => undefined);
+      showToast(
+        res.updated
+          ? 'Updated client link & copied URL to clipboard'
+          : 'Published private client link & copied URL',
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not publish client link');
+    } finally {
+      setPublishingLink(false);
+    }
+  };
+
+  const handleRevokeShareLink = async () => {
+    if (!sheet.publishedToken) return;
+    setRevokingLink(true);
+    try {
+      await revokePublishedClientProfile(sheet.publishedToken, activePasscode);
+      const nextSheet: PersonalizedSheetData = {
+        ...sheet,
+        publishedToken: undefined,
+        publishedAt: undefined,
+        updatedAt: new Date().toISOString(),
+      };
+      setSheet(nextSheet);
+      setConfirmRevokeLink(false);
+      setShowShareBanner(false);
+
+      if (nextSheet.bookingId) {
+        const exists = drafts.some((d) => d.id === nextSheet.id);
+        if (exists) {
+          persistDrafts(drafts.map((d) => (d.id === nextSheet.id ? nextSheet : d)));
+        }
+      } else if (isSavedManualClient) {
+        await persistManualClient({
+          silentToast: true,
+          syncActive: true,
+          targetSheet: nextSheet,
+          targetPhotos: clientPhotos,
+          targetCoverIdx: coverPhotoIndex,
+        });
+      }
+      showToast('Unpublished client link — URL is no longer active');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not unpublish link');
+    } finally {
+      setRevokingLink(false);
+    }
+  };
+
   const handleCreateManualClientFromForm = async (input: CreateManualClientFormInput) => {
     await maybeAutoSaveActiveClient();
 
@@ -491,6 +604,8 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
     setCoverPhotoIndex(saved.coverPhotoIndex);
     setHasUnsavedChanges(false);
     setConfirmDeleteActive(false);
+    setConfirmRevokeLink(false);
+    setShowShareBanner(false);
     setTab('drape');
     showToast(
       `Saved "${saved.sheet.clientName}" (${hydratedSlots.length} ${hydratedSlots.length === 1 ? 'photo' : 'photos'}) — ready to analyze`,
@@ -549,6 +664,8 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
     setCoverPhotoIndex(client.coverPhotoIndex);
     setHasUnsavedChanges(false);
     setConfirmDeleteActive(false);
+    setConfirmRevokeLink(false);
+    setShowShareBanner(false);
     setTab(targetTab);
 
     const openName = client.sheet.clientName?.trim() || 'Untitled Client';
@@ -599,6 +716,8 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
     setCoverPhotoIndex(0);
     setHasUnsavedChanges(false);
     setConfirmDeleteActive(false);
+    setConfirmRevokeLink(false);
+    setShowShareBanner(false);
     setTab('drape');
     showToast(
       autoSavedName
@@ -1111,10 +1230,49 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
 
               <button
                 type="button"
+                disabled={publishingLink || !season}
+                title={
+                  !season
+                    ? 'Assign a Color Type first'
+                    : publishedProfileUrl
+                      ? 'View, copy, or update client’s live Color Profile link'
+                      : 'Publish a permanent private web link for this client'
+                }
+                onClick={() => {
+                  if (publishedProfileUrl) {
+                    setShowShareBanner((v) => !v);
+                  } else {
+                    void handlePublishOrUpdateShareLink();
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold tracking-wider uppercase transition-all disabled:opacity-45 disabled:cursor-not-allowed ${
+                  publishedProfileUrl
+                    ? 'bg-[#006D77] text-white hover:bg-[#005860] shadow-sm'
+                    : 'bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] text-white hover:brightness-110 shadow-sm'
+                }`}
+              >
+                <Link2 aria-hidden="true" className="w-3.5 h-3.5" />
+                {publishingLink
+                  ? 'Publishing…'
+                  : publishedProfileUrl
+                    ? 'Client Link'
+                    : 'Share Link'}
+                {publishedProfileUrl && (
+                  <span
+                    aria-hidden="true"
+                    className={`w-2 h-2 rounded-full ${
+                      hasUnsavedChanges ? 'bg-[#FFB84D]' : 'bg-[#6EE7B7]'
+                    }`}
+                  />
+                )}
+              </button>
+
+              <button
+                type="button"
                 disabled={!season}
-                title={season ? 'Save printable PDF' : 'Assign a Color Type first'}
+                title={season ? 'Save printable PDF booklet' : 'Assign a Color Type first'}
                 onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] text-white text-xs font-semibold tracking-wider uppercase hover:brightness-110 shadow-sm disabled:opacity-45 disabled:cursor-not-allowed"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-foreground/20 bg-white text-foreground text-xs font-semibold tracking-wider uppercase hover:border-[#8B1538] hover:text-[#8B1538] transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <Printer aria-hidden="true" className="w-3.5 h-3.5" />
                 Save PDF
@@ -1145,6 +1303,99 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
               </button>
             </div>
           </div>
+
+          {/* Live Shareable Client Link Panel (when client profile is published & toggled open) */}
+          {publishedProfileUrl && showShareBanner && (
+            <div className="rounded-xl border border-[#006D77]/25 bg-[#F2F9F9] px-4 py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#006D77]">
+                    <span className="w-2 h-2 rounded-full bg-[#10B981]" />
+                    Persistent Client Link Live
+                  </span>
+                  {hasUnsavedChanges && (
+                    <span className="px-2 py-0.5 rounded-full bg-[#B45309]/12 text-[#B45309] text-[10px] font-semibold">
+                      Edited since last publish — click Update Link
+                    </span>
+                  )}
+                </div>
+                <div className="text-xs font-mono text-foreground/80 truncate">
+                  {publishedProfileUrl}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(publishedProfileUrl).then(() => {
+                      showToast('Copied client Color Profile link');
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2E1A1F] text-[#FFFBF5] text-[11px] font-semibold uppercase tracking-wider hover:bg-[#42252C]"
+                >
+                  <Copy aria-hidden="true" className="w-3 h-3" />
+                  Copy Link
+                </button>
+
+                <a
+                  href={publishedProfileUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-foreground/15 bg-white text-[11px] font-medium text-foreground/80 hover:border-[#006D77] hover:text-[#006D77]"
+                >
+                  Open
+                  <ExternalLink aria-hidden="true" className="w-3 h-3" />
+                </a>
+
+                <button
+                  type="button"
+                  disabled={publishingLink}
+                  onClick={() => void handlePublishOrUpdateShareLink()}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold uppercase tracking-wider transition-colors disabled:opacity-55 ${
+                    hasUnsavedChanges
+                      ? 'bg-[#B45309] text-white hover:bg-[#92400E]'
+                      : 'border border-[#006D77]/35 bg-white text-[#006D77] hover:bg-[#006D77] hover:text-white'
+                  }`}
+                >
+                  <RefreshCw
+                    aria-hidden="true"
+                    className={`w-3 h-3 ${publishingLink ? 'animate-spin' : ''}`}
+                  />
+                  {publishingLink ? 'Updating…' : 'Update Link'}
+                </button>
+
+                {confirmRevokeLink ? (
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={revokingLink}
+                      onClick={() => setConfirmRevokeLink(false)}
+                      className="px-2 py-1 rounded-lg border border-foreground/15 bg-white text-[11px] text-foreground/70"
+                    >
+                      Keep
+                    </button>
+                    <button
+                      type="button"
+                      disabled={revokingLink}
+                      onClick={() => void handleRevokeShareLink()}
+                      className="px-2.5 py-1 rounded-lg bg-[#C83E4D] text-white text-[11px] font-semibold hover:bg-[#A82E3C]"
+                    >
+                      {revokingLink ? 'Removing…' : 'Confirm Unpublish'}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRevokeLink(true)}
+                    className="px-2.5 py-1.5 rounded-lg border border-foreground/15 bg-white text-[11px] font-medium text-foreground/65 hover:border-[#C83E4D] hover:text-[#C83E4D]"
+                  >
+                    Unpublish
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Active Client Switcher & Actions Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-foreground/10">

@@ -238,6 +238,10 @@ export interface PersonalizedSheetData {
   seasonSlug: string;
   /** Selected headshot index for the top-right Cover Header (null hides photo) */
   coverPhotoIndex?: number | null;
+  /** Persistent private client share link token (/profile?id=<token>) */
+  publishedToken?: string;
+  /** ISO timestamp when the client share link was first published or last synced */
+  publishedAt?: string;
   naturalHairStatus?: string;
   naturalHairDetail?: string;
   clientNotes?: string;

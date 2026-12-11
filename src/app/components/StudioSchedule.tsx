@@ -12,6 +12,7 @@ import {
   Clock,
   Copy,
   ExternalLink,
+  Link2,
   Mail,
   MessageSquare,
   Phone,
@@ -520,7 +521,7 @@ export function StudioSchedule({
     try {
       const updates: Record<string, string> = {};
       const loaded = await Promise.all(
-        booking.headshots.map(async (photo, idx) => {
+        booking.headshots.map(async (photo, idx): Promise<ClientPhotoSlot | null> => {
           const existingUrl = resolvedThumbnails[photo.key];
           const url = existingUrl || (await fetchAdminPhotoBlobUrl(photo, studioPasscode));
           if (url && !existingUrl) {
@@ -536,7 +537,10 @@ export function StudioSchedule({
             label: meta.label,
             shortLabel: meta.shortLabel,
             url,
-          } satisfies ClientPhotoSlot;
+            r2Key: photo.key,
+            filename: photo.filename,
+            contentType: photo.contentType,
+          };
         }),
       );
       if (Object.keys(updates).length > 0) {
@@ -924,6 +928,24 @@ export function StudioSchedule({
                           </span>
                           {updatedShort && <span>Updated {updatedShort}</span>}
                           {client.sheet.sessionDate && <span>{client.sheet.sessionDate}</span>}
+                          {client.sheet.publishedToken && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const shareUrl = `${window.location.origin}/profile?id=${encodeURIComponent(client.sheet.publishedToken!)}`;
+                                void navigator.clipboard?.writeText(shareUrl).then(() => {
+                                  onToast(
+                                    `Copied client profile link for ${client.sheet.clientName?.trim() || 'client'}`,
+                                  );
+                                });
+                              }}
+                              title="Copy client's live Color Profile link"
+                              className="inline-flex items-center gap-1 text-[#006D77] font-semibold hover:underline underline-offset-2"
+                            >
+                              <Link2 aria-hidden="true" className="w-3 h-3" />
+                              Link Live · Copy
+                            </button>
+                          )}
                         </div>
                       </div>
 
