@@ -516,42 +516,42 @@ export function ColorWheelDemo({
               </div>
 
               {/* Interactive SVG 12-Hue RYB Wheel with 3 Concentric Rings (Tint · Pure · Shade) */}
-              <div className="w-full max-w-[390px] aspect-square mx-auto relative">
+              <div className="w-full max-w-[440px] mx-auto relative">
                 <svg
-                  viewBox="0 0 420 420"
+                  viewBox="0 0 480 430"
                   role="img"
                   aria-label="Interactive 12-hue artist color wheel showing warm and cool hemispheres"
-                  className="w-full h-full select-none"
+                  className="w-full h-auto select-none"
                 >
-                  {/* Warm / Cool ambient labels outside wheel */}
+                  {/* Warm / Cool hemisphere badges placed cleanly in open corners beside the split axis */}
                   {showTempSplit && (
-                    <g>
+                    <g pointerEvents="none">
                       <text
-                        x="388"
-                        y="214"
+                        x="466"
+                        y="34"
                         textAnchor="end"
                         fill="#FFB84D"
-                        fontSize="10"
+                        fontSize="11"
                         fontWeight="700"
-                        letterSpacing="2"
+                        letterSpacing="2.2"
                       >
-                        WARM
+                        WARM SIDE →
                       </text>
                       <text
-                        x="32"
-                        y="214"
+                        x="14"
+                        y="406"
                         textAnchor="start"
                         fill="#7DD3FC"
-                        fontSize="10"
+                        fontSize="11"
                         fontWeight="700"
-                        letterSpacing="2"
+                        letterSpacing="2.2"
                       >
-                        COOL
+                        ← COOL SIDE
                       </text>
                     </g>
                   )}
 
-                  {/* 12 Interactive Hue Wedges (3 rings: Outer=Pure/Current Chroma, Mid=Tint, Inner=Shade) */}
+                  {/* 12 Interactive Hue Wedges (3 rings: Outer=Live, Mid=Tint, Inner=Shade) */}
                   {RYB_HUES.map((hue, idx) => {
                     const startAngle = idx * 30 - 15;
                     const endAngle = startAngle + 30;
@@ -560,9 +560,23 @@ export function ColorWheelDemo({
                     const isHarmony = harmonyIndices.includes(idx);
 
                     const outerFill = hslToHex(hue.hslHue, chromaLevel, valueLevel);
-                    const tintFill = hslToHex(hue.hslHue, Math.max(18, chromaLevel - 6), Math.min(88, valueLevel + 20));
-                    const shadeFill = hslToHex(hue.hslHue, chromaLevel, Math.max(16, valueLevel - 20));
-                    const labelPos = polarToCartesian(210, 210, 174, midAngle);
+                    const tintFill = hslToHex(
+                      hue.hslHue,
+                      Math.max(18, chromaLevel - 6),
+                      Math.min(88, valueLevel + 20),
+                    );
+                    const shadeFill = hslToHex(
+                      hue.hslHue,
+                      chromaLevel,
+                      Math.max(16, valueLevel - 20),
+                    );
+                    const labelPos = polarToCartesian(240, 215, 174, midAngle);
+                    const labelAnchor =
+                      midAngle > 15 && midAngle < 165
+                        ? 'start'
+                        : midAngle > 195 && midAngle < 345
+                          ? 'end'
+                          : 'middle';
 
                     return (
                       <g
@@ -581,7 +595,7 @@ export function ColorWheelDemo({
                       >
                         {/* Outer Live Ring (reflects current Value + Chroma) */}
                         <path
-                          d={describeAnnularWedge(210, 210, 122, 160, startAngle, endAngle)}
+                          d={describeAnnularWedge(240, 215, 118, 154, startAngle, endAngle)}
                           fill={outerFill}
                           stroke={isSelected ? '#FFFFFF' : isHarmony ? '#FFB84D' : '#231C20'}
                           strokeWidth={isSelected ? 3.5 : isHarmony ? 2.5 : 1.5}
@@ -589,7 +603,7 @@ export function ColorWheelDemo({
                         />
                         {/* Middle Tint Ring */}
                         <path
-                          d={describeAnnularWedge(210, 210, 94, 121, startAngle, endAngle)}
+                          d={describeAnnularWedge(240, 215, 92, 117, startAngle, endAngle)}
                           fill={tintFill}
                           stroke="#231C20"
                           strokeWidth="1"
@@ -597,20 +611,26 @@ export function ColorWheelDemo({
                         />
                         {/* Inner Shade Ring */}
                         <path
-                          d={describeAnnularWedge(210, 210, 68, 93, startAngle, endAngle)}
+                          d={describeAnnularWedge(240, 215, 66, 91, startAngle, endAngle)}
                           fill={shadeFill}
                           stroke="#231C20"
                           strokeWidth="1"
                           opacity={harmonyMode !== 'single' && !isHarmony ? 0.38 : 0.96}
                         />
 
-                        {/* Hue Name Label */}
+                        {/* Hue Name Label radiating cleanly outside ring */}
                         <text
                           x={labelPos.x}
-                          y={labelPos.y + 3.5}
-                          textAnchor="middle"
-                          fill={isSelected ? '#FFB84D' : isHarmony ? '#FFFFFF' : 'rgba(255,251,245,0.72)'}
-                          fontSize={isSelected ? '11' : '10'}
+                          y={labelPos.y + 4}
+                          textAnchor={labelAnchor}
+                          fill={
+                            isSelected
+                              ? '#FFB84D'
+                              : isHarmony
+                                ? '#FFFFFF'
+                                : 'rgba(255,251,245,0.78)'
+                          }
+                          fontSize={isSelected ? '11.5' : '10.5'}
                           fontWeight={isSelected ? '700' : '500'}
                         >
                           {hue.short}
@@ -620,31 +640,32 @@ export function ColorWheelDemo({
                   })}
 
                   {/* Warm vs. Cool Divider Axis Line (splits Red-Violet/Red on top & Yellow-Green/Green on bottom) */}
-                  {showTempSplit && (() => {
-                    const p1 = polarToCartesian(210, 210, 168, -15);
-                    const p2 = polarToCartesian(210, 210, 168, 165);
-                    return (
-                      <line
-                        x1={p1.x}
-                        y1={p1.y}
-                        x2={p2.x}
-                        y2={p2.y}
-                        stroke="#FFFBF5"
-                        strokeWidth="1.5"
-                        strokeDasharray="5 5"
-                        opacity="0.7"
-                        pointerEvents="none"
-                      />
-                    );
-                  })()}
+                  {showTempSplit &&
+                    (() => {
+                      const p1 = polarToCartesian(240, 215, 166, -15);
+                      const p2 = polarToCartesian(240, 215, 166, 165);
+                      return (
+                        <line
+                          x1={p1.x}
+                          y1={p1.y}
+                          x2={p2.x}
+                          y2={p2.y}
+                          stroke="#FFFBF5"
+                          strokeWidth="1.5"
+                          strokeDasharray="5 5"
+                          opacity="0.72"
+                          pointerEvents="none"
+                        />
+                      );
+                    })()}
 
                   {/* Harmony Geometric Connector Lines */}
                   {harmonyMode !== 'single' && harmonyIndices.length > 1 && (
                     <g pointerEvents="none">
                       {harmonyIndices.map((hi, i) => {
                         const nextHi = harmonyIndices[(i + 1) % harmonyIndices.length];
-                        const pA = polarToCartesian(210, 210, 141, hi * 30);
-                        const pB = polarToCartesian(210, 210, 141, nextHi * 30);
+                        const pA = polarToCartesian(240, 215, 136, hi * 30);
+                        const pB = polarToCartesian(240, 215, 136, nextHi * 30);
                         return (
                           <line
                             key={`${hi}-${nextHi}`}
@@ -660,7 +681,7 @@ export function ColorWheelDemo({
                         );
                       })}
                       {harmonyIndices.map((hi) => {
-                        const pt = polarToCartesian(210, 210, 141, hi * 30);
+                        const pt = polarToCartesian(240, 215, 136, hi * 30);
                         return (
                           <circle
                             key={`dot-${hi}`}
@@ -678,16 +699,16 @@ export function ColorWheelDemo({
 
                   {/* Center Live Swatch Preview */}
                   <circle
-                    cx="210"
-                    cy="210"
-                    r="56"
+                    cx="240"
+                    cy="215"
+                    r="54"
                     fill={liveHex}
                     stroke="#FFFBF5"
                     strokeWidth="3"
                   />
                   <text
-                    x="210"
-                    y="206"
+                    x="240"
+                    y="211"
                     textAnchor="middle"
                     fill={getReadableText(liveHex)}
                     fontSize="13"
@@ -696,8 +717,8 @@ export function ColorWheelDemo({
                     {activeHue.name}
                   </text>
                   <text
-                    x="210"
-                    y="223"
+                    x="240"
+                    y="228"
                     textAnchor="middle"
                     fill={getReadableText(liveHex)}
                     fontSize="10"
@@ -1046,24 +1067,56 @@ export function ColorWheelDemo({
               )}
             </div>
 
-            <div className="w-full max-w-[460px] aspect-square mx-auto">
+            <div className="w-full max-w-[540px] mx-auto">
               <svg
-                viewBox="0 0 480 480"
+                viewBox="0 0 580 510"
                 role="img"
                 aria-label="Interactive 12-season color flow wheel"
-                className="w-full h-full select-none"
+                className="w-full h-auto select-none"
               >
-                {/* 4 Cardinal Dimension Poles */}
-                <text x="240" y="20" textAnchor="middle" fill="#FFB84D" fontSize="11" fontWeight="700" letterSpacing="2.5">
+                {/* 4 Cardinal Dimension Poles placed cleanly outside the ring in open corridors */}
+                <text
+                  x="290"
+                  y="30"
+                  textAnchor="middle"
+                  fill="#FFB84D"
+                  fontSize="11"
+                  fontWeight="700"
+                  letterSpacing="2.8"
+                >
                   LIGHT
                 </text>
-                <text x="462" y="244" textAnchor="end" fill="#FF8FB3" fontSize="11" fontWeight="700" letterSpacing="2">
+                <text
+                  x="468"
+                  y="259"
+                  textAnchor="start"
+                  fill="#FF8FB3"
+                  fontSize="11"
+                  fontWeight="700"
+                  letterSpacing="2.2"
+                >
                   BRIGHT
                 </text>
-                <text x="240" y="470" textAnchor="middle" fill="#D4A373" fontSize="11" fontWeight="700" letterSpacing="2.5">
+                <text
+                  x="290"
+                  y="494"
+                  textAnchor="middle"
+                  fill="#D4A373"
+                  fontSize="11"
+                  fontWeight="700"
+                  letterSpacing="2.8"
+                >
                   DARK
                 </text>
-                <text x="16" y="244" textAnchor="start" fill="#7DD3FC" fontSize="11" fontWeight="700" letterSpacing="2">
+                <text
+                  x="112"
+                  y="259"
+                  textAnchor="end"
+                  fill="#7DD3FC"
+                  fontSize="11"
+                  fontWeight="700"
+                  letterSpacing="2.2"
+                >
                   SOFT
                 </text>
 
@@ -1085,12 +1138,9 @@ export function ColorWheelDemo({
                     season.previewHexes[4],
                   ];
 
-                  const labelPt = polarToCartesian(240, 240, 204, midAngle);
-                  const shortName = season.name
-                    .replace('Spring', 'Spr')
-                    .replace('Summer', 'Sum')
-                    .replace('Autumn', 'Aut')
-                    .replace('Winter', 'Win');
+                  // Outward hemisphere text anchoring keeps all 12 full names cleanly outside the r=160 ring
+                  const isRightHalf = midAngle < 180;
+                  const labelPt = polarToCartesian(290, 255, 174, midAngle);
 
                   return (
                     <g
@@ -1109,19 +1159,19 @@ export function ColorWheelDemo({
                     >
                       {/* Outer Swatch Band */}
                       <path
-                        d={describeAnnularWedge(240, 240, 146, 184, startAngle + 0.8, endAngle - 0.8)}
+                        d={describeAnnularWedge(290, 255, 130, 160, startAngle + 0.9, endAngle - 0.9)}
                         fill={c0}
                         opacity={isDimmed ? 0.34 : 1}
                       />
                       {/* Middle Swatch Band */}
                       <path
-                        d={describeAnnularWedge(240, 240, 112, 145, startAngle + 0.8, endAngle - 0.8)}
+                        d={describeAnnularWedge(290, 255, 102, 129, startAngle + 0.9, endAngle - 0.9)}
                         fill={c1}
                         opacity={isDimmed ? 0.34 : 1}
                       />
                       {/* Inner Swatch Band */}
                       <path
-                        d={describeAnnularWedge(240, 240, 80, 111, startAngle + 0.8, endAngle - 0.8)}
+                        d={describeAnnularWedge(290, 255, 74, 101, startAngle + 0.9, endAngle - 0.9)}
                         fill={c2}
                         opacity={isDimmed ? 0.34 : 1}
                       />
@@ -1129,7 +1179,7 @@ export function ColorWheelDemo({
                       {/* Highlight Outline for Selected / Client / Sister Season */}
                       {(isInspected || isClientMatch || isSisterHighlight) && (
                         <path
-                          d={describeAnnularWedge(240, 240, 79, 185, startAngle + 0.8, endAngle - 0.8)}
+                          d={describeAnnularWedge(290, 255, 73, 161, startAngle + 0.9, endAngle - 0.9)}
                           fill="none"
                           stroke={
                             isClientMatch ? '#FFB84D' : isInspected ? '#FFFFFF' : '#2EC4B6'
@@ -1139,11 +1189,11 @@ export function ColorWheelDemo({
                         />
                       )}
 
-                      {/* Wedge Label */}
+                      {/* Full Unabbreviated Season Label radiating outward */}
                       <text
                         x={labelPt.x}
-                        y={labelPt.y + 3.5}
-                        textAnchor="middle"
+                        y={labelPt.y + 4}
+                        textAnchor={isRightHalf ? 'start' : 'end'}
                         fill={
                           isClientMatch
                             ? '#FFB84D'
@@ -1151,12 +1201,12 @@ export function ColorWheelDemo({
                               ? '#FFFFFF'
                               : isSisterHighlight
                                 ? '#2EC4B6'
-                                : 'rgba(255,251,245,0.75)'
+                                : 'rgba(255,251,245,0.82)'
                         }
-                        fontSize={isInspected || isClientMatch ? '10.5' : '9.5'}
+                        fontSize={isInspected || isClientMatch ? '11.5' : '10.5'}
                         fontWeight={isInspected || isClientMatch || isSisterHighlight ? '700' : '500'}
                       >
-                        {shortName}
+                        {season.name}
                       </text>
                     </g>
                   );
@@ -1164,9 +1214,9 @@ export function ColorWheelDemo({
 
                 {/* Center Hub */}
                 <circle
-                  cx="240"
-                  cy="240"
-                  r="69"
+                  cx="290"
+                  cy="255"
+                  r="64"
                   fill="#1B1518"
                   stroke="rgba(255,251,245,0.22)"
                   strokeWidth="1.5"
@@ -1174,8 +1224,8 @@ export function ColorWheelDemo({
                 {displayedSeason ? (
                   <g>
                     <text
-                      x="240"
-                      y="224"
+                      x="290"
+                      y="239"
                       textAnchor="middle"
                       fill="#FFB84D"
                       fontSize="9"
@@ -1187,18 +1237,18 @@ export function ColorWheelDemo({
                         : displayedSeason.family.toUpperCase()}
                     </text>
                     <text
-                      x="240"
-                      y="244"
+                      x="290"
+                      y="259"
                       textAnchor="middle"
                       fill="#FFFBF5"
-                      fontSize="14"
+                      fontSize="13.5"
                       fontWeight="700"
                     >
                       {displayedSeason.name}
                     </text>
                     <text
-                      x="240"
-                      y="262"
+                      x="290"
+                      y="276"
                       textAnchor="middle"
                       fill="rgba(255,251,245,0.72)"
                       fontSize="9.5"
@@ -1209,8 +1259,8 @@ export function ColorWheelDemo({
                 ) : (
                   <g>
                     <text
-                      x="240"
-                      y="234"
+                      x="290"
+                      y="249"
                       textAnchor="middle"
                       fill="#FFB84D"
                       fontSize="10"
@@ -1220,8 +1270,8 @@ export function ColorWheelDemo({
                       12 SEASONS
                     </text>
                     <text
-                      x="240"
-                      y="252"
+                      x="290"
+                      y="267"
                       textAnchor="middle"
                       fill="rgba(255,251,245,0.75)"
                       fontSize="10"
