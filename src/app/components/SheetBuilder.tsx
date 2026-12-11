@@ -815,7 +815,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
             >
               {[
                 { id: 'schedule', label: 'Schedule', icon: Calendar },
-                { id: 'wheel', label: 'Color Wheel', icon: Compass },
+                { id: 'wheel', label: 'Color Theory', icon: Compass },
                 { id: 'drape', label: 'Color Demos', icon: Sparkles },
                 { id: 'build', label: 'Build Profile', icon: SlidersHorizontal },
                 { id: 'dossier', label: 'Color Profile', icon: FileText },
