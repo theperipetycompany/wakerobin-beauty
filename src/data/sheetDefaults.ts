@@ -190,6 +190,42 @@ export interface ClientPhotoSlot {
   label: string;
   shortLabel: string;
   url: string;
+  /** Cloudflare R2 key (or local key) once persisted */
+  r2Key?: string;
+  filename?: string;
+  contentType?: string;
+  /** Static public path (e.g. /models/...) that should not be uploaded to R2 */
+  staticUrl?: string;
+  /** Raw File kept in memory until saved/uploaded to R2 */
+  file?: File;
+}
+
+export interface ManualClientPhotoMeta {
+  id: string;
+  key: string;
+  label: string;
+  shortLabel: string;
+  filename: string;
+  contentType: string;
+  staticUrl?: string;
+  /** Only populated in offline local preview mode */
+  previewUrl?: string;
+}
+
+export interface ManualClientRecord {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  sheet: PersonalizedSheetData;
+  coverPhotoIndex: number | null;
+  photos: ManualClientPhotoMeta[];
+}
+
+export function createManualClientId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `mc_${crypto.randomUUID()}`;
+  }
+  return `mc_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
 export interface PersonalizedSheetData {
@@ -200,6 +236,8 @@ export interface PersonalizedSheetData {
   sessionDate: string;
   /** Empty string ('') means client has not yet been typed by Chiara */
   seasonSlug: string;
+  /** Selected headshot index for the top-right Cover Header (null hides photo) */
+  coverPhotoIndex?: number | null;
   naturalHairStatus?: string;
   naturalHairDetail?: string;
   clientNotes?: string;
@@ -691,12 +729,15 @@ export function createUntypedSheet(
     });
 
   return {
-    id: `client-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    id: opts?.bookingId
+      ? `client-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      : createManualClientId(),
     bookingId: opts?.bookingId,
     updatedAt: new Date().toISOString(),
     clientName,
     sessionDate: today,
     seasonSlug: '',
+    coverPhotoIndex: 0,
     naturalHairStatus: opts?.naturalHairStatus,
     naturalHairDetail: opts?.naturalHairDetail,
     clientNotes: opts?.clientNotes,

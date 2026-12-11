@@ -686,6 +686,8 @@ interface VirtualDrapingRoomProps {
   /** Unique ID of the active client session/draft so intake resets cleanly when opening a new client */
   clientSessionKey: string;
   clientName: string;
+  onClientNameChange?: (name: string) => void;
+  isManualClient?: boolean;
   naturalHairStatus?: string;
   naturalHairDetail?: string;
   clientNotes?: string;
@@ -710,6 +712,8 @@ export function VirtualDrapingRoom({
   isActive = true,
   clientSessionKey,
   clientName,
+  onClientNameChange,
+  isManualClient = false,
   naturalHairStatus,
   naturalHairDetail,
   clientNotes,
@@ -952,9 +956,9 @@ export function VirtualDrapingRoom({
           Start an Unbiased Color Analysis
         </h2>
         <p className="text-sm text-foreground/75 max-w-lg mx-auto mb-8 leading-relaxed">
-          Open a booked client from <strong>Schedule</strong> to pull in all 3 daylight headshots
-          and hair-color notes, or upload 1–3 photos directly. Nothing is pre-typed until you assign
-          a season.
+          Open a booked or saved manual client from <strong>Clients &amp; Schedule</strong> to pull
+          in all 3 daylight headshots and hair-color notes, or upload 1–3 photos directly. Nothing
+          is pre-typed until you assign a season.
         </p>
 
         <div className="flex flex-wrap items-center justify-center gap-3">
@@ -964,7 +968,7 @@ export function VirtualDrapingRoom({
             className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white text-xs font-semibold tracking-wider uppercase shadow-lg transition-all"
           >
             <Calendar aria-hidden="true" className="w-4 h-4" />
-            Open Client From Schedule
+            Open Clients &amp; Schedule
           </button>
 
           <label className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl border border-foreground/20 text-foreground text-xs font-semibold tracking-wider uppercase cursor-pointer hover:border-[#8B1538] hover:text-[#8B1538] transition-colors">
@@ -1261,9 +1265,25 @@ export function VirtualDrapingRoom({
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Client Identity + Hair Context */}
           <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-            <div className="text-base sm:text-lg font-semibold text-foreground display-text truncate">
-              {clientName.trim() || 'Active Client Analysis'}
-            </div>
+            {isManualClient && onClientNameChange ? (
+              <div className="inline-flex items-center gap-2 min-w-0">
+                <input
+                  type="text"
+                  aria-label="Manual client name"
+                  value={clientName}
+                  onChange={(e) => onClientNameChange(e.target.value)}
+                  placeholder="Name this manual client…"
+                  className="text-base sm:text-lg font-semibold text-foreground display-text bg-[#FFFBF5] border border-foreground/15 hover:border-[#8B1538]/40 focus:border-[#8B1538] rounded-lg px-2.5 py-0.5 outline-none w-52 sm:w-64 placeholder:text-foreground/40 placeholder:font-normal"
+                />
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#8B1538]/10 text-[#8B1538] text-[10px] font-semibold uppercase tracking-wider shrink-0">
+                  Manual
+                </span>
+              </div>
+            ) : (
+              <div className="text-base sm:text-lg font-semibold text-foreground display-text truncate">
+                {clientName.trim() || 'Active Client Analysis'}
+              </div>
+            )}
             {hairBadge && (
               <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#F5EFE6] border border-foreground/10 text-[11px] font-medium text-foreground/80">
                 {hairBadge}

@@ -7,9 +7,18 @@ import {
   type ReservedSlot,
   type StoredHeadshotMeta,
 } from '@/data/booking';
+import type {
+  ClientPhotoSlot,
+  ManualClientPhotoMeta,
+  ManualClientRecord,
+  PersonalizedSheetData,
+} from '@/data/sheetDefaults';
 
 const LOCAL_AVAILABILITY_KEY = 'wakerobin:availability:v1';
 const LOCAL_BOOKINGS_KEY = 'wakerobin:bookings:v1';
+const LOCAL_MANUAL_CLIENTS_KEY = 'wakerobin:manual-clients:v1';
+const LOCAL_IDB_NAME = 'wakerobin-studio-local';
+const LOCAL_IDB_STORE = 'manualClients';
 
 export const BOOKING_API_BASE = (
   (import.meta.env.VITE_BOOKING_API_URL as string | undefined)?.trim() || ''
@@ -532,4 +541,423 @@ export async function submitRequestedPhotos(
     throw new Error(errData.error || 'Could not upload your photos. Please try again.');
   }
   return (await res.json()) as { ok: true; updatedSlots: number[]; fulfilledAt: string };
+}
+
+// ============================================================================
+// MANUAL CLIENTS (Profiles & Photos Chiara uploads manually and types actively)
+// Cloud-persisted in Cloudflare KV + R2 in live mode; IndexedDB in local preview
+// ============================================================================
+
+async function openLocalManualDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return null;
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(LOCAL_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(LOCAL_IDB_STORE)) {
+          db.createObjectStore(LOCAL_IDB_STORE, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function readLocalManualClients(): Promise<ManualClientRecord[]> {
+  const db = await openLocalManualDb();
+  if (db) {
+    try {
+      const list = await new Promise<ManualClientRecord[]>((resolve, reject) => {
+        const tx = db.transaction(LOCAL_IDB_STORE, 'readonly');
+        const req = tx.objectStore(LOCAL_IDB_STORE).getAll();
+        req.onsuccess = () => resolve((req.result as ManualClientRecord[]) ?? []);
+        req.onerror = () => reject(req.error);
+      });
+      db.close();
+      return list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    } catch {
+      db.close();
+    }
+  }
+  try {
+    const raw = localStorage.getItem(LOCAL_MANUAL_CLIENTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? (parsed as ManualClientRecord[]).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeLocalManualClient(record: ManualClientRecord): Promise<void> {
+  const db = await openLocalManualDb();
+  if (db) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(LOCAL_IDB_STORE, 'readwrite');
+        tx.objectStore(LOCAL_IDB_STORE).put(record);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+      return;
+    } catch {
+      db.close();
+    }
+  }
+  const existing = await readLocalManualClients();
+  const next = [record, ...existing.filter((c) => c.id !== record.id)];
+  try {
+    localStorage.setItem(LOCAL_MANUAL_CLIENTS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota limits
+  }
+}
+
+async function removeLocalManualClient(clientId: string): Promise<void> {
+  const db = await openLocalManualDb();
+  if (db) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(LOCAL_IDB_STORE, 'readwrite');
+        tx.objectStore(LOCAL_IDB_STORE).delete(clientId);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+      return;
+    } catch {
+      db.close();
+    }
+  }
+  const existing = await readLocalManualClients();
+  const next = existing.filter((c) => c.id !== clientId);
+  try {
+    localStorage.setItem(LOCAL_MANUAL_CLIENTS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore
+  }
+}
+
+/** Gently resize very large (>3MB) headshots to max 2048px JPEG so uploads stay fast yet razor-sharp for 8× DNA zoom. */
+async function prepareManualPhotoForUpload(file: File): Promise<File> {
+  if (file.size <= 3 * 1024 * 1024) return file;
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxSide = 2048;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(file);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(
+          (blob) => {
+            if (!blob || blob.size >= file.size) {
+              resolve(file);
+              return;
+            }
+            const baseName = file.name.replace(/\.[^.]+$/, '') || 'headshot';
+            resolve(new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' }));
+          },
+          'image/jpeg',
+          0.9,
+        );
+      } catch {
+        resolve(file);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(file);
+    };
+    img.src = objectUrl;
+  });
+}
+
+async function createMediumPreviewDataUrl(file: File): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxSide = 1200;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(undefined);
+        } else {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', 0.86));
+        }
+      } catch {
+        resolve(undefined);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(undefined);
+    };
+    img.src = objectUrl;
+  });
+}
+
+export async function fetchAdminManualClients(
+  studioPasscode: string,
+): Promise<{ clients: ManualClientRecord[]; mode: 'live' | 'preview' }> {
+  if (BOOKING_API_BASE) {
+    const res = await fetch(`${BOOKING_API_BASE}/api/admin/manual-clients`, {
+      headers: { 'X-Studio-Passcode': studioPasscode },
+    });
+    if (!res.ok) throw new Error('Could not load saved manual clients');
+    const data = (await res.json()) as { clients: ManualClientRecord[] };
+    return { clients: Array.isArray(data.clients) ? data.clients : [], mode: 'live' };
+  }
+
+  return { clients: await readLocalManualClients(), mode: 'preview' };
+}
+
+export async function fetchAdminManualPhotoBlobUrl(
+  photo: ManualClientPhotoMeta,
+  studioPasscode: string,
+): Promise<string | null> {
+  if (photo.staticUrl) return photo.staticUrl;
+  if (photo.previewUrl) return photo.previewUrl;
+  if (!photo.key || !BOOKING_API_BASE) return null;
+
+  const res = await fetch(
+    `${BOOKING_API_BASE}/api/admin/photos/${encodeURIComponent(photo.key)}`,
+    {
+      headers: { 'X-Studio-Passcode': studioPasscode },
+    },
+  );
+  if (!res.ok) return null;
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+}
+
+export interface SaveManualClientInput {
+  id: string;
+  sheet: PersonalizedSheetData;
+  coverPhotoIndex: number | null;
+  photos: ClientPhotoSlot[];
+}
+
+export async function saveAdminManualClient(
+  input: SaveManualClientInput,
+  studioPasscode: string,
+): Promise<{ client: ManualClientRecord; mode: 'live' | 'preview' }> {
+  const safePhotos = input.photos.slice(0, 3);
+
+  if (BOOKING_API_BASE) {
+    const hasNewFiles = safePhotos.some((p) => Boolean(p.file && !p.r2Key));
+
+    if (hasNewFiles) {
+      const formData = new FormData();
+      const photoSlots: Array<{
+        id: string;
+        label: string;
+        shortLabel: string;
+        existingKey?: string;
+        uploadField?: string;
+        filename?: string;
+        contentType?: string;
+        staticUrl?: string;
+      }> = [];
+
+      let uploadIdx = 0;
+      for (const slot of safePhotos) {
+        if (slot.file && !slot.r2Key) {
+          const uploadField = `photo_${uploadIdx++}`;
+          const preparedFile = await prepareManualPhotoForUpload(slot.file);
+          formData.append(uploadField, preparedFile, preparedFile.name);
+          photoSlots.push({
+            id: slot.id,
+            label: slot.label,
+            shortLabel: slot.shortLabel,
+            uploadField,
+            filename: preparedFile.name,
+            contentType: preparedFile.type || 'image/jpeg',
+          });
+        } else if (slot.r2Key) {
+          photoSlots.push({
+            id: slot.id,
+            label: slot.label,
+            shortLabel: slot.shortLabel,
+            existingKey: slot.r2Key,
+            filename: slot.filename,
+            contentType: slot.contentType,
+          });
+        } else if (slot.staticUrl || slot.url.startsWith('/')) {
+          photoSlots.push({
+            id: slot.id,
+            label: slot.label,
+            shortLabel: slot.shortLabel,
+            staticUrl: slot.staticUrl || slot.url,
+            filename: slot.filename,
+            contentType: slot.contentType,
+          });
+        }
+      }
+
+      formData.append(
+        'payload',
+        JSON.stringify({
+          sheet: { ...input.sheet, id: input.id, bookingId: undefined },
+          coverPhotoIndex: input.coverPhotoIndex,
+          photoSlots,
+        }),
+      );
+
+      const res = await fetch(
+        `${BOOKING_API_BASE}/api/admin/manual-clients/${encodeURIComponent(input.id)}`,
+        {
+          method: 'PUT',
+          headers: { 'X-Studio-Passcode': studioPasscode },
+          body: formData,
+        },
+      );
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errData.error || 'Could not save manual client');
+      }
+      const data = (await res.json()) as { client: ManualClientRecord };
+      return { client: data.client, mode: 'live' };
+    }
+
+    // Metadata / profile-only save (no new binary uploads needed)
+    const photoSlots = safePhotos.map((slot) => ({
+      id: slot.id,
+      label: slot.label,
+      shortLabel: slot.shortLabel,
+      existingKey: slot.r2Key,
+      filename: slot.filename,
+      contentType: slot.contentType,
+      staticUrl: slot.staticUrl || (slot.url.startsWith('/') ? slot.url : undefined),
+    }));
+
+    const res = await fetch(
+      `${BOOKING_API_BASE}/api/admin/manual-clients/${encodeURIComponent(input.id)}`,
+      {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Studio-Passcode': studioPasscode,
+        },
+        body: JSON.stringify({
+          sheet: { ...input.sheet, id: input.id, bookingId: undefined },
+          coverPhotoIndex: input.coverPhotoIndex,
+          photoSlots,
+        }),
+      },
+    );
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'Could not save manual client');
+    }
+    const data = (await res.json()) as { client: ManualClientRecord };
+    return { client: data.client, mode: 'live' };
+  }
+
+  // Local preview mode (IndexedDB)
+  const existingList = await readLocalManualClients();
+  const prevRecord = existingList.find((c) => c.id === input.id);
+  const storedPhotos: ManualClientPhotoMeta[] = await Promise.all(
+    safePhotos.map(async (slot, idx) => {
+      if (slot.file) {
+        const previewUrl = await createMediumPreviewDataUrl(slot.file);
+        return {
+          id: slot.id,
+          key: `local-manual-${input.id}-${idx + 1}-${Date.now()}`,
+          label: slot.label,
+          shortLabel: slot.shortLabel,
+          filename: slot.file.name,
+          contentType: slot.file.type || 'image/jpeg',
+          previewUrl,
+        };
+      }
+      if (slot.staticUrl || slot.url.startsWith('/')) {
+        return {
+          id: slot.id,
+          key: '',
+          label: slot.label,
+          shortLabel: slot.shortLabel,
+          filename: slot.filename || `photo-${idx + 1}.webp`,
+          contentType: slot.contentType || 'image/webp',
+          staticUrl: slot.staticUrl || slot.url,
+        };
+      }
+      const prevMeta = prevRecord?.photos.find((p) => p.key === slot.r2Key || p.id === slot.id);
+      return {
+        id: slot.id,
+        key: slot.r2Key || prevMeta?.key || `local-manual-${input.id}-${idx + 1}`,
+        label: slot.label,
+        shortLabel: slot.shortLabel,
+        filename: slot.filename || prevMeta?.filename || `photo-${idx + 1}.jpg`,
+        contentType: slot.contentType || prevMeta?.contentType || 'image/jpeg',
+        previewUrl: prevMeta?.previewUrl || (slot.url.startsWith('data:') ? slot.url : undefined),
+      };
+    }),
+  );
+
+  const nowIso = new Date().toISOString();
+  const record: ManualClientRecord = {
+    id: input.id,
+    createdAt: prevRecord?.createdAt ?? nowIso,
+    updatedAt: nowIso,
+    sheet: {
+      ...input.sheet,
+      id: input.id,
+      bookingId: undefined,
+      updatedAt: nowIso,
+      coverPhotoIndex: input.coverPhotoIndex,
+    },
+    coverPhotoIndex: input.coverPhotoIndex,
+    photos: storedPhotos,
+  };
+  await writeLocalManualClient(record);
+  return { client: record, mode: 'preview' };
+}
+
+export async function deleteAdminManualClient(
+  clientId: string,
+  studioPasscode: string,
+): Promise<{ mode: 'live' | 'preview' }> {
+  if (BOOKING_API_BASE) {
+    const res = await fetch(
+      `${BOOKING_API_BASE}/api/admin/manual-clients/${encodeURIComponent(clientId)}`,
+      {
+        method: 'DELETE',
+        headers: { 'X-Studio-Passcode': studioPasscode },
+      },
+    );
+    if (!res.ok && res.status !== 404) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'Could not delete manual client');
+    }
+    return { mode: 'live' };
+  }
+
+  await removeLocalManualClient(clientId);
+  return { mode: 'preview' };
 }

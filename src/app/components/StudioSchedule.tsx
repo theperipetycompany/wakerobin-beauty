@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
   CalendarClock,
@@ -15,17 +15,23 @@ import {
   Mail,
   MessageSquare,
   Phone,
+  Plus,
   RefreshCw,
   RotateCcw,
   Save,
   Send,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
+  Upload,
   UserCheck,
+  UserPlus,
+  Users,
   Video,
   X,
 } from 'lucide-react';
+import { getColorTypeBySlug } from '@/data/colorTypes';
 import {
   ALL_HOUR_SLOTS,
   CANCELLATION_WINDOW_HOURS,
@@ -42,6 +48,7 @@ import {
   getTimezoneShortLabel,
   type AvailabilityConfig,
   type BookingRecord,
+  type NaturalHairStatus,
   type WeekdayIndex,
 } from '@/data/booking';
 import {
@@ -55,7 +62,7 @@ import {
   saveAdminAvailability,
 } from '@/app/utils/bookingApi';
 
-import type { ClientPhotoSlot } from '@/data/sheetDefaults';
+import type { ClientPhotoSlot, ManualClientRecord } from '@/data/sheetDefaults';
 
 const BOOKING_PHOTO_LABELS: Array<{ label: string; shortLabel: string }> = [
   { label: '1 · Natural Daylight', shortLabel: 'Daylight' },
@@ -73,12 +80,38 @@ function formatHoursRemaining(hoursLeft: number): string {
   return `${Math.max(1, Math.round(hoursLeft))}h left`;
 }
 
+function formatShortUpdated(iso: string): string {
+  try {
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return '';
+    return dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  } catch {
+    return '';
+  }
+}
+
+export interface CreateManualClientFormInput {
+  clientName: string;
+  naturalHairStatus?: NaturalHairStatus;
+  naturalHairDetail?: string;
+  clientNotes?: string;
+  files: File[];
+}
+
 interface StudioScheduleProps {
   studioPasscode: string;
   onToast: (msg: string) => void;
   onLoadBookingIntoStudio: (booking: BookingRecord, photos: ClientPhotoSlot[]) => void;
   initialPhotoRequestBookingId?: string | null;
   onClearInitialPhotoRequest?: () => void;
+  manualClients: ManualClientRecord[];
+  loadingManualClients: boolean;
+  activeClientId: string;
+  manualPhotoUrls: Record<string, string>;
+  onOpenManualClient: (client: ManualClientRecord, targetTab: 'drape' | 'build') => Promise<void> | void;
+  onCreateManualClient: (input: CreateManualClientFormInput) => Promise<void>;
+  onDeleteManualClient: (clientId: string) => Promise<void>;
+  onRefreshManualClients: () => Promise<void>;
 }
 
 export function StudioSchedule({
@@ -87,6 +120,14 @@ export function StudioSchedule({
   onLoadBookingIntoStudio,
   initialPhotoRequestBookingId,
   onClearInitialPhotoRequest,
+  manualClients,
+  loadingManualClients,
+  activeClientId,
+  manualPhotoUrls,
+  onOpenManualClient,
+  onCreateManualClient,
+  onDeleteManualClient,
+  onRefreshManualClients,
 }: StudioScheduleProps) {
   const [config, setConfig] = useState<AvailabilityConfig>(DEFAULT_AVAILABILITY);
   const [bookings, setBookings] = useState<BookingRecord[]>([]);
@@ -116,6 +157,112 @@ export function StudioSchedule({
   const [lastPhotoReqUrl, setLastPhotoReqUrl] = useState<Record<string, string>>({});
 
   const [resolvedThumbnails, setResolvedThumbnails] = useState<Record<string, string>>({});
+
+  // Manual client quick-add & delete state
+  const [showAddManual, setShowAddManual] = useState(false);
+  const [newManualName, setNewManualName] = useState('');
+  const [newManualHairStatus, setNewManualHairStatus] = useState<NaturalHairStatus | ''>('');
+  const [newManualHairDetail, setNewManualHairDetail] = useState('');
+  const [newManualNotes, setNewManualNotes] = useState('');
+  const [newManualFiles, setNewManualFiles] = useState<Array<{ file: File; previewUrl: string }>>(
+    [],
+  );
+  const [creatingManual, setCreatingManual] = useState(false);
+  const [openingManualId, setOpeningManualId] = useState<string | null>(null);
+  const [confirmDeleteManualId, setConfirmDeleteManualId] = useState<string | null>(null);
+  const [deletingManualId, setDeletingManualId] = useState<string | null>(null);
+  const manualFormPreviewsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const owned = manualFormPreviewsRef.current;
+    return () => {
+      owned.forEach((u) => URL.revokeObjectURL(u));
+      owned.clear();
+    };
+  }, []);
+
+  const clearNewManualForm = () => {
+    manualFormPreviewsRef.current.forEach((u) => URL.revokeObjectURL(u));
+    manualFormPreviewsRef.current.clear();
+    setNewManualName('');
+    setNewManualHairStatus('');
+    setNewManualHairDetail('');
+    setNewManualNotes('');
+    setNewManualFiles([]);
+    setShowAddManual(false);
+  };
+
+  const handleAddManualFormFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const incoming = Array.from(e.target.files ?? []).filter((f) => f.type.startsWith('image/'));
+    if (incoming.length === 0) return;
+    setNewManualFiles((prev) => {
+      const remaining = Math.max(0, 3 - prev.length);
+      const picked = incoming.slice(0, remaining).map((file) => {
+        const previewUrl = URL.createObjectURL(file);
+        manualFormPreviewsRef.current.add(previewUrl);
+        return { file, previewUrl };
+      });
+      return [...prev, ...picked];
+    });
+    e.target.value = '';
+  };
+
+  const handleRemoveManualFormFile = (idx: number) => {
+    setNewManualFiles((prev) => {
+      const target = prev[idx];
+      if (target) {
+        URL.revokeObjectURL(target.previewUrl);
+        manualFormPreviewsRef.current.delete(target.previewUrl);
+      }
+      return prev.filter((_, i) => i !== idx);
+    });
+  };
+
+  const handleSubmitNewManualClient = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = newManualName.trim();
+    if (!trimmedName) {
+      onToast('Enter a client name first');
+      return;
+    }
+    setCreatingManual(true);
+    try {
+      await onCreateManualClient({
+        clientName: trimmedName,
+        naturalHairStatus: newManualHairStatus || undefined,
+        naturalHairDetail: newManualHairDetail.trim() || undefined,
+        clientNotes: newManualNotes.trim() || undefined,
+        files: newManualFiles.map((item) => item.file),
+      });
+      clearNewManualForm();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not create manual client');
+    } finally {
+      setCreatingManual(false);
+    }
+  };
+
+  const handleOpenManualCard = async (
+    client: ManualClientRecord,
+    targetTab: 'drape' | 'build',
+  ) => {
+    setOpeningManualId(client.id);
+    try {
+      await onOpenManualClient(client, targetTab);
+    } finally {
+      setOpeningManualId(null);
+    }
+  };
+
+  const handleConfirmDeleteManual = async (clientId: string) => {
+    setDeletingManualId(clientId);
+    try {
+      await onDeleteManualClient(clientId);
+      setConfirmDeleteManualId(null);
+    } finally {
+      setDeletingManualId(null);
+    }
+  };
 
   const today = useMemo(() => new Date(), []);
   const [calYear, setCalYear] = useState(today.getFullYear());
@@ -448,232 +595,482 @@ export function StudioSchedule({
       <div className="rounded-2xl bg-white border border-foreground/10 p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C83E4D]">
-            Calendar Availability &amp; Paid Bookings
+            Clients, Bookings &amp; Availability
           </div>
           <p className="text-xs text-foreground/70 mt-1">
             {liveMode
-              ? 'Connected to live Cloudflare Worker (R2 headshots · Stripe $100 · Daily.co video rooms · Email/.ics invites).'
-              : 'Preview Mode: edits immediately update the public calendar at /#book in this browser. Deploy the Cloudflare Worker in /worker to enable live Stripe payments, Daily.co rooms, and confirmation emails.'}
+              ? `${manualClients.length} manual ${manualClients.length === 1 ? 'client' : 'clients'} · ${bookings.length} booked ${bookings.length === 1 ? 'session' : 'sessions'} · Synced with Cloudflare KV & private R2.`
+              : 'Preview Mode: edits immediately update this browser (IndexedDB & local calendar).'}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => void loadAll()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-foreground/15 text-xs font-medium text-foreground/80 hover:border-[#8B1538]"
+            onClick={() => {
+              setShowAddManual(true);
+              window.setTimeout(() => {
+                document
+                  .getElementById('manual-clients-section')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }, 40);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white text-xs font-semibold uppercase tracking-wider shadow-sm"
           >
-            <RefreshCw aria-hidden="true" className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
+            <UserPlus aria-hidden="true" className="w-3.5 h-3.5" />
+            Add Manual Client
           </button>
 
           <button
             type="button"
-            disabled={saving}
-            onClick={handleSaveAvailability}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white text-xs font-semibold uppercase tracking-wider shadow-sm disabled:opacity-60"
+            onClick={() => {
+              void loadAll();
+              void onRefreshManualClients();
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-foreground/15 text-xs font-medium text-foreground/80 hover:border-[#8B1538]"
           >
-            <Save aria-hidden="true" className="w-3.5 h-3.5" />
-            {saving ? 'Saving...' : 'Save Availability'}
+            <RefreshCw
+              aria-hidden="true"
+              className={`w-3.5 h-3.5 ${loading || loadingManualClients ? 'animate-spin' : ''}`}
+            />
+            Refresh
           </button>
         </div>
       </div>
 
-      {/* Availability Editor Grid */}
-      <div className="grid lg:grid-cols-12 gap-6">
-        {/* Left 7 cols: Weekly Hours + Timezone */}
-        <section className="lg:col-span-7 rounded-2xl bg-white border border-foreground/10 p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-foreground/10">
-            <div>
-              <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#8B1538]">
-                <Clock aria-hidden="true" className="w-3.5 h-3.5" />
-                Weekly Open Hours
-              </div>
-              <p className="text-xs text-foreground/65 mt-0.5">
-                Click any time to open or close a 1-hour slot on the client calendar.
-              </p>
+      {/* Manual Clients Roster (Active Typing) */}
+      <section
+        id="manual-clients-section"
+        className="rounded-2xl bg-white border border-foreground/10 p-6 space-y-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-foreground/10">
+          <div>
+            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#8B1538]">
+              <Users aria-hidden="true" className="w-3.5 h-3.5" />
+              Manual Clients — Active Typing ({manualClients.length})
             </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative inline-flex items-center">
-                <select
-                  aria-label="Studio timezone"
-                  value={config.timezone}
-                  onChange={(e) => setConfig({ ...config, timezone: e.target.value })}
-                  className="appearance-none pl-3 pr-8 py-1.5 rounded-lg bg-[#FFFBF5] border border-foreground/15 text-xs font-medium text-foreground focus:border-[#8B1538] outline-none"
-                >
-                  {STUDIO_TIMEZONE_OPTIONS.map((tz) => (
-                    <option key={tz.value} value={tz.value}>
-                      {tz.label}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  aria-hidden="true"
-                  className="pointer-events-none absolute right-2.5 w-3.5 h-3.5 text-foreground/60"
-                />
-              </div>
-
-              <div className="relative inline-flex items-center">
-                <select
-                  aria-label="Minimum notice hours"
-                  value={config.minNoticeHours}
-                  onChange={(e) =>
-                    setConfig({ ...config, minNoticeHours: Number(e.target.value) })
-                  }
-                  className="appearance-none pl-3 pr-8 py-1.5 rounded-lg bg-[#FFFBF5] border border-foreground/15 text-xs font-medium text-foreground focus:border-[#8B1538] outline-none"
-                >
-                  <option value={12}>12h notice</option>
-                  <option value={24}>24h notice</option>
-                  <option value={48}>48h notice</option>
-                </select>
-                <ChevronDown
-                  aria-hidden="true"
-                  className="pointer-events-none absolute right-2.5 w-3.5 h-3.5 text-foreground/60"
-                />
-              </div>
-            </div>
+            <p className="text-xs text-foreground/65 mt-0.5">
+              Upload photos manually and save multiple in-progress client profiles privately so you
+              can type and switch between them anytime.
+            </p>
           </div>
 
-          <div className="space-y-3">
-            {WEEKDAY_NAMES.map(({ index, short, full }) => {
-              const slots = config.weeklySlots[index] ?? [];
+          <button
+            type="button"
+            onClick={() => (showAddManual ? clearNewManualForm() : setShowAddManual(true))}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold uppercase tracking-wider transition-colors ${
+              showAddManual
+                ? 'border border-foreground/15 bg-[#FFFBF5] text-foreground/75 hover:text-foreground'
+                : 'bg-[#2E1A1F] text-[#FFFBF5] hover:bg-[#42252C]'
+            }`}
+          >
+            {showAddManual ? (
+              <>
+                <X aria-hidden="true" className="w-3.5 h-3.5" />
+                Close Form
+              </>
+            ) : (
+              <>
+                <Plus aria-hidden="true" className="w-3.5 h-3.5" />
+                New Manual Client
+              </>
+            )}
+          </button>
+        </div>
+
+        {/* Inline Quick-Add Manual Client Form */}
+        {showAddManual && (
+          <form
+            onSubmit={handleSubmitNewManualClient}
+            className="rounded-2xl border border-[#8B1538]/25 bg-[#FFFBF5] p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-foreground/10">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#8B1538]">
+                New Manual Client Workspace
+              </span>
+              <span className="text-[11px] text-foreground/60">
+                Starts untyped — photos &amp; profile save privately
+              </span>
+            </div>
+
+            <div className="grid sm:grid-cols-12 gap-4">
+              <div className="sm:col-span-6">
+                <label
+                  htmlFor="new-manual-client-name"
+                  className="block text-[11px] font-semibold uppercase tracking-wider text-foreground/75 mb-1.5"
+                >
+                  Client Name *
+                </label>
+                <input
+                  id="new-manual-client-name"
+                  type="text"
+                  required
+                  value={newManualName}
+                  onChange={(e) => setNewManualName(e.target.value)}
+                  placeholder="e.g. Rachel Gomez"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-foreground/15 text-sm text-foreground placeholder:text-foreground/45 focus:border-[#8B1538] outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-6">
+                <label
+                  htmlFor="new-manual-client-notes"
+                  className="block text-[11px] font-semibold uppercase tracking-wider text-foreground/75 mb-1.5"
+                >
+                  Notes (Optional)
+                </label>
+                <input
+                  id="new-manual-client-notes"
+                  type="text"
+                  value={newManualNotes}
+                  onChange={(e) => setNewManualNotes(e.target.value)}
+                  placeholder="e.g. Prefers clean makeup, lots of black in closet"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-foreground/15 text-sm text-foreground placeholder:text-foreground/45 focus:border-[#8B1538] outline-none"
+                />
+              </div>
+            </div>
+
+            {/* Natural Hair Context */}
+            <div className="space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-foreground/75">
+                Natural Hair in Photos (Optional)
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    { id: 'natural', label: 'Natural Color' },
+                    { id: 'colored', label: 'Dyed / Highlighted' },
+                    { id: 'grey', label: 'Naturally Grey / Silver' },
+                  ] as const
+                ).map((opt) => {
+                  const active = newManualHairStatus === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setNewManualHairStatus(active ? '' : opt.id)}
+                      className={`px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors ${
+                        active
+                          ? 'border-[#2E1A1F] bg-[#2E1A1F] text-[#FFFBF5]'
+                          : 'border-foreground/15 bg-white text-foreground/75 hover:border-[#8B1538]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {(newManualHairStatus === 'colored' || newManualHairStatus === 'grey') && (
+                <input
+                  type="text"
+                  value={newManualHairDetail}
+                  onChange={(e) => setNewManualHairDetail(e.target.value)}
+                  placeholder={
+                    newManualHairStatus === 'colored'
+                      ? 'Natural root / childhood hair color (e.g. medium ash brown)'
+                      : 'Previous natural hair color (optional)'
+                  }
+                  className="w-full sm:max-w-md px-3.5 py-2 rounded-xl bg-white border border-foreground/15 text-xs text-foreground placeholder:text-foreground/45 focus:border-[#8B1538] outline-none"
+                />
+              )}
+            </div>
+
+            {/* Headshot Uploads (up to 3) */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-foreground/75">
+                  Client Headshots ({newManualFiles.length}/3)
+                </div>
+                {newManualFiles.length < 3 && (
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#8B1538]/40 bg-white text-[11px] font-semibold text-[#8B1538] hover:bg-[#8B1538] hover:text-white cursor-pointer transition-colors">
+                    <Upload aria-hidden="true" className="w-3 h-3" />
+                    {newManualFiles.length === 0 ? 'Upload 1–3 Photos' : 'Add Another Photo'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      onChange={handleAddManualFormFiles}
+                      className="hidden"
+                    />
+                  </label>
+                )}
+              </div>
+
+              {newManualFiles.length > 0 ? (
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
+                  {newManualFiles.map((item, idx) => (
+                    <div
+                      key={`${item.file.name}-${idx}`}
+                      className="relative rounded-xl overflow-hidden border border-foreground/12 bg-white"
+                    >
+                      <img
+                        src={item.previewUrl}
+                        alt={`Upload preview ${idx + 1}`}
+                        className="aspect-[4/5] w-full object-cover object-top"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveManualFormFile(idx)}
+                        aria-label={`Remove photo ${idx + 1}`}
+                        className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/70 text-white inline-flex items-center justify-center hover:bg-[#C83E4D] transition-colors"
+                      >
+                        <X aria-hidden="true" className="w-3.5 h-3.5" />
+                      </button>
+                      <div className="px-2 py-1 text-[10px] font-medium text-foreground/70 truncate">
+                        {BOOKING_PHOTO_LABELS[idx]?.shortLabel ?? `Photo ${idx + 1}`}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <label className="flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-foreground/15 bg-white/80 hover:border-[#8B1538]/50 px-4 py-6 text-center cursor-pointer transition-colors">
+                  <Upload aria-hidden="true" className="w-5 h-5 text-[#8B1538]/70" />
+                  <span className="text-xs font-medium text-foreground">
+                    Click to upload 1–3 daylight headshots
+                  </span>
+                  <span className="text-[11px] text-foreground/55">
+                    Daylight · Hair Back · Close-Up (you can also add or swap photos later)
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={handleAddManualFormFiles}
+                    className="hidden"
+                  />
+                </label>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-foreground/10">
+              <button
+                type="button"
+                disabled={creatingManual}
+                onClick={clearNewManualForm}
+                className="px-4 py-2 rounded-xl border border-foreground/15 bg-white text-xs font-medium text-foreground/75 hover:text-foreground"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={creatingManual || !newManualName.trim()}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white text-xs font-semibold uppercase tracking-wider shadow-sm transition-all disabled:opacity-55"
+              >
+                <Sparkles aria-hidden="true" className="w-3.5 h-3.5" />
+                {creatingManual
+                  ? newManualFiles.length > 0
+                    ? 'Saving & Uploading Photos…'
+                    : 'Saving Client…'
+                  : 'Save & Open in Color Demos'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Saved Manual Clients Grid */}
+        {loadingManualClients && manualClients.length === 0 ? (
+          <div className="rounded-xl bg-[#FFFBF5] border border-foreground/10 p-8 text-center text-xs text-foreground/60">
+            Loading saved manual clients…
+          </div>
+        ) : manualClients.length === 0 ? (
+          <div className="rounded-xl bg-[#FFFBF5] border border-dashed border-foreground/15 p-8 text-center">
+            <Users aria-hidden="true" className="w-7 h-7 text-foreground/35 mx-auto mb-2" />
+            <div className="text-sm font-medium text-foreground">No manual clients saved yet</div>
+            <p className="text-xs text-foreground/65 mt-1 max-w-md mx-auto">
+              Click <strong>New Manual Client</strong> above to upload photos for an off-calendar
+              client, or hit <strong>Save</strong> anytime while typing in Color Demos or Build
+              Profile.
+            </p>
+          </div>
+        ) : (
+          <div className="grid md:grid-cols-2 gap-4">
+            {manualClients.map((client) => {
+              const clientSeason = client.sheet.seasonSlug
+                ? getColorTypeBySlug(client.sheet.seasonSlug) ?? null
+                : null;
+              const isActive = activeClientId === client.id;
+              const isConfirmingDelete = confirmDeleteManualId === client.id;
+              const isBusy = openingManualId === client.id || deletingManualId === client.id;
+              const updatedShort = formatShortUpdated(client.updatedAt);
+
               return (
                 <div
-                  key={index}
-                  className="flex flex-col sm:flex-row sm:items-center gap-2.5 pb-3 border-b border-foreground/8 last:border-b-0 last:pb-0"
+                  key={client.id}
+                  className={`rounded-2xl border p-4 sm:p-5 flex flex-col justify-between gap-4 transition-all ${
+                    isActive
+                      ? 'border-[#8B1538] bg-[#FFF8F5] ring-2 ring-[#8B1538]/15'
+                      : 'border-foreground/12 bg-[#FFFBF5] hover:border-foreground/25'
+                  }`}
                 >
-                  <div className="w-24 shrink-0 flex items-center justify-between sm:block">
-                    <div className="text-xs font-semibold text-foreground">{full}</div>
-                    <button
-                      type="button"
-                      onClick={() => clearWeekday(index)}
-                      className="text-[10px] text-foreground/50 hover:text-[#C83E4D] transition-colors"
-                    >
-                      {slots.length > 0 ? 'Set Off' : 'Day Off'}
-                    </button>
+                  <div className="space-y-3">
+                    {/* Name + Season / Status Pill */}
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-lg font-semibold text-foreground display-text truncate">
+                            {client.sheet.clientName?.trim() || 'Untitled Client'}
+                          </h3>
+                          {isActive && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#8B1538] text-white text-[10px] font-semibold uppercase tracking-wider">
+                              Open
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-foreground/60">
+                          <span>
+                            {client.photos.length}{' '}
+                            {client.photos.length === 1 ? 'photo' : 'photos'}
+                          </span>
+                          {updatedShort && <span>Updated {updatedShort}</span>}
+                          {client.sheet.sessionDate && <span>{client.sheet.sessionDate}</span>}
+                        </div>
+                      </div>
+
+                      {clientSeason ? (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#006D77]/12 text-[#006D77] text-[11px] font-semibold shrink-0">
+                          <span className="flex -space-x-1" aria-hidden="true">
+                            {clientSeason.previewHexes.slice(0, 3).map((hex) => (
+                              <span
+                                key={hex}
+                                className="w-2.5 h-2.5 rounded-full ring-1 ring-white"
+                                style={{ backgroundColor: hex }}
+                              />
+                            ))}
+                          </span>
+                          {clientSeason.name}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#B45309]/12 text-[#B45309] text-[11px] font-semibold shrink-0">
+                          Typing In Progress
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Hair & Notes summary */}
+                    {(client.sheet.naturalHairStatus || client.sheet.clientNotes) && (
+                      <div className="text-xs text-foreground/75 space-y-1">
+                        {client.sheet.naturalHairStatus && (
+                          <div>
+                            <span className="font-semibold text-foreground/85">Hair:</span>{' '}
+                            {client.sheet.naturalHairStatus === 'natural'
+                              ? 'Natural color'
+                              : client.sheet.naturalHairStatus === 'colored'
+                                ? `Dyed / Highlighted${client.sheet.naturalHairDetail ? ` (${client.sheet.naturalHairDetail})` : ''}`
+                                : `Naturally Grey / Silver${client.sheet.naturalHairDetail ? ` (${client.sheet.naturalHairDetail})` : ''}`}
+                          </div>
+                        )}
+                        {client.sheet.clientNotes && (
+                          <p className="italic text-foreground/65 line-clamp-2">
+                            &ldquo;{client.sheet.clientNotes}&rdquo;
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Up to 3 Saved Headshot Thumbnails */}
+                    {client.photos.length > 0 && (
+                      <div className="grid grid-cols-3 gap-2">
+                        {client.photos.map((photo, idx) => {
+                          const thumbUrl =
+                            photo.staticUrl ||
+                            photo.previewUrl ||
+                            (photo.key ? manualPhotoUrls[photo.key] : undefined);
+                          const isCover = client.coverPhotoIndex === idx;
+                          return (
+                            <div
+                              key={`${client.id}-${photo.id}-${idx}`}
+                              className={`relative rounded-xl overflow-hidden border bg-white ${
+                                isCover ? 'border-[#8B1538]/55' : 'border-foreground/10'
+                              }`}
+                            >
+                              {thumbUrl ? (
+                                <img
+                                  src={thumbUrl}
+                                  alt={`${client.sheet.clientName || 'Client'} ${photo.shortLabel}`}
+                                  className="aspect-[4/5] w-full object-cover object-top"
+                                />
+                              ) : (
+                                <div className="aspect-[4/5] flex items-center justify-center bg-[#F5EFE6] text-[10px] text-foreground/45 p-1 text-center">
+                                  Loading…
+                                </div>
+                              )}
+                              {isCover && (
+                                <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-[#2E1A1F]/80 text-[#FFB84D] text-[9px] font-semibold uppercase tracking-wider">
+                                  Cover
+                                </span>
+                              )}
+                              <div className="px-2 py-1 text-[10px] text-foreground/65 truncate">
+                                {photo.shortLabel}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
 
-                  <div className="flex flex-wrap gap-1.5 flex-1">
-                    {ALL_HOUR_SLOTS.map((time24) => {
-                      const active = slots.includes(time24);
-                      return (
+                  {/* Card Actions */}
+                  <div className="pt-3 border-t border-foreground/10 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleOpenManualCard(client, 'drape')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2E1A1F] text-[#FFFBF5] text-xs font-semibold uppercase tracking-wider hover:bg-[#42252C] transition-colors disabled:opacity-60"
+                      >
+                        <Sparkles aria-hidden="true" className="w-3.5 h-3.5 text-[#FFB84D]" />
+                        {openingManualId === client.id ? 'Opening…' : 'Analyze'}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleOpenManualCard(client, 'build')}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-foreground/15 bg-white text-xs font-medium text-foreground/80 hover:border-[#8B1538] hover:text-[#8B1538] transition-colors disabled:opacity-60"
+                      >
+                        <SlidersHorizontal aria-hidden="true" className="w-3.5 h-3.5" />
+                        Profile
+                      </button>
+                    </div>
+
+                    {isConfirmingDelete ? (
+                      <div className="inline-flex items-center gap-1.5">
                         <button
-                          key={`${short}-${time24}`}
                           type="button"
-                          onClick={() => toggleWeeklySlot(index, time24)}
-                          aria-pressed={active}
-                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
-                            active
-                              ? 'border-[#2E1A1F] bg-[#2E1A1F] text-[#FFFBF5]'
-                              : 'border-foreground/12 bg-[#FFFBF5] text-foreground/65 hover:border-[#8B1538]/40'
-                          }`}
+                          disabled={deletingManualId === client.id}
+                          onClick={() => setConfirmDeleteManualId(null)}
+                          className="px-2.5 py-1.5 rounded-lg border border-foreground/15 bg-white text-[11px] font-medium text-foreground/70 hover:text-foreground"
                         >
-                          {formatTime24To12(time24).replace(':00 ', '')}
+                          Cancel
                         </button>
-                      );
-                    })}
+                        <button
+                          type="button"
+                          disabled={deletingManualId === client.id}
+                          onClick={() => void handleConfirmDeleteManual(client.id)}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#C83E4D] hover:bg-[#A82E3C] text-white text-[11px] font-semibold"
+                        >
+                          {deletingManualId === client.id ? 'Deleting…' : 'Confirm Delete'}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => setConfirmDeleteManualId(client.id)}
+                        title="Delete manual client and their saved photos"
+                        className="p-2 rounded-xl border border-foreground/12 bg-white text-foreground/55 hover:border-[#C83E4D] hover:text-[#C83E4D] transition-colors"
+                      >
+                        <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               );
             })}
           </div>
-        </section>
-
-        {/* Right 5 cols: Block Specific Dates Calendar */}
-        <section className="lg:col-span-5 rounded-2xl bg-white border border-foreground/10 p-6 space-y-4">
-          <div className="pb-3 border-b border-foreground/10">
-            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#006D77]">
-              <CalendarOff aria-hidden="true" className="w-3.5 h-3.5" />
-              Block Specific Dates (Days Off)
-            </div>
-            <p className="text-xs text-foreground/65 mt-0.5">
-              Click any date below to block or unblock it on the client calendar.
-            </p>
-          </div>
-
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-semibold text-foreground">{monthLabel}</span>
-            <div className="flex gap-1">
-              <button
-                type="button"
-                aria-label="Previous month"
-                onClick={() => {
-                  const d = new Date(calYear, calMonth - 1, 1);
-                  setCalYear(d.getFullYear());
-                  setCalMonth(d.getMonth());
-                }}
-                className="p-1.5 rounded-lg border border-foreground/12 hover:border-[#8B1538]"
-              >
-                <ChevronLeft aria-hidden="true" className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                aria-label="Next month"
-                onClick={() => {
-                  const d = new Date(calYear, calMonth + 1, 1);
-                  setCalYear(d.getFullYear());
-                  setCalMonth(d.getMonth());
-                }}
-                className="p-1.5 rounded-lg border border-foreground/12 hover:border-[#8B1538]"
-              >
-                <ChevronRight aria-hidden="true" className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-7 gap-1 text-center">
-            {WEEKDAY_NAMES.map((w) => (
-              <div key={w.index} className="text-[10px] font-semibold text-foreground/50 py-1">
-                {w.short}
-              </div>
-            ))}
-            {blockCalCells.map((cell, idx) => {
-              if (!cell.key || cell.day === null) {
-                return <div key={`b-empty-${idx}`} className="aspect-square" />;
-              }
-              const blocked = config.blockedDates.includes(cell.key);
-              return (
-                <button
-                  key={cell.key}
-                  type="button"
-                  disabled={cell.isPast}
-                  onClick={() => toggleBlockedDate(cell.key!)}
-                  className={`aspect-square rounded-lg text-xs font-medium transition-colors ${
-                    blocked
-                      ? 'bg-[#C83E4D] text-white line-through'
-                      : cell.isPast
-                        ? 'text-foreground/25 cursor-not-allowed'
-                        : 'bg-[#FFFBF5] text-foreground border border-foreground/10 hover:border-[#C83E4D]'
-                  }`}
-                >
-                  {cell.day}
-                </button>
-              );
-            })}
-          </div>
-
-          {config.blockedDates.length > 0 && (
-            <div className="pt-3 border-t border-foreground/10">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-foreground/60 mb-2">
-                Blocked Dates ({config.blockedDates.length})
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {config.blockedDates.map((d) => (
-                  <button
-                    key={d}
-                    type="button"
-                    onClick={() => toggleBlockedDate(d)}
-                    className="px-2.5 py-1 rounded-full bg-[#C83E4D]/10 text-[#C83E4D] text-[11px] font-medium hover:bg-[#C83E4D] hover:text-white transition-colors"
-                  >
-                    {d} ×
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </section>
-      </div>
+        )}
+      </section>
 
       {/* Paid Client Bookings Inbox */}
       <section className="rounded-2xl bg-white border border-foreground/10 p-6 space-y-4">
@@ -1443,6 +1840,211 @@ export function StudioSchedule({
           </div>
         )}
       </section>
+
+      {/* Availability Editor Grid */}
+      <div className="grid lg:grid-cols-12 gap-6">
+        {/* Left 7 cols: Weekly Hours + Timezone */}
+        <section className="lg:col-span-7 rounded-2xl bg-white border border-foreground/10 p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-foreground/10">
+            <div>
+              <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#8B1538]">
+                <Clock aria-hidden="true" className="w-3.5 h-3.5" />
+                Weekly Open Hours
+              </div>
+              <p className="text-xs text-foreground/65 mt-0.5">
+                Click any time to open or close a 1-hour slot on the client calendar.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleSaveAvailability}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#2E1A1F] hover:bg-[#42252C] text-[#FFFBF5] text-[11px] font-semibold uppercase tracking-wider shadow-xs disabled:opacity-60"
+              >
+                <Save aria-hidden="true" className="w-3.5 h-3.5" />
+                {saving ? 'Saving…' : 'Save Availability'}
+              </button>
+              <div className="relative inline-flex items-center">
+                <select
+                  aria-label="Studio timezone"
+                  value={config.timezone}
+                  onChange={(e) => setConfig({ ...config, timezone: e.target.value })}
+                  className="appearance-none pl-3 pr-8 py-1.5 rounded-lg bg-[#FFFBF5] border border-foreground/15 text-xs font-medium text-foreground focus:border-[#8B1538] outline-none"
+                >
+                  {STUDIO_TIMEZONE_OPTIONS.map((tz) => (
+                    <option key={tz.value} value={tz.value}>
+                      {tz.label}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-2.5 w-3.5 h-3.5 text-foreground/60"
+                />
+              </div>
+
+              <div className="relative inline-flex items-center">
+                <select
+                  aria-label="Minimum notice hours"
+                  value={config.minNoticeHours}
+                  onChange={(e) =>
+                    setConfig({ ...config, minNoticeHours: Number(e.target.value) })
+                  }
+                  className="appearance-none pl-3 pr-8 py-1.5 rounded-lg bg-[#FFFBF5] border border-foreground/15 text-xs font-medium text-foreground focus:border-[#8B1538] outline-none"
+                >
+                  <option value={12}>12h notice</option>
+                  <option value={24}>24h notice</option>
+                  <option value={48}>48h notice</option>
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-2.5 w-3.5 h-3.5 text-foreground/60"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {WEEKDAY_NAMES.map(({ index, short, full }) => {
+              const slots = config.weeklySlots[index] ?? [];
+              return (
+                <div
+                  key={index}
+                  className="flex flex-col sm:flex-row sm:items-center gap-2.5 pb-3 border-b border-foreground/8 last:border-b-0 last:pb-0"
+                >
+                  <div className="w-24 shrink-0 flex items-center justify-between sm:block">
+                    <div className="text-xs font-semibold text-foreground">{full}</div>
+                    <button
+                      type="button"
+                      onClick={() => clearWeekday(index)}
+                      className="text-[10px] text-foreground/50 hover:text-[#C83E4D] transition-colors"
+                    >
+                      {slots.length > 0 ? 'Set Off' : 'Day Off'}
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5 flex-1">
+                    {ALL_HOUR_SLOTS.map((time24) => {
+                      const active = slots.includes(time24);
+                      return (
+                        <button
+                          key={`${short}-${time24}`}
+                          type="button"
+                          onClick={() => toggleWeeklySlot(index, time24)}
+                          aria-pressed={active}
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
+                            active
+                              ? 'border-[#2E1A1F] bg-[#2E1A1F] text-[#FFFBF5]'
+                              : 'border-foreground/12 bg-[#FFFBF5] text-foreground/65 hover:border-[#8B1538]/40'
+                          }`}
+                        >
+                          {formatTime24To12(time24).replace(':00 ', '')}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Right 5 cols: Block Specific Dates Calendar */}
+        <section className="lg:col-span-5 rounded-2xl bg-white border border-foreground/10 p-6 space-y-4">
+          <div className="pb-3 border-b border-foreground/10">
+            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#006D77]">
+              <CalendarOff aria-hidden="true" className="w-3.5 h-3.5" />
+              Block Specific Dates (Days Off)
+            </div>
+            <p className="text-xs text-foreground/65 mt-0.5">
+              Click any date below to block or unblock it on the client calendar.
+            </p>
+          </div>
+
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-semibold text-foreground">{monthLabel}</span>
+            <div className="flex gap-1">
+              <button
+                type="button"
+                aria-label="Previous month"
+                onClick={() => {
+                  const d = new Date(calYear, calMonth - 1, 1);
+                  setCalYear(d.getFullYear());
+                  setCalMonth(d.getMonth());
+                }}
+                className="p-1.5 rounded-lg border border-foreground/12 hover:border-[#8B1538]"
+              >
+                <ChevronLeft aria-hidden="true" className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Next month"
+                onClick={() => {
+                  const d = new Date(calYear, calMonth + 1, 1);
+                  setCalYear(d.getFullYear());
+                  setCalMonth(d.getMonth());
+                }}
+                className="p-1.5 rounded-lg border border-foreground/12 hover:border-[#8B1538]"
+              >
+                <ChevronRight aria-hidden="true" className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-7 gap-1 text-center">
+            {WEEKDAY_NAMES.map((w) => (
+              <div key={w.index} className="text-[10px] font-semibold text-foreground/50 py-1">
+                {w.short}
+              </div>
+            ))}
+            {blockCalCells.map((cell, idx) => {
+              if (!cell.key || cell.day === null) {
+                return <div key={`b-empty-${idx}`} className="aspect-square" />;
+              }
+              const blocked = config.blockedDates.includes(cell.key);
+              return (
+                <button
+                  key={cell.key}
+                  type="button"
+                  disabled={cell.isPast}
+                  onClick={() => toggleBlockedDate(cell.key!)}
+                  className={`aspect-square rounded-lg text-xs font-medium transition-colors ${
+                    blocked
+                      ? 'bg-[#C83E4D] text-white line-through'
+                      : cell.isPast
+                        ? 'text-foreground/25 cursor-not-allowed'
+                        : 'bg-[#FFFBF5] text-foreground border border-foreground/10 hover:border-[#C83E4D]'
+                  }`}
+                >
+                  {cell.day}
+                </button>
+              );
+            })}
+          </div>
+
+          {config.blockedDates.length > 0 && (
+            <div className="pt-3 border-t border-foreground/10">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-foreground/60 mb-2">
+                Blocked Dates ({config.blockedDates.length})
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {config.blockedDates.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => toggleBlockedDate(d)}
+                    className="px-2.5 py-1 rounded-full bg-[#C83E4D]/10 text-[#C83E4D] text-[11px] font-medium hover:bg-[#C83E4D] hover:text-white transition-colors"
+                  >
+                    {d} ×
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Calendar,
@@ -22,6 +22,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -37,9 +38,11 @@ import {
   SAMPLE_CLIENT_SHEET,
   buildWheelCopy,
   createDefaultSheetForSeason,
+  createManualClientId,
   createUntypedSheet,
   type ClientPhotoSlot,
   type LeanMode,
+  type ManualClientRecord,
   type PersonalizedSheetData,
 } from '@/data/sheetDefaults';
 import {
@@ -55,10 +58,23 @@ import {
 import { VirtualDrapingRoom } from '@/app/components/VirtualDrapingRoom';
 import { ColorWheelDemo } from '@/app/components/ColorWheelDemo';
 import { ColorDnaPhotoSampler } from '@/app/components/ColorDnaPhotoSampler';
-import { StudioSchedule } from '@/app/components/StudioSchedule';
+import {
+  StudioSchedule,
+  type CreateManualClientFormInput,
+} from '@/app/components/StudioSchedule';
+import {
+  deleteAdminManualClient,
+  fetchAdminManualClients,
+  fetchAdminManualPhotoBlobUrl,
+  saveAdminManualClient,
+} from '@/app/utils/bookingApi';
 import { downloadPhoneSwatchCardPng } from '@/app/utils/exportPhoneCard';
 import { WakerobinLogo } from '@/app/components/WakerobinLogo';
-import { formatDisplayDate, type BookingRecord } from '@/data/booking';
+import {
+  formatDisplayDate,
+  type BookingRecord,
+  type NaturalHairStatus,
+} from '@/data/booking';
 
 const DRAFTS_STORAGE_KEY = 'wakerobin:studio-drafts:v1';
 const AUTH_SESSION_KEY = 'wakerobin:studio-unlocked';
@@ -122,28 +138,40 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   const [passError, setPassError] = useState(false);
 
   const [drafts, setDrafts] = useState<PersonalizedSheetData[]>(() => loadSavedDrafts());
+  const [manualClients, setManualClients] = useState<ManualClientRecord[]>([]);
+  const [loadingManualClients, setLoadingManualClients] = useState(false);
+  const [savingClient, setSavingClient] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [confirmDeleteActive, setConfirmDeleteActive] = useState(false);
+  const [manualPhotoUrls, setManualPhotoUrls] = useState<Record<string, string>>({});
   const [sheet, setSheet] = useState<PersonalizedSheetData>(() => createUntypedSheet(''));
 
-  // Natural Studio entry point: Schedule inbox → Color Demos (untyped analysis) → Build Profile
+  // Natural Studio entry point: Clients & Schedule → Color Demos (untyped analysis) → Build Profile
   const [tab, setTab] = useState<EditorTab>('schedule');
   const [photoRequestBookingId, setPhotoRequestBookingId] = useState<string | null>(null);
   const [showFineTune, setShowFineTune] = useState(false);
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [exportingPng, setExportingPng] = useState(false);
 
-  // Multi-photo client workspace (up to 3 daylight headshots — strictly in browser memory)
+  // Multi-photo client workspace (up to 3 daylight headshots — persisted to R2 for manual clients)
   const [clientPhotos, setClientPhotos] = useState<ClientPhotoSlot[]>([]);
   const [activePhotoIndex, setActivePhotoIndex] = useState<number>(0);
   /** Which uploaded photo appears in the top-right of the Color Profile header (null = hide photo) */
   const [coverPhotoIndex, setCoverPhotoIndex] = useState<number | null>(0);
   const [activeDnaIndex, setActiveDnaIndex] = useState<number>(0);
   const ownedBlobUrlsRef = useRef<Set<string>>(new Set());
+  const cachedR2UrlsRef = useRef<Map<string, string>>(new Map());
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
 
+  const activePasscode = passInput.trim() || STUDIO_PASSCODE;
   const activePhoto = clientPhotos[activePhotoIndex] ?? clientPhotos[0] ?? null;
   const photoUrl = activePhoto?.url ?? null;
   const coverPhotoUrl =
     coverPhotoIndex !== null ? clientPhotos[coverPhotoIndex]?.url ?? null : null;
+  const isSamplePreview = sheet.id.startsWith('sample-');
+  const isManualWorkspace = !sheet.bookingId && !isSamplePreview;
+  const isSavedManualClient = manualClients.some((c) => c.id === sheet.id);
+  const isSavedDraft = drafts.some((d) => d.id === sheet.id);
 
   const season = sheet.seasonSlug ? getColorTypeBySlug(sheet.seasonSlug) ?? null : null;
   const sisterSeason = season ? getColorTypeBySlug(season.sisterSeason.slug) ?? null : null;
@@ -165,9 +193,23 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
     };
   }, []);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setSaveToast(msg);
-    window.setTimeout(() => setSaveToast((cur) => (cur === msg ? null : cur)), 2200);
+    window.setTimeout(() => setSaveToast((cur) => (cur === msg ? null : cur)), 2600);
+  }, []);
+
+  const updateSheet = (
+    next: PersonalizedSheetData | ((prev: PersonalizedSheetData) => PersonalizedSheetData),
+  ) => {
+    setSheet(next);
+    setHasUnsavedChanges(true);
+    setConfirmDeleteActive(false);
+  };
+
+  const updateCoverPhotoIndex = (nextIdx: number | null) => {
+    setCoverPhotoIndex(nextIdx);
+    setSheet((prev) => ({ ...prev, coverPhotoIndex: nextIdx }));
+    setHasUnsavedChanges(true);
   };
 
   const persistDrafts = (nextDrafts: PersonalizedSheetData[]) => {
@@ -179,18 +221,390 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
     }
   };
 
-  const handleSaveDraft = () => {
-    const updated: PersonalizedSheetData = {
-      ...sheet,
+  const hydrateManualClientThumbnails = useCallback(
+    async (clients: ManualClientRecord[]) => {
+      const toFetch: Array<{ key: string; meta: ManualClientRecord['photos'][number] }> = [];
+      const inlineUpdates: Record<string, string> = {};
+
+      for (const client of clients) {
+        for (const p of client.photos) {
+          if (p.staticUrl) {
+            if (p.key) inlineUpdates[p.key] = p.staticUrl;
+          } else if (p.previewUrl) {
+            if (p.key) inlineUpdates[p.key] = p.previewUrl;
+          } else if (p.key && !cachedR2UrlsRef.current.has(p.key)) {
+            toFetch.push({ key: p.key, meta: p });
+          }
+        }
+      }
+
+      if (Object.keys(inlineUpdates).length > 0) {
+        setManualPhotoUrls((prev) => ({ ...prev, ...inlineUpdates }));
+      }
+
+      if (toFetch.length === 0) return;
+
+      const resolvedEntries = await Promise.all(
+        toFetch.map(async ({ key, meta }) => {
+          const url = await fetchAdminManualPhotoBlobUrl(meta, activePasscode).catch(() => null);
+          return url ? ([key, url] as const) : null;
+        }),
+      );
+
+      const updates: Record<string, string> = {};
+      for (const entry of resolvedEntries) {
+        if (!entry) continue;
+        const [key, url] = entry;
+        cachedR2UrlsRef.current.set(key, url);
+        if (url.startsWith('blob:')) ownedBlobUrlsRef.current.add(url);
+        updates[key] = url;
+      }
+
+      if (Object.keys(updates).length > 0) {
+        setManualPhotoUrls((prev) => ({ ...prev, ...updates }));
+      }
+    },
+    [activePasscode],
+  );
+
+  const refreshManualClients = useCallback(async () => {
+    setLoadingManualClients(true);
+    try {
+      const res = await fetchAdminManualClients(activePasscode);
+      setManualClients(res.clients);
+      void hydrateManualClientThumbnails(res.clients);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not load saved manual clients');
+    } finally {
+      setLoadingManualClients(false);
+    }
+  }, [activePasscode, hydrateManualClientThumbnails, showToast]);
+
+  useEffect(() => {
+    if (!unlocked) return;
+    void refreshManualClients();
+  }, [unlocked, refreshManualClients]);
+
+  const persistManualClient = async (opts?: {
+    silentToast?: boolean;
+    targetSheet?: PersonalizedSheetData;
+    targetPhotos?: ClientPhotoSlot[];
+    targetCoverIdx?: number | null;
+  }): Promise<ManualClientRecord | null> => {
+    const rawSheet = opts?.targetSheet ?? sheet;
+    const targetPhotos = opts?.targetPhotos ?? clientPhotos;
+    const targetCoverIdx = opts?.targetCoverIdx !== undefined ? opts.targetCoverIdx : coverPhotoIndex;
+
+    const clientId =
+      rawSheet.id && !rawSheet.id.startsWith('sample-') && /^[a-zA-Z0-9_-]{4,80}$/.test(rawSheet.id)
+        ? rawSheet.id
+        : createManualClientId();
+
+    const sheetToSave: PersonalizedSheetData = {
+      ...rawSheet,
+      id: clientId,
+      bookingId: undefined,
+      coverPhotoIndex: targetCoverIdx,
       updatedAt: new Date().toISOString(),
     };
-    setSheet(updated);
-    const exists = drafts.some((d) => d.id === updated.id);
-    const next = exists
-      ? drafts.map((d) => (d.id === updated.id ? updated : d))
-      : [updated, ...drafts];
-    persistDrafts(next);
-    showToast(`Saved "${updated.clientName.trim() || 'Untitled Client'}"`);
+
+    setSavingClient(true);
+    try {
+      const { client: saved } = await saveAdminManualClient(
+        {
+          id: clientId,
+          sheet: sheetToSave,
+          coverPhotoIndex: targetCoverIdx,
+          photos: targetPhotos,
+        },
+        activePasscode,
+      );
+
+      // Reconcile active photo slots with persisted R2 keys without re-fetching images
+      const urlCacheUpdates: Record<string, string> = {};
+      const reconciledPhotos: ClientPhotoSlot[] = saved.photos.map((meta, idx) => {
+        const existingSlot = targetPhotos[idx];
+        const existingUrl =
+          existingSlot?.url ||
+          meta.staticUrl ||
+          meta.previewUrl ||
+          (meta.key ? cachedR2UrlsRef.current.get(meta.key) : undefined) ||
+          '';
+        if (meta.key && existingUrl) {
+          cachedR2UrlsRef.current.set(meta.key, existingUrl);
+          urlCacheUpdates[meta.key] = existingUrl;
+        }
+        return {
+          id: meta.id,
+          label: meta.label,
+          shortLabel: meta.shortLabel,
+          url: existingUrl,
+          r2Key: meta.key || undefined,
+          filename: meta.filename,
+          contentType: meta.contentType,
+          staticUrl: meta.staticUrl,
+        };
+      });
+
+      if (Object.keys(urlCacheUpdates).length > 0) {
+        setManualPhotoUrls((prev) => ({ ...prev, ...urlCacheUpdates }));
+      }
+
+      setManualClients((prev) => [saved, ...prev.filter((c) => c.id !== saved.id)]);
+      if (!opts?.targetSheet) {
+        setSheet(saved.sheet);
+        setClientPhotos(reconciledPhotos);
+        setCoverPhotoIndex(saved.coverPhotoIndex);
+        setHasUnsavedChanges(false);
+      }
+
+      if (!opts?.silentToast) {
+        const nameLabel = saved.sheet.clientName.trim() || 'Untitled Client';
+        const photoLabel =
+          saved.photos.length > 0
+            ? ` (${saved.photos.length} ${saved.photos.length === 1 ? 'photo' : 'photos'})`
+            : '';
+        showToast(`Saved "${nameLabel}"${photoLabel}`);
+      }
+      return saved;
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not save manual client');
+      return null;
+    } finally {
+      setSavingClient(false);
+    }
+  };
+
+  /** Protect Chiara's active work automatically before switching to another client. */
+  const maybeAutoSaveActiveClient = async (): Promise<string | null> => {
+    if (!hasUnsavedChanges) return null;
+
+    if (sheet.bookingId) {
+      const updated: PersonalizedSheetData = {
+        ...sheet,
+        coverPhotoIndex,
+        updatedAt: new Date().toISOString(),
+      };
+      const exists = drafts.some((d) => d.id === updated.id);
+      persistDrafts(
+        exists ? drafts.map((d) => (d.id === updated.id ? updated : d)) : [updated, ...drafts],
+      );
+      setHasUnsavedChanges(false);
+      return updated.clientName.trim() || 'Booking Draft';
+    }
+
+    if (isSamplePreview) return null;
+
+    const hasMeaningfulContent =
+      isSavedManualClient ||
+      Boolean(sheet.clientName.trim()) ||
+      clientPhotos.length > 0 ||
+      Boolean(sheet.seasonSlug) ||
+      Boolean(sheet.chiaraNote.trim());
+    if (!hasMeaningfulContent) return null;
+
+    const saved = await persistManualClient({ silentToast: true });
+    return saved ? saved.sheet.clientName.trim() || 'Untitled Client' : null;
+  };
+
+  const handleSaveActiveClient = async () => {
+    if (sheet.bookingId) {
+      const updated: PersonalizedSheetData = {
+        ...sheet,
+        coverPhotoIndex,
+        updatedAt: new Date().toISOString(),
+      };
+      setSheet(updated);
+      const exists = drafts.some((d) => d.id === updated.id);
+      const next = exists
+        ? drafts.map((d) => (d.id === updated.id ? updated : d))
+        : [updated, ...drafts];
+      persistDrafts(next);
+      setHasUnsavedChanges(false);
+      showToast(`Saved booking draft for "${updated.clientName.trim() || 'Client'}"`);
+      return;
+    }
+
+    await persistManualClient();
+  };
+
+  const handleCreateManualClientFromForm = async (input: CreateManualClientFormInput) => {
+    await maybeAutoSaveActiveClient();
+
+    const freshSheet = createUntypedSheet(input.clientName, {
+      naturalHairStatus: input.naturalHairStatus,
+      naturalHairDetail: input.naturalHairDetail,
+      clientNotes: input.clientNotes,
+    });
+
+    const initialSlots: ClientPhotoSlot[] = input.files.slice(0, 3).map((file, idx) => {
+      const url = URL.createObjectURL(file);
+      ownedBlobUrlsRef.current.add(url);
+      const meta = UPLOAD_PHOTO_LABELS[idx] ?? {
+        label: `${idx + 1} · Photo ${idx + 1}`,
+        shortLabel: `Photo ${idx + 1}`,
+      };
+      return {
+        id: `upload-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+        label: meta.label,
+        shortLabel: meta.shortLabel,
+        url,
+        filename: file.name,
+        contentType: file.type || 'image/jpeg',
+        file,
+      };
+    });
+
+    const saved = await persistManualClient({
+      silentToast: true,
+      targetSheet: freshSheet,
+      targetPhotos: initialSlots,
+      targetCoverIdx: 0,
+    });
+
+    if (!saved) {
+      throw new Error('Could not save new manual client');
+    }
+
+    const hydratedSlots: ClientPhotoSlot[] = saved.photos.map((meta, idx) => {
+      const url =
+        initialSlots[idx]?.url ||
+        meta.staticUrl ||
+        meta.previewUrl ||
+        (meta.key ? cachedR2UrlsRef.current.get(meta.key) : undefined) ||
+        '';
+      return {
+        id: meta.id,
+        label: meta.label,
+        shortLabel: meta.shortLabel,
+        url,
+        r2Key: meta.key || undefined,
+        filename: meta.filename,
+        contentType: meta.contentType,
+        staticUrl: meta.staticUrl,
+      };
+    });
+
+    setSheet(saved.sheet);
+    setClientPhotos(hydratedSlots);
+    setActivePhotoIndex(0);
+    setCoverPhotoIndex(saved.coverPhotoIndex);
+    setHasUnsavedChanges(false);
+    setConfirmDeleteActive(false);
+    setTab('drape');
+    showToast(
+      `Saved "${saved.sheet.clientName}" (${hydratedSlots.length} ${hydratedSlots.length === 1 ? 'photo' : 'photos'}) — ready to analyze`,
+    );
+  };
+
+  const handleOpenManualClient = async (
+    client: ManualClientRecord,
+    targetTab: 'drape' | 'build' = 'drape',
+  ) => {
+    if (client.id === sheet.id && !sheet.bookingId) {
+      setTab(targetTab);
+      return;
+    }
+
+    const autoSavedName = await maybeAutoSaveActiveClient();
+
+    const rawLoadedSlots = await Promise.all(
+      client.photos.map(async (photo): Promise<ClientPhotoSlot | null> => {
+        let url: string | null =
+          photo.staticUrl ||
+          photo.previewUrl ||
+          (photo.key ? cachedR2UrlsRef.current.get(photo.key) ?? null : null);
+
+        if (!url && photo.key) {
+          url = await fetchAdminManualPhotoBlobUrl(photo, activePasscode);
+          if (url) {
+            cachedR2UrlsRef.current.set(photo.key, url);
+            if (url.startsWith('blob:')) ownedBlobUrlsRef.current.add(url);
+            setManualPhotoUrls((prev) => ({ ...prev, [photo.key]: url! }));
+          }
+        }
+        if (!url) return null;
+        return {
+          id: photo.id,
+          label: photo.label,
+          shortLabel: photo.shortLabel,
+          url,
+          r2Key: photo.key || undefined,
+          filename: photo.filename,
+          contentType: photo.contentType,
+          staticUrl: photo.staticUrl,
+        };
+      }),
+    );
+    const loadedSlots = rawLoadedSlots.filter((p): p is ClientPhotoSlot => p !== null);
+
+    setSheet({
+      ...client.sheet,
+      id: client.id,
+      bookingId: undefined,
+      coverPhotoIndex: client.coverPhotoIndex,
+    });
+    setClientPhotos(loadedSlots);
+    setActivePhotoIndex(0);
+    setCoverPhotoIndex(client.coverPhotoIndex);
+    setHasUnsavedChanges(false);
+    setConfirmDeleteActive(false);
+    setTab(targetTab);
+
+    const openName = client.sheet.clientName?.trim() || 'Untitled Client';
+    showToast(
+      autoSavedName
+        ? `Saved "${autoSavedName}" · Opened "${openName}" (${loadedSlots.length} ${loadedSlots.length === 1 ? 'photo' : 'photos'})`
+        : `Opened "${openName}" (${loadedSlots.length} ${loadedSlots.length === 1 ? 'photo' : 'photos'})`,
+    );
+  };
+
+  const handleDeleteManualClient = async (clientId: string) => {
+    const target = manualClients.find((c) => c.id === clientId);
+    try {
+      await deleteAdminManualClient(clientId, activePasscode);
+      if (target) {
+        for (const p of target.photos) {
+          if (p.key) {
+            const cachedUrl = cachedR2UrlsRef.current.get(p.key);
+            if (cachedUrl && cachedUrl.startsWith('blob:')) {
+              URL.revokeObjectURL(cachedUrl);
+              ownedBlobUrlsRef.current.delete(cachedUrl);
+            }
+            cachedR2UrlsRef.current.delete(p.key);
+          }
+        }
+      }
+      setManualClients((prev) => prev.filter((c) => c.id !== clientId));
+      setConfirmDeleteActive(false);
+
+      if (sheet.id === clientId && !sheet.bookingId) {
+        setSheet(createUntypedSheet(''));
+        setClientPhotos([]);
+        setActivePhotoIndex(0);
+        setCoverPhotoIndex(0);
+        setHasUnsavedChanges(false);
+      }
+      showToast(`Deleted "${target?.sheet.clientName?.trim() || 'manual client'}"`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not delete manual client');
+    }
+  };
+
+  const handleStartFreshManualClient = async () => {
+    const autoSavedName = await maybeAutoSaveActiveClient();
+    setSheet(createUntypedSheet(''));
+    setClientPhotos([]);
+    setActivePhotoIndex(0);
+    setCoverPhotoIndex(0);
+    setHasUnsavedChanges(false);
+    setConfirmDeleteActive(false);
+    setTab('drape');
+    showToast(
+      autoSavedName
+        ? `Saved "${autoSavedName}" · Started fresh manual client`
+        : 'Started fresh untyped manual client',
+    );
   };
 
   const handleSelectSeason = (newSlug: string) => {
@@ -216,10 +630,11 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
     const preservedPowerFive =
       !sheet.seasonSlug && sheet.powerFive.length > 0 ? sheet.powerFive : fresh.powerFive;
 
-    setSheet({
+    updateSheet({
       ...fresh,
       id: sheet.id,
       bookingId: sheet.bookingId,
+      coverPhotoIndex,
       sessionDate: sheet.sessionDate,
       naturalHairStatus: sheet.naturalHairStatus,
       naturalHairDetail: sheet.naturalHairDetail,
@@ -242,7 +657,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
 
   const handleSelectMakeupTier = (tier: MakeupBrandTier) => {
     if (!season) return;
-    setSheet((prev) => ({
+    updateSheet((prev) => ({
       ...prev,
       makeupBrandTier: tier,
       makeupProducts: getDefaultMakeupProducts(season.slug, tier),
@@ -251,7 +666,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   };
 
   const handleUpdateMakeupProduct = (idx: number, patch: Partial<MakeupProductRec>) => {
-    setSheet((prev) => ({
+    updateSheet((prev) => ({
       ...prev,
       makeupProducts: (prev.makeupProducts ?? []).map((item, i) =>
         i === idx ? { ...item, ...patch } : item,
@@ -261,7 +676,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
 
   const handleResetMakeupProducts = () => {
     if (!season) return;
-    setSheet((prev) => ({
+    updateSheet((prev) => ({
       ...prev,
       makeupProducts: getDefaultMakeupProducts(season.slug, makeupBrandTier),
     }));
@@ -276,9 +691,10 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
       naturalHairDetail: sheet.naturalHairDetail,
       clientNotes: sheet.clientNotes,
     });
-    setSheet({
+    updateSheet({
       ...reset,
       id: sheet.id,
+      coverPhotoIndex,
       colorDna: sheet.colorDna,
       powerFive: [],
       chiaraNote: sheet.chiaraNote,
@@ -289,7 +705,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   const handleSelectLean = (mode: LeanMode) => {
     if (!season || !sisterSeason) return;
     const copy = buildWheelCopy(season.slug, mode);
-    setSheet((prev) => ({
+    updateSheet((prev) => ({
       ...prev,
       leanMode: mode,
       subPlacement: copy.subPlacement,
@@ -308,7 +724,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   };
 
   const handleSelectContrast = (level: (typeof CONTRAST_OPTIONS)[number]) => {
-    setSheet((prev) => ({
+    updateSheet((prev) => ({
       ...prev,
       contrastLevel: level,
       contrastNote: CONTRAST_DESCRIPTIONS[level],
@@ -326,7 +742,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
       .map((id) => CLOSET_PRESET_OPTIONS.find((o) => o.id === id)?.buildNote(season.slug))
       .filter((n): n is { topic: string; guidance: string } => Boolean(n));
 
-    setSheet((prev) => ({
+    updateSheet((prev) => ({
       ...prev,
       selectedClosetPresets: nextIds,
       closetNotes: presetNotes,
@@ -353,7 +769,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
 
       if (replaceAll) {
         prev.forEach((p) => {
-          if (ownedBlobUrlsRef.current.has(p.url)) {
+          if (!p.r2Key && ownedBlobUrlsRef.current.has(p.url)) {
             URL.revokeObjectURL(p.url);
             ownedBlobUrlsRef.current.delete(p.url);
           }
@@ -374,6 +790,9 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
           label: meta.label,
           shortLabel: meta.shortLabel,
           url,
+          filename: file.name,
+          contentType: file.type || 'image/jpeg',
+          file,
         });
       });
 
@@ -384,13 +803,14 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
       setActivePhotoIndex(0);
       setCoverPhotoIndex(0);
     }
+    setHasUnsavedChanges(true);
     e.target.value = '';
   };
 
   const handleRemovePhoto = (idxToRemove: number) => {
     setClientPhotos((prev) => {
       const target = prev[idxToRemove];
-      if (target && ownedBlobUrlsRef.current.has(target.url)) {
+      if (target && !target.r2Key && ownedBlobUrlsRef.current.has(target.url)) {
         URL.revokeObjectURL(target.url);
         ownedBlobUrlsRef.current.delete(target.url);
       }
@@ -403,12 +823,13 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
       });
       return next;
     });
+    setHasUnsavedChanges(true);
   };
 
   const handleSampleDnaHex = (hex: string) => {
     const sampledFeature = sheet.colorDna[activeDnaIndex]?.feature ?? 'DNA';
 
-    setSheet((prev) => ({
+    updateSheet((prev) => ({
       ...prev,
       colorDna: prev.colorDna.map((item, idx) =>
         idx === activeDnaIndex ? { ...item, hex, label: item.feature } : item,
@@ -420,7 +841,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   };
 
   const togglePowerColor = (swatch: { name: string; hex: string }) => {
-    setSheet((prev) => {
+    updateSheet((prev) => {
       const exists = prev.powerFive.some((p) => p.hex.toLowerCase() === swatch.hex.toLowerCase());
       if (exists) {
         return {
@@ -443,7 +864,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   };
 
   const toggleAnchorNeutral = (swatch: { name: string; hex: string }) => {
-    setSheet((prev) => {
+    updateSheet((prev) => {
       const exists = prev.anchorNeutrals.some(
         (n) => n.hex.toLowerCase() === swatch.hex.toLowerCase(),
       );
@@ -476,7 +897,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
 
   const toggleSisterBorrow = (swatch: { name: string; hex: string }) => {
     if (!sisterSeason) return;
-    setSheet((prev) => {
+    updateSheet((prev) => {
       const exists = prev.borrowFromSister.some(
         (b) => b.hex.toLowerCase() === swatch.hex.toLowerCase(),
       );
@@ -523,7 +944,10 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
       try {
         const parsed = JSON.parse(String(reader.result)) as PersonalizedSheetData;
         if (parsed && typeof parsed.seasonSlug === 'string' && Array.isArray(parsed.powerFive)) {
-          setSheet(parsed);
+          updateSheet(parsed);
+          if (parsed.coverPhotoIndex !== undefined) {
+            setCoverPhotoIndex(parsed.coverPhotoIndex);
+          }
           showToast(`Imported "${parsed.clientName || 'Client Profile'}"`);
         }
       } catch {
@@ -671,11 +1095,18 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={handleSaveDraft}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2E1A1F] text-[#FFFBF5] text-xs font-medium tracking-wider uppercase hover:bg-[#42252C]"
+                disabled={savingClient}
+                onClick={() => void handleSaveActiveClient()}
+                className="relative inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2E1A1F] text-[#FFFBF5] text-xs font-medium tracking-wider uppercase hover:bg-[#42252C] disabled:opacity-60"
               >
                 <Save aria-hidden="true" className="w-3.5 h-3.5" />
-                Save
+                {savingClient ? 'Saving…' : 'Save'}
+                {hasUnsavedChanges && !savingClient && (
+                  <span
+                    aria-label="Unsaved changes"
+                    className="w-2 h-2 rounded-full bg-[#FFB84D] shrink-0"
+                  />
+                )}
               </button>
 
               <button
@@ -715,29 +1146,79 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
             </div>
           </div>
 
+          {/* Active Client Switcher & Actions Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-foreground/10">
-            {/* Saved Drafts & Backup */}
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative inline-flex items-center">
+                <Users
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-2.5 w-3.5 h-3.5 text-[#8B1538]"
+                />
                 <select
-                  aria-label="Saved client drafts"
-                  value={drafts.some((d) => d.id === sheet.id) ? sheet.id : ''}
+                  aria-label="Switch saved client"
+                  value={
+                    isSavedManualClient
+                      ? `manual:${sheet.id}`
+                      : isSavedDraft
+                        ? `draft:${sheet.id}`
+                        : ''
+                  }
                   onChange={(e) => {
-                    const found = drafts.find((d) => d.id === e.target.value);
-                    if (found) {
-                      setSheet(found);
-                      showToast(`Loaded "${found.clientName || 'Untitled'}"`);
+                    const val = e.target.value;
+                    if (val.startsWith('manual:')) {
+                      const id = val.slice('manual:'.length);
+                      const found = manualClients.find((c) => c.id === id);
+                      if (found) {
+                        void handleOpenManualClient(
+                          found,
+                          tab === 'schedule' ? 'drape' : tab === 'build' ? 'build' : 'drape',
+                        );
+                      }
+                    } else if (val.startsWith('draft:')) {
+                      const id = val.slice('draft:'.length);
+                      const found = drafts.find((d) => d.id === id);
+                      if (found) {
+                        setSheet(found);
+                        setCoverPhotoIndex(found.coverPhotoIndex ?? 0);
+                        setHasUnsavedChanges(false);
+                        showToast(`Loaded "${found.clientName || 'Untitled'}"`);
+                      }
                     }
                   }}
-                  className="appearance-none pl-3 pr-8 py-1.5 rounded-lg bg-[#FFFBF5] border border-foreground/15 text-xs text-foreground focus:border-[#8B1538] outline-none"
+                  className="appearance-none pl-8 pr-8 py-1.5 rounded-lg bg-[#FFFBF5] border border-foreground/15 text-xs font-medium text-foreground focus:border-[#8B1538] outline-none max-w-[260px] sm:max-w-[320px]"
                 >
-                  <option value="">Drafts ({drafts.length})</option>
-                  {drafts.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.clientName || 'Untitled'} —{' '}
-                      {d.seasonSlug ? getColorTypeBySlug(d.seasonSlug)?.name : 'Not Yet Typed'}
-                    </option>
-                  ))}
+                  <option value="">
+                    {sheet.clientName.trim()
+                      ? `Active: ${sheet.clientName.trim()} (Unsaved)`
+                      : `Saved Clients (${manualClients.length + drafts.length})`}
+                  </option>
+                  {manualClients.length > 0 && (
+                    <optgroup label={`Manual Clients (${manualClients.length})`}>
+                      {manualClients.map((c) => {
+                        const typeLabel = c.sheet.seasonSlug
+                          ? getColorTypeBySlug(c.sheet.seasonSlug)?.name
+                          : 'Typing';
+                        const photoTag =
+                          c.photos.length > 0 ? ` · ${c.photos.length}p` : '';
+                        return (
+                          <option key={c.id} value={`manual:${c.id}`}>
+                            {c.sheet.clientName?.trim() || 'Untitled'} — {typeLabel}
+                            {photoTag}
+                          </option>
+                        );
+                      })}
+                    </optgroup>
+                  )}
+                  {drafts.length > 0 && (
+                    <optgroup label={`Booking Drafts (${drafts.length})`}>
+                      {drafts.map((d) => (
+                        <option key={d.id} value={`draft:${d.id}`}>
+                          {d.clientName || 'Untitled'} —{' '}
+                          {d.seasonSlug ? getColorTypeBySlug(d.seasonSlug)?.name : 'Not Yet Typed'}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
                 <ChevronDown
                   aria-hidden="true"
@@ -747,18 +1228,12 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
 
               <button
                 type="button"
-                onClick={() => {
-                  setSheet(createUntypedSheet(''));
-                  setClientPhotos([]);
-                  setActivePhotoIndex(0);
-                  setCoverPhotoIndex(0);
-                  setTab('drape');
-                  showToast('Started fresh untyped client');
-                }}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-foreground/15 text-xs text-foreground/80 hover:border-[#8B1538]"
+                disabled={savingClient}
+                onClick={() => void handleStartFreshManualClient()}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-foreground/15 bg-white text-xs font-medium text-foreground/80 hover:border-[#8B1538] hover:text-[#8B1538] transition-colors"
               >
                 <Plus aria-hidden="true" className="w-3.5 h-3.5" />
-                New
+                New Client
               </button>
 
               <button
@@ -770,52 +1245,79 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                     leanMode: 'balanced',
                     selectedClosetPresets: ['black-closet', 'wrong-metal', 'prints-scale'],
                   });
-                  if (clientPhotos.length === 0) {
-                    setClientPhotos([
-                      {
-                        id: 'sample-photo-1',
-                        label: '1 · Natural Daylight',
-                        shortLabel: 'Daylight',
-                        url: '/models/true-summer-1.webp',
-                      },
-                      {
-                        id: 'sample-photo-2',
-                        label: '2 · Hair Pulled Back',
-                        shortLabel: 'Hair Back',
-                        url: '/models/true-summer-2.webp',
-                      },
-                      {
-                        id: 'sample-photo-3',
-                        label: '3 · Close-Up Features',
-                        shortLabel: 'Close-Up',
-                        url: '/models/true-summer-3.webp',
-                      },
-                    ]);
-                    setActivePhotoIndex(0);
-                    setCoverPhotoIndex(0);
-                  }
-                  showToast('Loaded sample');
+                  setClientPhotos([
+                    {
+                      id: 'sample-photo-1',
+                      label: '1 · Natural Daylight',
+                      shortLabel: 'Daylight',
+                      url: '/models/true-summer-1.webp',
+                      staticUrl: '/models/true-summer-1.webp',
+                    },
+                    {
+                      id: 'sample-photo-2',
+                      label: '2 · Hair Pulled Back',
+                      shortLabel: 'Hair Back',
+                      url: '/models/true-summer-2.webp',
+                      staticUrl: '/models/true-summer-2.webp',
+                    },
+                    {
+                      id: 'sample-photo-3',
+                      label: '3 · Close-Up Features',
+                      shortLabel: 'Close-Up',
+                      url: '/models/true-summer-3.webp',
+                      staticUrl: '/models/true-summer-3.webp',
+                    },
+                  ]);
+                  setActivePhotoIndex(0);
+                  setCoverPhotoIndex(0);
+                  setHasUnsavedChanges(false);
+                  setConfirmDeleteActive(false);
+                  showToast('Loaded sample preview');
                 }}
                 className="px-2.5 py-1.5 rounded-lg border border-foreground/15 text-xs text-foreground/80 hover:border-[#8B1538]"
               >
                 Sample
               </button>
 
-              {drafts.some((d) => d.id === sheet.id) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = drafts.filter((d) => d.id !== sheet.id);
-                    persistDrafts(next);
-                    setSheet(next[0] ?? createUntypedSheet(''));
-                    showToast('Deleted draft');
-                  }}
-                  title="Delete draft"
-                  className="p-1.5 rounded-lg border border-foreground/15 text-[#C83E4D] hover:bg-[#C83E4D]/10"
-                >
-                  <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
-                </button>
-              )}
+              {(isSavedManualClient || isSavedDraft) &&
+                (confirmDeleteActive ? (
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteActive(false)}
+                      className="px-2 py-1 rounded-lg border border-foreground/15 text-[11px] text-foreground/70 hover:text-foreground"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isSavedManualClient) {
+                          void handleDeleteManualClient(sheet.id);
+                        } else {
+                          const next = drafts.filter((d) => d.id !== sheet.id);
+                          persistDrafts(next);
+                          setSheet(next[0] ?? createUntypedSheet(''));
+                          setHasUnsavedChanges(false);
+                          setConfirmDeleteActive(false);
+                          showToast('Deleted booking draft');
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-[#C83E4D] text-white text-[11px] font-semibold hover:bg-[#A82E3C]"
+                    >
+                      Confirm Delete
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteActive(true)}
+                    title={isSavedManualClient ? 'Delete saved manual client' : 'Delete booking draft'}
+                    className="p-1.5 rounded-lg border border-foreground/15 text-[#C83E4D] hover:bg-[#C83E4D]/10"
+                  >
+                    <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
+                  </button>
+                ))}
 
               <button
                 type="button"
@@ -842,14 +1344,40 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
               />
             </div>
 
-            {/* 4 Clean Mode Tabs */}
+            {/* Active Workspace Context Pill */}
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              {isSamplePreview ? (
+                <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-foreground/8 text-foreground/70 font-medium">
+                  Sample Preview
+                </span>
+              ) : sheet.bookingId ? (
+                <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#006D77]/12 text-[#006D77] font-semibold">
+                  Booked Client: {sheet.clientName.trim() || 'Client'}
+                </span>
+              ) : isSavedManualClient ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#8B1538]/10 text-[#8B1538] font-semibold">
+                  Manual: {sheet.clientName.trim() || 'Untitled'}
+                  {hasUnsavedChanges && (
+                    <span className="text-[#B45309] font-normal">· Unsaved edits</span>
+                  )}
+                </span>
+              ) : sheet.clientName.trim() || clientPhotos.length > 0 ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#B45309]/12 text-[#B45309] font-semibold">
+                  Unsaved Manual Client — click Save to keep photos
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          {/* 6 Clean Workspace Mode Tabs */}
+          <div className="pt-3 border-t border-foreground/10">
             <div
               role="tablist"
               aria-label="Studio workspace view"
               className="inline-flex flex-wrap gap-1 p-1 rounded-xl bg-[#F5EFE6] border border-foreground/10"
             >
               {[
-                { id: 'schedule', label: 'Schedule', icon: Calendar },
+                { id: 'schedule', label: 'Clients & Schedule', icon: Calendar },
                 { id: 'wheel', label: 'Color Theory', icon: Compass },
                 { id: 'drape', label: 'Color Demos', icon: Sparkles },
                 { id: 'build', label: 'Build Profile', icon: SlidersHorizontal },
@@ -881,47 +1409,61 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
         </div>
 
         {/* ==================================================================
-            TAB: STUDIO SCHEDULE & PAID BOOKINGS INBOX
+            TAB: CLIENTS (MANUAL + BOOKINGS) & STUDIO AVAILABILITY
             ================================================================== */}
         {tab === 'schedule' && (
           <StudioSchedule
-            studioPasscode={passInput.trim() || STUDIO_PASSCODE}
+            studioPasscode={activePasscode}
             onToast={showToast}
             initialPhotoRequestBookingId={photoRequestBookingId}
             onClearInitialPhotoRequest={() => setPhotoRequestBookingId(null)}
+            manualClients={manualClients}
+            loadingManualClients={loadingManualClients}
+            activeClientId={sheet.bookingId ? '' : sheet.id}
+            manualPhotoUrls={manualPhotoUrls}
+            onOpenManualClient={handleOpenManualClient}
+            onCreateManualClient={handleCreateManualClientFromForm}
+            onDeleteManualClient={handleDeleteManualClient}
+            onRefreshManualClients={refreshManualClients}
             onLoadBookingIntoStudio={(booking: BookingRecord, loadedPhotos: ClientPhotoSlot[]) => {
-              // Resume an existing draft for this booking if Chiara already started one;
-              // otherwise always start completely UNTYPED (zero default season!)
-              const existingDraft = drafts.find((d) => d.bookingId === booking.id);
-              if (existingDraft) {
-                setSheet({
-                  ...existingDraft,
-                  clientName: booking.clientName,
-                  naturalHairStatus: booking.naturalHairStatus ?? existingDraft.naturalHairStatus,
-                  naturalHairDetail: booking.naturalHairDetail ?? existingDraft.naturalHairDetail,
-                  clientNotes: booking.notes || existingDraft.clientNotes,
-                });
-              } else {
-                setSheet(
-                  createUntypedSheet(booking.clientName, {
-                    bookingId: booking.id,
-                    sessionDate: formatDisplayDate(booking.date),
-                    naturalHairStatus: booking.naturalHairStatus,
-                    naturalHairDetail: booking.naturalHairDetail,
-                    clientNotes: booking.notes,
-                  }),
-                );
-              }
+              void (async () => {
+                await maybeAutoSaveActiveClient();
+                // Resume an existing draft for this booking if Chiara already started one;
+                // otherwise always start completely UNTYPED (zero default season!)
+                const existingDraft = drafts.find((d) => d.bookingId === booking.id);
+                if (existingDraft) {
+                  setSheet({
+                    ...existingDraft,
+                    clientName: booking.clientName,
+                    naturalHairStatus: booking.naturalHairStatus ?? existingDraft.naturalHairStatus,
+                    naturalHairDetail: booking.naturalHairDetail ?? existingDraft.naturalHairDetail,
+                    clientNotes: booking.notes || existingDraft.clientNotes,
+                  });
+                  setCoverPhotoIndex(existingDraft.coverPhotoIndex ?? 0);
+                } else {
+                  setSheet(
+                    createUntypedSheet(booking.clientName, {
+                      bookingId: booking.id,
+                      sessionDate: formatDisplayDate(booking.date),
+                      naturalHairStatus: booking.naturalHairStatus,
+                      naturalHairDetail: booking.naturalHairDetail,
+                      clientNotes: booking.notes,
+                    }),
+                  );
+                  setCoverPhotoIndex(0);
+                }
 
-              setClientPhotos(loadedPhotos);
-              setActivePhotoIndex(0);
-              setCoverPhotoIndex(0);
-              setTab('drape');
-              showToast(
-                existingDraft
-                  ? `Resumed ${booking.clientName} (${loadedPhotos.length} photos)`
-                  : `Loaded ${booking.clientName} (${loadedPhotos.length} photos) — ready to analyze`,
-              );
+                setClientPhotos(loadedPhotos);
+                setActivePhotoIndex(0);
+                setHasUnsavedChanges(false);
+                setConfirmDeleteActive(false);
+                setTab('drape');
+                showToast(
+                  existingDraft
+                    ? `Resumed ${booking.clientName} (${loadedPhotos.length} photos)`
+                    : `Loaded ${booking.clientName} (${loadedPhotos.length} photos) — ready to analyze`,
+                );
+              })();
             }}
           />
         )}
@@ -945,6 +1487,12 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
             isActive={tab === 'drape'}
             clientSessionKey={sheet.id}
             clientName={sheet.clientName}
+            isManualClient={isManualWorkspace}
+            onClientNameChange={
+              isManualWorkspace
+                ? (nextName) => updateSheet((prev) => ({ ...prev, clientName: nextName }))
+                : undefined
+            }
             naturalHairStatus={sheet.naturalHairStatus}
             naturalHairDetail={sheet.naturalHairDetail}
             clientNotes={sheet.clientNotes}
@@ -960,6 +1508,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                   label: '1 · Natural Daylight',
                   shortLabel: 'Daylight',
                   url: '/models/true-summer-1.webp',
+                  staticUrl: '/models/true-summer-1.webp',
                 },
               ]);
               setActivePhotoIndex(0);
@@ -1003,7 +1552,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                     id="client-name-input"
                     type="text"
                     value={sheet.clientName}
-                    onChange={(e) => setSheet({ ...sheet, clientName: e.target.value })}
+                    onChange={(e) => updateSheet({ ...sheet, clientName: e.target.value })}
                     placeholder="Enter client name (e.g. Sarah Mitchell)"
                     className="w-full px-4 py-3 rounded-xl bg-[#FFFBF5] border-2 border-foreground/12 text-base font-medium text-foreground placeholder:text-foreground/45 focus:border-[#8B1538] outline-none"
                   />
@@ -1019,8 +1568,79 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                     id="session-date-input"
                     type="text"
                     value={sheet.sessionDate}
-                    onChange={(e) => setSheet({ ...sheet, sessionDate: e.target.value })}
+                    onChange={(e) => updateSheet({ ...sheet, sessionDate: e.target.value })}
                     className="w-full px-4 py-3 rounded-xl bg-[#FFFBF5] border border-foreground/15 text-sm text-foreground focus:border-[#8B1538] outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Natural Hair & Client Notes (editable for manual clients & intake reference) */}
+              <div className="grid md:grid-cols-12 gap-4 pt-3 border-t border-foreground/10">
+                <div className="md:col-span-6 space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-foreground/65">
+                    Natural Hair in Photos
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: 'natural', label: 'Natural' },
+                        { id: 'colored', label: 'Dyed / Highlighted' },
+                        { id: 'grey', label: 'Grey / Silver' },
+                      ] as Array<{ id: NaturalHairStatus; label: string }>
+                    ).map((opt) => {
+                      const active = sheet.naturalHairStatus === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() =>
+                            updateSheet((prev) => ({
+                              ...prev,
+                              naturalHairStatus: active ? undefined : opt.id,
+                              naturalHairDetail: active ? undefined : prev.naturalHairDetail,
+                            }))
+                          }
+                          className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+                            active
+                              ? 'border-[#2E1A1F] bg-[#2E1A1F] text-[#FFFBF5]'
+                              : 'border-foreground/12 bg-[#FFFBF5] text-foreground/75 hover:border-[#8B1538]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {(sheet.naturalHairStatus === 'colored' || sheet.naturalHairStatus === 'grey') && (
+                    <input
+                      type="text"
+                      value={sheet.naturalHairDetail ?? ''}
+                      onChange={(e) =>
+                        updateSheet((prev) => ({ ...prev, naturalHairDetail: e.target.value }))
+                      }
+                      placeholder="Natural root / childhood hair color (optional)"
+                      className={inputClass}
+                    />
+                  )}
+                </div>
+
+                <div className="md:col-span-6 space-y-1.5">
+                  <label
+                    htmlFor="client-intake-notes"
+                    className="block text-[11px] font-semibold uppercase tracking-[0.18em] text-foreground/65"
+                  >
+                    Private Analysis Notes (Optional)
+                  </label>
+                  <input
+                    id="client-intake-notes"
+                    type="text"
+                    value={sheet.clientNotes ?? ''}
+                    onChange={(e) =>
+                      updateSheet((prev) => ({ ...prev, clientNotes: e.target.value }))
+                    }
+                    placeholder="e.g. Olive overtone, test Soft vs True Autumn drapes"
+                    className={inputClass}
                   />
                 </div>
               </div>
@@ -1061,7 +1681,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                           key={`cover-${p.id}`}
                           type="button"
                           aria-pressed={isCover}
-                          onClick={() => setCoverPhotoIndex(idx)}
+                          onClick={() => updateCoverPhotoIndex(idx)}
                           className={`group flex items-center gap-2.5 pl-2 pr-3.5 py-2 rounded-xl border text-left transition-all ${
                             isCover
                               ? 'border-[#8B1538] bg-[#FFF5F0] ring-2 ring-[#8B1538]/20'
@@ -1099,7 +1719,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                     <button
                       type="button"
                       aria-pressed={coverPhotoIndex === null}
-                      onClick={() => setCoverPhotoIndex(null)}
+                      onClick={() => updateCoverPhotoIndex(null)}
                       className={`px-3.5 py-2 rounded-xl border text-xs font-medium transition-all ${
                         coverPhotoIndex === null
                           ? 'border-[#2E1A1F] bg-[#2E1A1F] text-[#FFFBF5] font-semibold'
@@ -1111,8 +1731,8 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                   </div>
                 ) : (
                   <div className="rounded-xl border border-dashed border-foreground/15 bg-[#FFFBF5]/70 px-4 py-3 text-xs text-foreground/60">
-                    Open a client from <strong>Schedule</strong> or upload photos to pick their
-                    cover headshot.
+                    Open a client from <strong>Clients &amp; Schedule</strong> or upload photos to
+                    pick their cover headshot.
                   </div>
                 )}
               </div>
@@ -1318,7 +1938,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                           aria-label={`${dna.feature} color`}
                           value={dna.hex}
                           onChange={(e) =>
-                            setSheet((prev) => ({
+                            updateSheet((prev) => ({
                               ...prev,
                               colorDna: prev.colorDna.map((item, i) =>
                                 i === idx
@@ -1701,7 +2321,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                   id="chiara-note-input"
                   rows={3}
                   value={sheet.chiaraNote}
-                  onChange={(e) => setSheet({ ...sheet, chiaraNote: e.target.value })}
+                  onChange={(e) => updateSheet({ ...sheet, chiaraNote: e.target.value })}
                   placeholder="Optional 1–2 sentences from your live color demo..."
                   className={inputClass}
                 />
@@ -1736,7 +2356,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                       <textarea
                         rows={2}
                         value={sheet.wheelNote}
-                        onChange={(e) => setSheet({ ...sheet, wheelNote: e.target.value })}
+                        onChange={(e) => updateSheet({ ...sheet, wheelNote: e.target.value })}
                         className={inputClass}
                       />
                     </div>
@@ -1747,7 +2367,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                       <textarea
                         rows={2}
                         value={sheet.contrastNote}
-                        onChange={(e) => setSheet({ ...sheet, contrastNote: e.target.value })}
+                        onChange={(e) => updateSheet({ ...sheet, contrastNote: e.target.value })}
                         className={inputClass}
                       />
                     </div>
@@ -1761,7 +2381,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                       <textarea
                         rows={2}
                         value={sheet.hairUndertone}
-                        onChange={(e) => setSheet({ ...sheet, hairUndertone: e.target.value })}
+                        onChange={(e) => updateSheet({ ...sheet, hairUndertone: e.target.value })}
                         className={inputClass}
                       />
                     </div>
@@ -1772,7 +2392,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                       <textarea
                         rows={2}
                         value={sheet.metals}
-                        onChange={(e) => setSheet({ ...sheet, metals: e.target.value })}
+                        onChange={(e) => updateSheet({ ...sheet, metals: e.target.value })}
                         className={inputClass}
                       />
                     </div>
@@ -1784,21 +2404,21 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                         <input
                           type="text"
                           value={sheet.pocketMetals}
-                          onChange={(e) => setSheet({ ...sheet, pocketMetals: e.target.value })}
+                          onChange={(e) => updateSheet({ ...sheet, pocketMetals: e.target.value })}
                           placeholder="Metals"
                           className={inputClass}
                         />
                         <input
                           type="text"
                           value={sheet.pocketLips}
-                          onChange={(e) => setSheet({ ...sheet, pocketLips: e.target.value })}
+                          onChange={(e) => updateSheet({ ...sheet, pocketLips: e.target.value })}
                           placeholder="Best Lips"
                           className={inputClass}
                         />
                         <input
                           type="text"
                           value={sheet.pocketSkip}
-                          onChange={(e) => setSheet({ ...sheet, pocketSkip: e.target.value })}
+                          onChange={(e) => updateSheet({ ...sheet, pocketSkip: e.target.value })}
                           placeholder="Skip"
                           className={inputClass}
                         />

@@ -14,6 +14,25 @@ interface StoredHeadshotMeta {
   contentType: string;
 }
 
+interface ManualClientPhotoMeta {
+  id: string;
+  key: string;
+  label: string;
+  shortLabel: string;
+  filename: string;
+  contentType: string;
+  staticUrl?: string;
+}
+
+interface ManualClientRecord {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  sheet: Record<string, unknown>;
+  coverPhotoIndex: number | null;
+  photos: ManualClientPhotoMeta[];
+}
+
 interface BookingPhotoRequestSummary {
   token: string;
   requestedAt: string;
@@ -90,6 +109,9 @@ type RuntimeEnv = Env & WorkerSecrets;
 
 const AVAILABILITY_KEY = 'studio:availability:v1';
 const BOOKINGS_INDEX_KEY = 'studio:bookings:index:v1';
+const MANUAL_CLIENTS_INDEX_KEY = 'studio:manual-clients:index:v1';
+const MAX_MANUAL_CLIENTS = 200;
+const MAX_MANUAL_PHOTOS = 3;
 const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
 const SLOT_HOLD_SECONDS = 20 * 60; // 20-minute Stripe checkout reservation hold
 
@@ -187,6 +209,303 @@ async function saveBookingRecord(env: RuntimeEnv, booking: BookingRecord): Promi
     const nextIds = [booking.id, ...existingIds].slice(0, 500);
     await env.BOOKING_KV.put(BOOKINGS_INDEX_KEY, JSON.stringify(nextIds));
   }
+}
+
+async function listManualClients(env: RuntimeEnv): Promise<ManualClientRecord[]> {
+  const ids = (await env.BOOKING_KV.get<string[]>(MANUAL_CLIENTS_INDEX_KEY, 'json')) ?? [];
+  const records = await Promise.all(
+    ids.map((id) => env.BOOKING_KV.get<ManualClientRecord>(`manual-client:${id}`, 'json')),
+  );
+  return records
+    .filter((c): c is ManualClientRecord => c !== null)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+async function saveManualClientRecord(env: RuntimeEnv, record: ManualClientRecord): Promise<void> {
+  await env.BOOKING_KV.put(`manual-client:${record.id}`, JSON.stringify(record));
+  const existingIds =
+    (await env.BOOKING_KV.get<string[]>(MANUAL_CLIENTS_INDEX_KEY, 'json')) ?? [];
+  const nextIds = [record.id, ...existingIds.filter((id) => id !== record.id)].slice(
+    0,
+    MAX_MANUAL_CLIENTS,
+  );
+  await env.BOOKING_KV.put(MANUAL_CLIENTS_INDEX_KEY, JSON.stringify(nextIds));
+}
+
+interface IncomingManualPhotoSlot {
+  id: string;
+  label: string;
+  shortLabel: string;
+  existingKey?: string;
+  uploadField?: string;
+  filename?: string;
+  contentType?: string;
+  staticUrl?: string;
+}
+
+function isValidManualClientId(id: string): boolean {
+  return /^[a-zA-Z0-9_-]{4,80}$/.test(id);
+}
+
+async function handleSaveManualClient(
+  request: Request,
+  env: RuntimeEnv,
+  clientId: string,
+): Promise<Response> {
+  if (!isValidManualClientId(clientId)) {
+    return jsonResponse({ error: 'Invalid manual client ID.' }, request, env, 400);
+  }
+
+  const existing = await env.BOOKING_KV.get<ManualClientRecord>(`manual-client:${clientId}`, 'json');
+  const existingKeySet = new Set(
+    (existing?.photos ?? []).map((p) => p.key).filter((k) => k.startsWith(`manual/${clientId}/`)),
+  );
+
+  let sheetData: Record<string, unknown> | null = null;
+  let coverPhotoIndex: number | null = 0;
+  let incomingSlots: IncomingManualPhotoSlot[] = [];
+  let formData: FormData | null = null;
+
+  const contentTypeHeader = request.headers.get('Content-Type') ?? '';
+  if (contentTypeHeader.includes('multipart/form-data')) {
+    try {
+      formData = await request.formData();
+      const rawPayload = String(formData.get('payload') ?? '');
+      const parsed = JSON.parse(rawPayload) as {
+        sheet?: Record<string, unknown>;
+        coverPhotoIndex?: number | null;
+        photoSlots?: IncomingManualPhotoSlot[];
+      };
+      sheetData = parsed.sheet && typeof parsed.sheet === 'object' ? parsed.sheet : null;
+      coverPhotoIndex =
+        parsed.coverPhotoIndex === null
+          ? null
+          : typeof parsed.coverPhotoIndex === 'number'
+            ? parsed.coverPhotoIndex
+            : 0;
+      incomingSlots = Array.isArray(parsed.photoSlots) ? parsed.photoSlots : [];
+    } catch {
+      return jsonResponse({ error: 'Invalid multipart manual client payload.' }, request, env, 400);
+    }
+  } else {
+    try {
+      const parsed = (await request.json()) as {
+        sheet?: Record<string, unknown>;
+        coverPhotoIndex?: number | null;
+        photoSlots?: IncomingManualPhotoSlot[];
+      };
+      sheetData = parsed.sheet && typeof parsed.sheet === 'object' ? parsed.sheet : null;
+      coverPhotoIndex =
+        parsed.coverPhotoIndex === null
+          ? null
+          : typeof parsed.coverPhotoIndex === 'number'
+            ? parsed.coverPhotoIndex
+            : 0;
+      incomingSlots = Array.isArray(parsed.photoSlots) ? parsed.photoSlots : [];
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON manual client payload.' }, request, env, 400);
+    }
+  }
+
+  if (!sheetData) {
+    return jsonResponse({ error: 'Missing client profile sheet data.' }, request, env, 400);
+  }
+
+  if (incomingSlots.length > MAX_MANUAL_PHOTOS) {
+    return jsonResponse(
+      { error: `Manual clients support up to ${MAX_MANUAL_PHOTOS} photos.` },
+      request,
+      env,
+      400,
+    );
+  }
+
+  const finalPhotos: ManualClientPhotoMeta[] = [];
+  const newlyUploadedKeys: string[] = [];
+
+  try {
+    for (let i = 0; i < incomingSlots.length; i++) {
+      const slot = incomingSlots[i];
+      const slotId =
+        typeof slot.id === 'string' && slot.id.trim()
+          ? slot.id.trim().slice(0, 80)
+          : `photo-${i + 1}`;
+      const label =
+        typeof slot.label === 'string' && slot.label.trim()
+          ? slot.label.trim().slice(0, 60)
+          : `${i + 1} · Photo ${i + 1}`;
+      const shortLabel =
+        typeof slot.shortLabel === 'string' && slot.shortLabel.trim()
+          ? slot.shortLabel.trim().slice(0, 30)
+          : `Photo ${i + 1}`;
+
+      if (slot.uploadField && formData) {
+        const entry = formData.get(slot.uploadField);
+        if (!(entry instanceof File) || entry.size === 0) {
+          return jsonResponse(
+            { error: `Uploaded photo for slot ${i + 1} is empty or missing.` },
+            request,
+            env,
+            400,
+          );
+        }
+        if (entry.size > MAX_PHOTO_BYTES) {
+          return jsonResponse(
+            { error: `"${entry.name}" exceeds the 15 MB per-photo limit.` },
+            request,
+            env,
+            400,
+          );
+        }
+        const mime = entry.type || 'image/jpeg';
+        if (!mime.startsWith('image/')) {
+          return jsonResponse(
+            { error: `"${entry.name}" must be an image file.` },
+            request,
+            env,
+            400,
+          );
+        }
+
+        const safeExt = (entry.name.split('.').pop() || 'jpg')
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, '');
+        const key = `manual/${clientId}/photo-${i + 1}-${crypto.randomUUID()}.${safeExt || 'jpg'}`;
+
+        await env.HEADSHOTS_BUCKET.put(key, entry.stream(), {
+          httpMetadata: { contentType: mime },
+          customMetadata: {
+            manualClientId: clientId,
+            slotIndex: String(i + 1),
+            originalFilename: entry.name.slice(0, 120),
+          },
+        });
+        newlyUploadedKeys.push(key);
+
+        finalPhotos.push({
+          id: slotId,
+          key,
+          label,
+          shortLabel,
+          filename: entry.name.slice(0, 120),
+          contentType: mime,
+        });
+      } else if (slot.existingKey && existingKeySet.has(slot.existingKey)) {
+        const prevMeta = existing?.photos.find((p) => p.key === slot.existingKey);
+        finalPhotos.push({
+          id: slotId,
+          key: slot.existingKey,
+          label,
+          shortLabel,
+          filename: slot.filename || prevMeta?.filename || `photo-${i + 1}.jpg`,
+          contentType: slot.contentType || prevMeta?.contentType || 'image/jpeg',
+        });
+      } else if (
+        typeof slot.staticUrl === 'string' &&
+        slot.staticUrl.startsWith('/') &&
+        !slot.staticUrl.includes('..')
+      ) {
+        finalPhotos.push({
+          id: slotId,
+          key: '',
+          label,
+          shortLabel,
+          filename: slot.filename || `photo-${i + 1}.webp`,
+          contentType: slot.contentType || 'image/webp',
+          staticUrl: slot.staticUrl.slice(0, 200),
+        });
+      }
+    }
+  } catch (uploadErr) {
+    // Roll back any newly uploaded R2 photos if an error occurred partway through
+    await Promise.all(
+      newlyUploadedKeys.map((k) => env.HEADSHOTS_BUCKET.delete(k).catch(() => undefined)),
+    );
+    throw uploadErr;
+  }
+
+  const normalizedCoverIndex =
+    coverPhotoIndex === null
+      ? null
+      : finalPhotos.length === 0
+        ? 0
+        : Math.max(0, Math.min(Math.floor(coverPhotoIndex), finalPhotos.length - 1));
+
+  const nowIso = new Date().toISOString();
+  const record: ManualClientRecord = {
+    id: clientId,
+    createdAt: existing?.createdAt ?? nowIso,
+    updatedAt: nowIso,
+    sheet: {
+      ...sheetData,
+      id: clientId,
+      bookingId: undefined,
+      updatedAt: nowIso,
+      coverPhotoIndex: normalizedCoverIndex,
+    },
+    coverPhotoIndex: normalizedCoverIndex,
+    photos: finalPhotos,
+  };
+
+  await saveManualClientRecord(env, record);
+
+  // Clean up any removed R2 photos from previous revision
+  const retainedKeySet = new Set(finalPhotos.map((p) => p.key).filter(Boolean));
+  const removedKeys = Array.from(existingKeySet).filter((k) => !retainedKeySet.has(k));
+  if (removedKeys.length > 0) {
+    await Promise.all(
+      removedKeys.map((k) => env.HEADSHOTS_BUCKET.delete(k).catch(() => undefined)),
+    );
+  }
+
+  console.log(
+    JSON.stringify({
+      message: 'manual_client_saved',
+      clientId,
+      photoCount: finalPhotos.length,
+      uploadedCount: newlyUploadedKeys.length,
+      removedCount: removedKeys.length,
+    }),
+  );
+
+  return jsonResponse({ ok: true, client: record }, request, env);
+}
+
+async function handleDeleteManualClient(
+  request: Request,
+  env: RuntimeEnv,
+  clientId: string,
+): Promise<Response> {
+  if (!isValidManualClientId(clientId)) {
+    return jsonResponse({ error: 'Invalid manual client ID.' }, request, env, 400);
+  }
+
+  const existing = await env.BOOKING_KV.get<ManualClientRecord>(`manual-client:${clientId}`, 'json');
+  if (!existing) {
+    return jsonResponse({ error: 'Manual client not found.' }, request, env, 404);
+  }
+
+  const keysToDelete = (existing.photos ?? [])
+    .map((p) => p.key)
+    .filter((k) => k.startsWith(`manual/${clientId}/`));
+
+  await Promise.all(keysToDelete.map((k) => env.HEADSHOTS_BUCKET.delete(k).catch(() => undefined)));
+  await env.BOOKING_KV.delete(`manual-client:${clientId}`);
+
+  const existingIds =
+    (await env.BOOKING_KV.get<string[]>(MANUAL_CLIENTS_INDEX_KEY, 'json')) ?? [];
+  const nextIds = existingIds.filter((id) => id !== clientId);
+  await env.BOOKING_KV.put(MANUAL_CLIENTS_INDEX_KEY, JSON.stringify(nextIds));
+
+  console.log(
+    JSON.stringify({
+      message: 'manual_client_deleted',
+      clientId,
+      deletedPhotos: keysToDelete.length,
+    }),
+  );
+
+  return jsonResponse({ ok: true, id: clientId }, request, env);
 }
 
 function slotLockKey(date: string, time: string): string {
@@ -2512,6 +2831,26 @@ export default {
           return jsonResponse({ bookings }, request, env);
         }
 
+        // Manual Clients (profiles + manually uploaded photos Chiara is actively typing)
+        if (request.method === 'GET' && pathname === '/api/admin/manual-clients') {
+          const clients = await listManualClients(env);
+          return jsonResponse({ clients }, request, env);
+        }
+
+        if (request.method === 'PUT' && pathname.startsWith('/api/admin/manual-clients/')) {
+          const clientId = decodeURIComponent(
+            pathname.slice('/api/admin/manual-clients/'.length),
+          ).trim();
+          return await handleSaveManualClient(request, env, clientId);
+        }
+
+        if (request.method === 'DELETE' && pathname.startsWith('/api/admin/manual-clients/')) {
+          const clientId = decodeURIComponent(
+            pathname.slice('/api/admin/manual-clients/'.length),
+          ).trim();
+          return await handleDeleteManualClient(request, env, clientId);
+        }
+
         // Request better/replacement daylight headshots from a client via a private upload link
         if (
           request.method === 'POST' &&
@@ -2852,7 +3191,8 @@ export default {
 
         if (request.method === 'GET' && pathname.startsWith('/api/admin/photos/')) {
           const key = decodeURIComponent(pathname.slice('/api/admin/photos/'.length));
-          if (!key.startsWith('bookings/')) {
+          const isAllowedPrefix = key.startsWith('bookings/') || key.startsWith('manual/');
+          if (!isAllowedPrefix || key.includes('..') || key.includes('\\')) {
             return jsonResponse({ error: 'Invalid photo key' }, request, env, 400);
           }
           const object = await env.HEADSHOTS_BUCKET.get(key);
