@@ -44,34 +44,34 @@ export function PersonalizedDossier({
   const hasMakeupProducts = makeupTier !== 'none' && makeupProducts.length > 0;
 
   return (
-    <article className="dossier-printable rounded-3xl overflow-hidden print:overflow-visible bg-[#FFFBF5] border border-foreground/12 shadow-2xl print:shadow-none print:border-0 print:rounded-none print:bg-white">
-      {/* Cover Header — Option 1: Separated Masthead + Vertically Centered Client Hero */}
-      <header className="relative bg-gradient-to-br from-[#2E1A1F] to-[#170B10] text-[#FFFBF5] px-8 py-9 sm:px-14 sm:py-11 print:px-8 print:py-6 print:rounded-2xl print:overflow-hidden print-avoid-break">
-        {/* Masthead Bar */}
-        <div className="flex flex-col sm:flex-row print:flex-row sm:items-end print:items-end sm:justify-between print:justify-between gap-4 print:gap-4 pb-6 mb-7 print:pb-4 print:mb-5 border-b border-[#FFFBF5]/14">
-          <div className="w-44 sm:w-52 print:w-40 text-[#FFFBF5]">
+    <article className="dossier-printable rounded-2xl sm:rounded-3xl overflow-hidden print:overflow-visible bg-[#FFFBF5] border border-foreground/12 shadow-2xl print:shadow-none print:border-0 print:rounded-none print:bg-white">
+      {/* Cover Header — Option 1: Separated Masthead + Centered Client Hero (Mobile-Centered, Desktop Side-by-Side) */}
+      <header className="relative bg-gradient-to-br from-[#2E1A1F] to-[#170B10] text-[#FFFBF5] px-5 py-7 sm:px-14 sm:py-11 print:px-8 print:py-6 print:rounded-2xl print:overflow-hidden print-avoid-break">
+        {/* Masthead Bar (Side-by-side on mobile, desktop, and print) */}
+        <div className="flex flex-row items-end justify-between gap-3 sm:gap-4 pb-4 mb-6 sm:pb-6 sm:mb-7 print:pb-4 print:mb-5 border-b border-[#FFFBF5]/14">
+          <div className="w-32 sm:w-52 print:w-40 text-[#FFFBF5] shrink-0">
             <WakerobinLogo aria-hidden="true" className="w-full h-auto" />
           </div>
-          <div className="sm:text-right print:text-right text-xs print:text-[10px] tracking-[0.2em] uppercase text-[#FFFBF5]/70 space-y-1 pb-0.5">
+          <div className="text-right text-[10px] sm:text-xs print:text-[10px] tracking-[0.16em] sm:tracking-[0.2em] uppercase text-[#FFFBF5]/70 space-y-0.5 sm:space-y-1 pb-0.5">
             <div>Personal Color Profile</div>
             <div className="text-[#FFB84D]">{data.sessionDate || 'Personal Color Analysis'}</div>
           </div>
         </div>
 
-        {/* Client Hero Row (Vertically Centered Across From Framed Portrait) */}
-        <div className="flex flex-col sm:flex-row print:flex-row sm:items-center print:items-center sm:justify-between print:justify-between gap-7 sm:gap-10 print:gap-6">
+        {/* Client Hero Row (Centered portrait-first editorial cover on mobile; horizontal balanced split on sm+ and print) */}
+        <div className="flex flex-col-reverse sm:flex-row print:flex-row items-center sm:items-center print:items-center sm:justify-between print:justify-between gap-5 sm:gap-10 print:gap-6 text-center sm:text-left print:text-left">
           <div className="flex-1 min-w-0 max-w-2xl">
-            <div className="text-xs print:text-[10px] font-medium tracking-[0.22em] uppercase text-[#FFFBF5]/65 mb-2 print:mb-1.5">
+            <div className="text-[11px] sm:text-xs print:text-[10px] font-medium tracking-[0.22em] uppercase text-[#FFFBF5]/65 mb-1.5 sm:mb-2 print:mb-1.5">
               Prepared Exclusively For
             </div>
             <h1
-              className="text-4xl sm:text-6xl print:text-[42px] text-[#FFFBF5] mb-3 print:mb-1.5 leading-none"
+              className="text-4xl sm:text-6xl print:text-[42px] text-[#FFFBF5] mb-2 sm:mb-3 print:mb-1.5 leading-[1.05] sm:leading-none break-words"
               style={{ fontWeight: 500 }}
             >
               {displayName}
             </h1>
             <p
-              className="text-2xl sm:text-3xl print:text-xl italic text-[#F2A3B8]"
+              className="text-xl sm:text-3xl print:text-xl italic text-[#F2A3B8] leading-snug"
               style={{ fontFamily: 'Cormorant Garamond, serif' }}
             >
               {data.subPlacement || season.name}
@@ -80,7 +80,7 @@ export function PersonalizedDossier({
 
           {coverPhotoUrl && (
             <div className="shrink-0">
-              <div className="relative w-32 h-40 sm:w-40 sm:h-48 print:w-[116px] print:h-[140px] rounded-2xl print:rounded-xl overflow-hidden bg-[#1D1116] shadow-2xl print:shadow-none ring-2 ring-[#FFFBF5]/25">
+              <div className="relative w-28 h-36 sm:w-40 sm:h-48 print:w-[116px] print:h-[140px] rounded-2xl print:rounded-xl overflow-hidden bg-[#1D1116] shadow-2xl print:shadow-none ring-2 ring-[#FFFBF5]/25">
                 <img
                   src={coverPhotoUrl}
                   alt={`${displayName} portrait`}
@@ -96,7 +96,7 @@ export function PersonalizedDossier({
         </div>
 
         {/* Signature Client Palette Bar */}
-        <div className="grid grid-cols-5 h-3 print:h-2.5 rounded-full overflow-hidden mt-8 print:mt-5">
+        <div className="grid grid-cols-5 h-2.5 sm:h-3 print:h-2.5 rounded-full overflow-hidden mt-6 sm:mt-8 print:mt-5">
           {ribbonColors.map((hex, i) => (
             <div key={`${hex}-${i}`} style={{ backgroundColor: hex }} />
           ))}
@@ -104,8 +104,8 @@ export function PersonalizedDossier({
       </header>
 
       {/* Season Archetype Band — directly beneath Cover Header */}
-      <section className="bg-[#F6EFE6] border-b border-foreground/10 px-6 py-7 sm:px-14 sm:py-8 print:mt-3.5 print:rounded-2xl print:border print:border-foreground/10 print:px-7 print:py-4 print-avoid-break">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-2.5 print:mb-1.5">
+      <section className="bg-[#F6EFE6] border-b border-foreground/10 px-5 py-6 sm:px-14 sm:py-8 print:mt-3.5 print:rounded-2xl print:border print:border-foreground/10 print:px-7 print:py-4 print-avoid-break">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 mb-2.5 print:mb-1.5">
           <div className="inline-flex items-center gap-2 text-[11px] print:text-[10px] font-semibold tracking-[0.2em] uppercase text-[#8B1538]">
             <Sparkles aria-hidden="true" className="w-3.5 h-3.5 text-[#C83E4D]" />
             {season.name} Archetype
@@ -133,20 +133,50 @@ export function PersonalizedDossier({
         </p>
       </section>
 
-      <div className="px-6 py-10 sm:px-14 sm:py-12 space-y-12 print:px-0 print:py-5 print:space-y-6">
+      {/* Quick-Jump Section Bar (Thumb-friendly navigation for clients shopping on mobile; hidden in print) */}
+      <nav
+        aria-label="Jump to Color Profile section"
+        className="bg-[#FFFBF5] border-b border-foreground/10 px-4 sm:px-14 py-2.5 overflow-x-auto print:hidden"
+      >
+        <div className="flex items-center gap-1.5 min-w-max">
+          {[
+            { id: 'dossier-dna', label: '01 · Color DNA' },
+            { id: 'dossier-power5', label: '02 · Power 5' },
+            { id: 'dossier-palette', label: '03 · 24 Palette' },
+            { id: 'dossier-makeup', label: '04 · Makeup' },
+            { id: 'dossier-styling', label: '05 · Styling' },
+          ].map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() =>
+                document.getElementById(item.id)?.scrollIntoView({
+                  behavior: 'smooth',
+                  block: 'start',
+                })
+              }
+              className="px-3 py-1.5 rounded-full bg-white border border-foreground/12 text-[11px] font-medium text-foreground/80 hover:border-[#8B1538] hover:text-[#8B1538] active:bg-[#FFF5F0] transition-colors whitespace-nowrap"
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      </nav>
+
+      <div className="px-5 py-8 sm:px-14 sm:py-12 space-y-10 sm:space-y-12 print:px-0 print:py-5 print:space-y-6">
         {/* SECTION 1: Personal Color DNA + Exact Wheel Placement (Page 1) */}
-        <section className="print-avoid-break">
+        <section id="dossier-dna" className="scroll-mt-6 print-avoid-break">
           <div className="text-xs print:text-[10px] font-medium tracking-[0.2em] uppercase text-[#C83E4D] mb-2 print:mb-1">
             01 · Your Personal Color DNA
           </div>
           <h2
-            className="text-3xl sm:text-4xl print:text-2xl text-foreground mb-6 print:mb-3.5"
+            className="text-2xl sm:text-4xl print:text-2xl text-foreground mb-5 sm:mb-6 print:mb-3.5"
             style={{ fontWeight: 500 }}
           >
             Sampled From Your Natural Coloring
           </h2>
 
-          <div className="grid grid-cols-2 sm:grid-cols-5 print:grid-cols-5 gap-3.5 print:gap-2.5 mb-7 print:mb-4">
+          <div className="grid grid-cols-2 sm:grid-cols-5 print:grid-cols-5 gap-2.5 sm:gap-3.5 print:gap-2.5 mb-6 sm:mb-7 print:mb-4">
             {data.colorDna.map((dna, i) => (
               <div
                 key={`${dna.feature}-${i}`}
@@ -213,34 +243,46 @@ export function PersonalizedDossier({
         </section>
 
         {/* SECTION 2: Your Power 5 + 3 Anchor Neutrals (Page 2 Spread) */}
-        <section className="pt-10 border-t border-foreground/10 print:pt-1 print:border-t-0 print-page-break print-avoid-break">
+        <section
+          id="dossier-power5"
+          className="scroll-mt-6 pt-8 sm:pt-10 border-t border-foreground/10 print:pt-1 print:border-t-0 print-page-break print-avoid-break"
+        >
           <div className="text-xs print:text-[10px] font-medium tracking-[0.2em] uppercase text-[#C83E4D] mb-2 print:mb-1">
             02 · Chosen During Your Color Demos
           </div>
           <h2
-            className="text-3xl sm:text-4xl print:text-2xl text-foreground mb-2 print:mb-3.5"
+            className="text-2xl sm:text-4xl print:text-2xl text-foreground mb-2 print:mb-3.5"
             style={{ fontWeight: 500 }}
           >
             Your Power 5 &amp; Anchor Neutrals
           </h2>
-          <p className="text-sm text-foreground/75 mb-6 print:hidden">
-            If you only remember eight shades while shopping, start here. Click any swatch to copy
-            its hex code.
+          <p className="text-sm text-foreground/75 mb-5 sm:mb-6 print:hidden">
+            If you only remember eight shades while shopping, start here. Tap any swatch to copy its
+            hex code.
           </p>
 
-          <div className="grid grid-cols-2 sm:grid-cols-5 print:grid-cols-5 gap-3.5 print:gap-2.5 mb-6 print:mb-4">
+          <div className="grid grid-cols-2 sm:grid-cols-5 print:grid-cols-5 gap-2.5 sm:gap-3.5 print:gap-2.5 mb-5 sm:mb-6 print:mb-4">
             {data.powerFive.map((color, i) => {
               const textColor = getReadableTextOnHex(color.hex);
               const isCopied = copiedHex === color.hex;
+              const isOddLast = i === data.powerFive.length - 1 && data.powerFive.length % 2 === 1;
               return (
                 <button
                   key={`${color.hex}-${i}`}
                   type="button"
                   onClick={() => handleCopyHex(color.hex)}
-                  className="group text-left rounded-2xl print:rounded-xl overflow-hidden bg-white border border-foreground/10 shadow-xs print:shadow-none hover:shadow-md transition-all"
+                  className={`group text-left rounded-2xl print:rounded-xl overflow-hidden bg-white border border-foreground/10 shadow-xs print:shadow-none hover:shadow-md transition-all ${
+                    isOddLast ? 'col-span-2 sm:col-span-1 print:col-span-1' : ''
+                  }`}
                 >
                   <div
-                    className={`p-3 print:p-2.5 flex flex-col justify-between ${color.why.trim() ? 'h-22 sm:h-24 print:h-20' : 'h-28 sm:h-32 print:h-24'}`}
+                    className={`p-3 print:p-2.5 flex flex-col justify-between ${
+                      isOddLast && !color.why.trim()
+                        ? 'h-20 sm:h-32 print:h-24'
+                        : color.why.trim()
+                          ? 'h-20 sm:h-24 print:h-20'
+                          : 'h-24 sm:h-32 print:h-24'
+                    }`}
                     style={{ backgroundColor: color.hex, color: textColor }}
                   >
                     <span className="text-[10px] print:text-[9px] font-mono uppercase tracking-wider opacity-85">
@@ -260,7 +302,7 @@ export function PersonalizedDossier({
             })}
           </div>
 
-          <div className="grid sm:grid-cols-3 print:grid-cols-3 gap-4 print:gap-3">
+          <div className="grid sm:grid-cols-3 print:grid-cols-3 gap-3 sm:gap-4 print:gap-3">
             {data.anchorNeutrals.map((neutral, i) => (
               <button
                 key={`${neutral.hex}-${i}`}
@@ -289,18 +331,21 @@ export function PersonalizedDossier({
         </section>
 
         {/* SECTION 3: Full 24-Color Seasonal Palette + Shades to Avoid (Page 2 Spread) */}
-        <section className="pt-10 border-t border-foreground/10 print:pt-5 print-avoid-break">
+        <section
+          id="dossier-palette"
+          className="scroll-mt-6 pt-8 sm:pt-10 border-t border-foreground/10 print:pt-5 print-avoid-break"
+        >
           <div className="text-xs print:text-[10px] font-medium tracking-[0.2em] uppercase text-[#C83E4D] mb-2 print:mb-1">
             03 · Complete {season.name} Reference Swatches
           </div>
           <h2
-            className="text-3xl sm:text-4xl print:text-2xl text-foreground mb-6 print:mb-3.5"
+            className="text-2xl sm:text-4xl print:text-2xl text-foreground mb-5 sm:mb-6 print:mb-3.5"
             style={{ fontWeight: 500 }}
           >
             Your Full 24-Color Palette &amp; Shades to Avoid
           </h2>
 
-          <div className="grid grid-cols-3 sm:grid-cols-6 md:grid-cols-8 print:grid-cols-8 gap-2.5 print:gap-1.5 mb-6 print:mb-4">
+          <div className="grid grid-cols-3 sm:grid-cols-6 md:grid-cols-8 print:grid-cols-8 gap-2 sm:gap-2.5 print:gap-1.5 mb-5 sm:mb-6 print:mb-4">
             {[
               ...season.palette.lightNeutrals,
               ...season.palette.darkNeutrals,
@@ -327,12 +372,12 @@ export function PersonalizedDossier({
             ))}
           </div>
 
-          <div className="rounded-2xl print:rounded-xl border border-foreground/12 bg-white/75 p-5 print:p-4 flex flex-col md:flex-row print:flex-row md:items-center print:items-center gap-5 print:gap-4">
-            <div className="flex flex-wrap items-start gap-3 print:gap-2 shrink-0">
+          <div className="rounded-2xl print:rounded-xl border border-foreground/12 bg-white/75 p-4 sm:p-5 print:p-4 flex flex-col md:flex-row print:flex-row md:items-center print:items-center gap-4 sm:gap-5 print:gap-4">
+            <div className="grid grid-cols-4 sm:flex sm:flex-wrap items-start gap-2.5 sm:gap-3 print:flex print:gap-2 shrink-0">
               {season.palette.avoid.map((av) => (
                 <div
                   key={av.hex}
-                  className="w-[68px] print:w-[56px] text-center flex flex-col items-center"
+                  className="sm:w-[68px] print:w-[56px] text-center flex flex-col items-center"
                 >
                   <div
                     className="w-11 h-11 print:w-9 print:h-9 rounded-lg flex items-center justify-center border border-black/10"
@@ -358,26 +403,29 @@ export function PersonalizedDossier({
         </section>
 
         {/* SECTION 4: Makeup Color Families & Optional Curated Product Picks (Page 3 Spread) */}
-        <section className="pt-10 border-t border-foreground/10 space-y-6 print:pt-1 print:border-t-0 print:space-y-4 print-page-break">
+        <section
+          id="dossier-makeup"
+          className="scroll-mt-6 pt-8 sm:pt-10 border-t border-foreground/10 space-y-6 print:pt-1 print:border-t-0 print:space-y-4 print-page-break"
+        >
           <div className="print-avoid-break">
             <div className="text-xs print:text-[10px] font-medium tracking-[0.2em] uppercase text-[#C83E4D] mb-2 print:mb-1">
               04 · Makeup Color Direction
             </div>
             <h2
-              className="text-3xl sm:text-4xl print:text-2xl text-foreground mb-6 print:mb-3.5"
+              className="text-2xl sm:text-4xl print:text-2xl text-foreground mb-5 sm:mb-6 print:mb-3.5"
               style={{ fontWeight: 500 }}
             >
               Your Best Makeup Color Families
             </h2>
 
-            <div className="grid md:grid-cols-2 print:grid-cols-2 gap-4 print:gap-3">
+            <div className="grid md:grid-cols-2 print:grid-cols-2 gap-3.5 sm:gap-4 print:gap-3">
               {data.makeupColors.map((m, i) => (
                 <div
                   key={`${m.category}-${i}`}
-                  className="rounded-2xl print:rounded-xl bg-white border border-foreground/10 p-5 print:p-3.5 flex gap-4 print:gap-3"
+                  className="rounded-2xl print:rounded-xl bg-white border border-foreground/10 p-4 sm:p-5 print:p-3.5 flex gap-3.5 sm:gap-4 print:gap-3"
                 >
                   <div
-                    className="w-12 h-12 print:w-10 print:h-10 rounded-full shrink-0 border border-black/10 shadow-inner mt-0.5"
+                    className="w-10 h-10 sm:w-12 sm:h-12 print:w-10 print:h-10 rounded-full shrink-0 border border-black/10 shadow-inner mt-0.5"
                     style={{ backgroundColor: m.hex }}
                   />
                   <div>
@@ -439,10 +487,10 @@ export function PersonalizedDossier({
                     return (
                       <div
                         key={`${rec.category}-${rec.brand}-${i}`}
-                        className={`rounded-xl bg-[#FFFBF5] border border-foreground/10 p-4 print:p-3 flex flex-col sm:flex-row print:flex-row gap-3.5 print:gap-3 items-start ${
+                        className={`rounded-xl bg-[#FFFBF5] border border-foreground/10 p-3.5 sm:p-4 print:p-3 flex gap-3 sm:gap-3.5 print:gap-3 items-start ${
                           isCompact
-                            ? 'md:col-span-2 print:col-span-2 sm:items-center print:items-center'
-                            : ''
+                            ? 'flex-col sm:flex-row print:flex-row md:col-span-2 print:col-span-2 sm:items-center print:items-center'
+                            : 'flex-row'
                         }`}
                       >
                         {isCompact && rec.paletteSwatches ? (
@@ -524,7 +572,8 @@ export function PersonalizedDossier({
 
         {/* SECTION 5: Color Pairing Formulas, Hair Undertone, Jewelry & Closet Notes (Page 4 Spread) */}
         <section
-          className={`pt-10 border-t border-foreground/10 space-y-8 print:space-y-4 ${
+          id="dossier-styling"
+          className={`scroll-mt-6 pt-8 sm:pt-10 border-t border-foreground/10 space-y-6 sm:space-y-8 print:space-y-4 ${
             hasMakeupProducts ? 'print:pt-1 print:border-t-0 print-page-break' : 'print:pt-5'
           }`}
         >
@@ -533,7 +582,7 @@ export function PersonalizedDossier({
               05 · Clothing, Jewelry &amp; Undertone Guide
             </div>
             <h2
-              className="text-3xl sm:text-4xl print:text-2xl text-foreground mb-6 print:mb-3"
+              className="text-2xl sm:text-4xl print:text-2xl text-foreground mb-5 sm:mb-6 print:mb-3"
               style={{ fontWeight: 500 }}
             >
               Color-Pairing Formulas for Your Contrast
@@ -650,7 +699,7 @@ export function PhoneSwatchCardPreview({ data }: { data: PersonalizedSheetData }
   const displayName = data.clientName.trim() || 'Your Personal Palette';
 
   return (
-    <div className="w-[340px] sm:w-[375px] rounded-[2.6rem] bg-[#1A0E13] p-3.5 shadow-2xl border-4 border-[#2E1A1F]">
+    <div className="w-full max-w-[360px] sm:w-[375px] sm:max-w-none rounded-[2.4rem] sm:rounded-[2.6rem] bg-[#1A0E13] p-3 sm:p-3.5 shadow-2xl border-4 border-[#2E1A1F]">
       <div className="w-24 h-5 bg-[#1A0E13] rounded-full mx-auto -mb-2 relative z-10" />
 
       <div className="rounded-[2rem] overflow-hidden bg-[#FFFBF5] text-foreground">

@@ -15,7 +15,7 @@ export function SamplePersonalizedSheet({ navigate }: SamplePersonalizedSheetPro
   const [viewMode, setViewMode] = useState<'dossier' | 'mobile-card'>('dossier');
 
   return (
-    <div className="min-h-screen bg-[#F7F1E8] pt-24 sm:pt-32 pb-24 px-4 print:bg-white print:p-0">
+    <div className="min-h-screen bg-[#F7F1E8] pt-20 sm:pt-32 pb-20 sm:pb-24 px-2.5 sm:px-4 print:bg-white print:p-0">
       <div className="max-w-5xl mx-auto">
         {/* Top Utility Bar */}
         <div className="flex flex-wrap items-center justify-between gap-4 mb-8 print:hidden">
