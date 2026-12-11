@@ -16,7 +16,13 @@ function getReadableTextOnHex(hex: string): string {
   return lum > 0.36 ? '#2E1A1F' : '#FFFBF5';
 }
 
-export function PersonalizedDossier({ data }: { data: PersonalizedSheetData }) {
+export function PersonalizedDossier({
+  data,
+  coverPhotoUrl,
+}: {
+  data: PersonalizedSheetData;
+  coverPhotoUrl?: string | null;
+}) {
   const [copiedHex, setCopiedHex] = useState<string | null>(null);
   const season = getColorTypeBySlug(data.seasonSlug) ?? COLOR_TYPES[0];
 
@@ -37,33 +43,85 @@ export function PersonalizedDossier({ data }: { data: PersonalizedSheetData }) {
     <article className="dossier-printable rounded-3xl overflow-hidden bg-[#FFFBF5] border border-foreground/12 shadow-2xl print:shadow-none print:border-0 print:rounded-none">
       {/* Cover Header */}
       <header className="relative bg-gradient-to-br from-[#2E1A1F] to-[#170B10] text-[#FFFBF5] px-8 py-10 sm:px-14 sm:py-12 print:px-10 print:py-9">
-        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-6 mb-8">
-          <div className="w-36 sm:w-44 text-[#FFFBF5]">
-            <WakerobinLogo aria-hidden="true" className="w-full h-auto" />
-          </div>
-          <div className="sm:text-right text-xs tracking-[0.2em] uppercase text-[#FFFBF5]/70 space-y-1">
-            <div>Personal Color Profile</div>
-            <div className="text-[#FFB84D]">{data.sessionDate || 'Personal Color Analysis'}</div>
-          </div>
-        </div>
+        {coverPhotoUrl ? (
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-7 sm:gap-10">
+            <div className="flex-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 mb-7">
+                <div className="w-36 sm:w-44 text-[#FFFBF5]">
+                  <WakerobinLogo aria-hidden="true" className="w-full h-auto" />
+                </div>
+                <div className="hidden sm:block h-7 w-px bg-[#FFFBF5]/20" aria-hidden="true" />
+                <div className="text-[11px] tracking-[0.2em] uppercase text-[#FFFBF5]/70 space-y-0.5">
+                  <div>Personal Color Profile</div>
+                  <div className="text-[#FFB84D]">
+                    {data.sessionDate || 'Personal Color Analysis'}
+                  </div>
+                </div>
+              </div>
 
-        <div className="max-w-3xl">
-          <div className="text-xs font-medium tracking-[0.22em] uppercase text-[#FFFBF5]/65 mb-2">
-            Prepared Exclusively For
+              <div className="text-xs font-medium tracking-[0.22em] uppercase text-[#FFFBF5]/65 mb-2">
+                Prepared Exclusively For
+              </div>
+              <h1
+                className="text-4xl sm:text-6xl text-[#FFFBF5] mb-3 leading-none"
+                style={{ fontWeight: 500 }}
+              >
+                {displayName}
+              </h1>
+              <p
+                className="text-2xl sm:text-3xl italic text-[#F2A3B8]"
+                style={{ fontFamily: 'Cormorant Garamond, serif' }}
+              >
+                {data.subPlacement || season.name}
+              </p>
+            </div>
+
+            {/* Client Cover Headshot (Top-Right) */}
+            <div className="shrink-0 self-start">
+              <div className="relative w-32 h-40 sm:w-44 sm:h-52 print:w-36 print:h-44 rounded-2xl overflow-hidden bg-[#1D1116] shadow-2xl ring-2 ring-[#FFFBF5]/25">
+                <img
+                  src={coverPhotoUrl}
+                  alt={`${displayName} portrait`}
+                  className="w-full h-full object-cover object-top"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-inset ring-white/15"
+                />
+              </div>
+            </div>
           </div>
-          <h1
-            className="text-4xl sm:text-6xl text-[#FFFBF5] mb-3 leading-none"
-            style={{ fontWeight: 500 }}
-          >
-            {displayName}
-          </h1>
-          <p
-            className="text-2xl sm:text-3xl italic text-[#F2A3B8]"
-            style={{ fontFamily: 'Cormorant Garamond, serif' }}
-          >
-            {data.subPlacement || season.name}
-          </p>
-        </div>
+        ) : (
+          <>
+            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-6 mb-8">
+              <div className="w-36 sm:w-44 text-[#FFFBF5]">
+                <WakerobinLogo aria-hidden="true" className="w-full h-auto" />
+              </div>
+              <div className="sm:text-right text-xs tracking-[0.2em] uppercase text-[#FFFBF5]/70 space-y-1">
+                <div>Personal Color Profile</div>
+                <div className="text-[#FFB84D]">{data.sessionDate || 'Personal Color Analysis'}</div>
+              </div>
+            </div>
+
+            <div className="max-w-3xl">
+              <div className="text-xs font-medium tracking-[0.22em] uppercase text-[#FFFBF5]/65 mb-2">
+                Prepared Exclusively For
+              </div>
+              <h1
+                className="text-4xl sm:text-6xl text-[#FFFBF5] mb-3 leading-none"
+                style={{ fontWeight: 500 }}
+              >
+                {displayName}
+              </h1>
+              <p
+                className="text-2xl sm:text-3xl italic text-[#F2A3B8]"
+                style={{ fontFamily: 'Cormorant Garamond, serif' }}
+              >
+                {data.subPlacement || season.name}
+              </p>
+            </div>
+          </>
+        )}
 
         {/* Signature Client Palette Bar */}
         <div className="grid grid-cols-5 h-3 rounded-full overflow-hidden mt-8">

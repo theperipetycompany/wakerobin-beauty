@@ -134,12 +134,16 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   // Multi-photo client workspace (up to 3 daylight headshots — strictly in browser memory)
   const [clientPhotos, setClientPhotos] = useState<ClientPhotoSlot[]>([]);
   const [activePhotoIndex, setActivePhotoIndex] = useState<number>(0);
+  /** Which uploaded photo appears in the top-right of the Color Profile header (null = hide photo) */
+  const [coverPhotoIndex, setCoverPhotoIndex] = useState<number | null>(0);
   const [activeDnaIndex, setActiveDnaIndex] = useState<number>(0);
   const ownedBlobUrlsRef = useRef<Set<string>>(new Set());
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
 
   const activePhoto = clientPhotos[activePhotoIndex] ?? clientPhotos[0] ?? null;
   const photoUrl = activePhoto?.url ?? null;
+  const coverPhotoUrl =
+    coverPhotoIndex !== null ? clientPhotos[coverPhotoIndex]?.url ?? null : null;
 
   const season = sheet.seasonSlug ? getColorTypeBySlug(sheet.seasonSlug) ?? null : null;
   const sisterSeason = season ? getColorTypeBySlug(season.sisterSeason.slug) ?? null : null;
@@ -378,6 +382,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
 
     if (clientPhotos.length === 0 || files.length >= 3 || clientPhotos.length >= 3) {
       setActivePhotoIndex(0);
+      setCoverPhotoIndex(0);
     }
     e.target.value = '';
   };
@@ -391,6 +396,11 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
       }
       const next = prev.filter((_, i) => i !== idxToRemove);
       setActivePhotoIndex((cur) => Math.max(0, Math.min(cur, next.length - 1)));
+      setCoverPhotoIndex((cur) => {
+        if (cur === null || next.length === 0) return next.length === 0 ? 0 : null;
+        if (cur === idxToRemove) return 0;
+        return cur > idxToRemove ? cur - 1 : cur;
+      });
       return next;
     });
   };
@@ -741,6 +751,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                   setSheet(createUntypedSheet(''));
                   setClientPhotos([]);
                   setActivePhotoIndex(0);
+                  setCoverPhotoIndex(0);
                   setTab('drape');
                   showToast('Started fresh untyped client');
                 }}
@@ -759,6 +770,30 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                     leanMode: 'balanced',
                     selectedClosetPresets: ['black-closet', 'wrong-metal', 'prints-scale'],
                   });
+                  if (clientPhotos.length === 0) {
+                    setClientPhotos([
+                      {
+                        id: 'sample-photo-1',
+                        label: '1 · Natural Daylight',
+                        shortLabel: 'Daylight',
+                        url: '/models/true-summer-1.webp',
+                      },
+                      {
+                        id: 'sample-photo-2',
+                        label: '2 · Hair Pulled Back',
+                        shortLabel: 'Hair Back',
+                        url: '/models/true-summer-2.webp',
+                      },
+                      {
+                        id: 'sample-photo-3',
+                        label: '3 · Close-Up Features',
+                        shortLabel: 'Close-Up',
+                        url: '/models/true-summer-3.webp',
+                      },
+                    ]);
+                    setActivePhotoIndex(0);
+                    setCoverPhotoIndex(0);
+                  }
                   showToast('Loaded sample');
                 }}
                 className="px-2.5 py-1.5 rounded-lg border border-foreground/15 text-xs text-foreground/80 hover:border-[#8B1538]"
@@ -880,6 +915,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
 
               setClientPhotos(loadedPhotos);
               setActivePhotoIndex(0);
+              setCoverPhotoIndex(0);
               setTab('drape');
               showToast(
                 existingDraft
@@ -927,6 +963,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                 },
               ]);
               setActivePhotoIndex(0);
+              setCoverPhotoIndex(0);
               showToast('Loaded demo daylight portrait (untyped)');
             }}
             onGoToSchedule={() => setTab('schedule')}
@@ -986,6 +1023,98 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                     className="w-full px-4 py-3 rounded-xl bg-[#FFFBF5] border border-foreground/15 text-sm text-foreground focus:border-[#8B1538] outline-none"
                   />
                 </div>
+              </div>
+
+              {/* Cover Profile Headshot Picker (top-right of Color Profile header) */}
+              <div className="pt-4 border-t border-foreground/10">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                  <div>
+                    <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-foreground/70">
+                      Color Profile Cover Photo
+                    </div>
+                    <p className="text-xs text-foreground/60 mt-0.5">
+                      Choose which headshot appears in the top-right corner of the client&apos;s
+                      Color Profile.
+                    </p>
+                  </div>
+                  {clientPhotos.length < 3 && (
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-foreground/15 bg-[#FFFBF5] text-[11px] font-semibold text-foreground/80 hover:border-[#8B1538] hover:text-[#8B1538] cursor-pointer transition-colors">
+                      <Upload aria-hidden="true" className="w-3 h-3" />
+                      {clientPhotos.length === 0 ? 'Upload Headshot' : 'Add Photo'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        onChange={handleUploadPhotos}
+                        className="hidden"
+                      />
+                    </label>
+                  )}
+                </div>
+
+                {clientPhotos.length > 0 ? (
+                  <div className="flex flex-wrap items-stretch gap-2.5">
+                    {clientPhotos.map((p, idx) => {
+                      const isCover = coverPhotoIndex === idx;
+                      return (
+                        <button
+                          key={`cover-${p.id}`}
+                          type="button"
+                          aria-pressed={isCover}
+                          onClick={() => setCoverPhotoIndex(idx)}
+                          className={`group flex items-center gap-2.5 pl-2 pr-3.5 py-2 rounded-xl border text-left transition-all ${
+                            isCover
+                              ? 'border-[#8B1538] bg-[#FFF5F0] ring-2 ring-[#8B1538]/20'
+                              : 'border-foreground/12 bg-[#FFFBF5] hover:border-foreground/35'
+                          }`}
+                        >
+                          <div className="relative w-11 h-14 rounded-lg overflow-hidden shrink-0 border border-black/10">
+                            <img
+                              src={p.url}
+                              alt={p.label}
+                              className="w-full h-full object-cover object-top"
+                            />
+                            {isCover && (
+                              <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-[#8B1538] text-white inline-flex items-center justify-center shadow">
+                                <Check aria-hidden="true" className="w-2.5 h-2.5" />
+                              </span>
+                            )}
+                          </div>
+                          <div>
+                            <div
+                              className={`text-xs font-semibold ${
+                                isCover ? 'text-[#8B1538]' : 'text-foreground'
+                              }`}
+                            >
+                              {p.shortLabel}
+                            </div>
+                            <div className="text-[10px] text-foreground/55">
+                              {isCover ? 'Selected for Cover' : 'Use on Cover'}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+
+                    <button
+                      type="button"
+                      aria-pressed={coverPhotoIndex === null}
+                      onClick={() => setCoverPhotoIndex(null)}
+                      className={`px-3.5 py-2 rounded-xl border text-xs font-medium transition-all ${
+                        coverPhotoIndex === null
+                          ? 'border-[#2E1A1F] bg-[#2E1A1F] text-[#FFFBF5] font-semibold'
+                          : 'border-foreground/12 bg-[#FFFBF5] text-foreground/65 hover:border-foreground/35 hover:text-foreground'
+                      }`}
+                    >
+                      No Photo
+                    </button>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-foreground/15 bg-[#FFFBF5]/70 px-4 py-3 text-xs text-foreground/60">
+                    Open a client from <strong>Schedule</strong> or upload photos to pick their
+                    cover headshot.
+                  </div>
+                )}
               </div>
 
               {/* 12 Visual Season Buttons */}
@@ -1807,7 +1936,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
         {/* TAB 2: LIVE COLOR PROFILE PREVIEW */}
         {tab === 'dossier' &&
           (season ? (
-            <PersonalizedDossier data={sheet} />
+            <PersonalizedDossier data={sheet} coverPhotoUrl={coverPhotoUrl} />
           ) : (
             <div className="rounded-3xl bg-white border border-foreground/12 p-12 text-center max-w-xl mx-auto space-y-4">
               <div className="text-xs font-semibold uppercase tracking-[0.2em] text-[#B45309]">
@@ -1884,7 +2013,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
       {/* PRINT-ONLY COLOR PROFILE */}
       {season && (
         <div className="hidden print:block max-w-5xl mx-auto">
-          <PersonalizedDossier data={sheet} />
+          <PersonalizedDossier data={sheet} coverPhotoUrl={coverPhotoUrl} />
         </div>
       )}
     </div>

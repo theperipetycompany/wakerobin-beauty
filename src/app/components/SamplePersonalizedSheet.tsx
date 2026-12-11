@@ -156,7 +156,7 @@ export function SamplePersonalizedSheet({ navigate }: SamplePersonalizedSheetPro
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.35 }}
           >
-            <PersonalizedDossier data={sampleData} />
+            <PersonalizedDossier data={sampleData} coverPhotoUrl="/models/true-summer-1.webp" />
           </motion.div>
         ) : (
           <motion.div
