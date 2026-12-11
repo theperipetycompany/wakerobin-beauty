@@ -168,6 +168,12 @@ export default function App() {
 
   const isStudio = route.page === 'studio';
   const isPrivatePortal = isStudio || route.page === 'profile';
+  const useNativeCursor =
+    isPrivatePortal ||
+    route.page === 'sample-sheet' ||
+    route.page === 'upload-photos' ||
+    Boolean(photoUploadToken) ||
+    Boolean(confirmedSessionId);
 
   return (
     <MotionConfig reducedMotion="user">
@@ -175,7 +181,7 @@ export default function App() {
         data-studio={isStudio ? 'true' : undefined}
         className="relative min-h-screen overflow-x-clip print:overflow-visible print:min-h-0"
       >
-        {!isPrivatePortal && <CustomCursor />}
+        {!useNativeCursor && <CustomCursor />}
         {!isPrivatePortal && <Navigation route={route} navigate={handleNavigate} />}
 
         <main className="relative">

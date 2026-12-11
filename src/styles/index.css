@@ -18,40 +18,32 @@ select.appearance-none::-ms-expand {
   display: none;
 }
 
-/* Hide default cursor only on fine-pointer desktop devices, keeping text cursor in inputs */
+/* Hide default cursor ONLY when CustomCursor is actively mounted on fine-pointer desktop devices */
 @media (hover: hover) and (pointer: fine) {
-  body {
+  html.has-custom-cursor body {
     cursor: none;
   }
 
-  a,
-  button,
-  [role='button'],
-  select,
-  .cursor-hover {
+  html.has-custom-cursor a,
+  html.has-custom-cursor button,
+  html.has-custom-cursor [role='button'],
+  html.has-custom-cursor select,
+  html.has-custom-cursor .cursor-hover {
     cursor: none;
   }
 
-  input,
-  textarea {
+  html.has-custom-cursor input,
+  html.has-custom-cursor textarea {
     cursor: text;
   }
 
-  /* Restore normal system pointers inside the private /studio Sheet Builder */
-  [data-studio='true'],
-  [data-studio='true'] * {
-    cursor: auto;
-  }
-  [data-studio='true'] a,
-  [data-studio='true'] button,
-  [data-studio='true'] select,
+  /* Ensure crisp native pointer affordances whenever native cursor is active */
+  html:not(.has-custom-cursor) a,
+  html:not(.has-custom-cursor) button:not(:disabled),
+  html:not(.has-custom-cursor) [role='button'],
+  html:not(.has-custom-cursor) select,
   [data-studio='true'] label {
     cursor: pointer;
-  }
-  [data-studio='true'] input[type='text'],
-  [data-studio='true'] input[type='password'],
-  [data-studio='true'] textarea {
-    cursor: text;
   }
   [data-studio='true'] canvas {
     cursor: crosshair;

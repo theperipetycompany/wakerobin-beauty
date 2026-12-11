@@ -23,7 +23,12 @@ export function CustomCursor() {
   }, []);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      document.documentElement.classList.remove('has-custom-cursor');
+      return;
+    }
+
+    document.documentElement.classList.add('has-custom-cursor');
 
     const handlePointerMove = (e: PointerEvent) => {
       if (e.pointerType !== 'mouse') return;
@@ -49,6 +54,7 @@ export function CustomCursor() {
     document.documentElement.addEventListener('mouseleave', handleMouseLeave);
 
     return () => {
+      document.documentElement.classList.remove('has-custom-cursor');
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('mouseover', handleMouseOver);
       document.documentElement.removeEventListener('mouseleave', handleMouseLeave);
