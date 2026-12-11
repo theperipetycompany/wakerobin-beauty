@@ -320,15 +320,20 @@ export function ColorWheelDemo({
                 : 'bg-[#231C20] text-[#FFFBF5] border border-foreground/10 shadow-sm'
             }`}
           >
-            <div className="w-full flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#FFB84D]">
-                Color Wheel
-              </span>
+            <div className="w-full flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#FFB84D] block">
+                  Hue &amp; Temperature
+                </span>
+                <p className="text-[11px] text-white/65 mt-0.5">
+                  Warm hues carry a golden-yellow base; cool hues carry a crisp blue base.
+                </p>
+              </div>
               <button
                 type="button"
                 aria-pressed={showTempSplit}
                 onClick={() => setShowTempSplit((v) => !v)}
-                className={`px-3 py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-medium border transition-colors shrink-0 ${
                   showTempSplit
                     ? 'border-[#FFB84D]/50 bg-[#FFB84D]/15 text-[#FFB84D]'
                     : 'border-white/15 bg-white/5 text-white/70 hover:text-white'
@@ -501,17 +506,26 @@ export function ColorWheelDemo({
               </div>
 
               {/* Slider 1: Value (Dark ↔ Light) */}
-              <div className="space-y-2.5">
-                <div className="flex items-baseline justify-between gap-2">
-                  <label
-                    htmlFor="wheel-value-slider"
-                    className="text-xs font-semibold uppercase tracking-[0.16em]"
+              <div className="space-y-2">
+                <div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <label
+                      htmlFor="wheel-value-slider"
+                      className="text-xs font-semibold uppercase tracking-[0.16em]"
+                    >
+                      Value
+                    </label>
+                    <span className="text-xs font-semibold text-[#B45309]">
+                      {describeValueLabel(valueLevel)}
+                    </span>
+                  </div>
+                  <p
+                    className={`text-[11px] mt-0.5 ${
+                      isDarkStage ? 'text-white/60' : 'text-foreground/60'
+                    }`}
                   >
-                    Value
-                  </label>
-                  <span className="text-xs font-semibold text-[#B45309]">
-                    {describeValueLabel(valueLevel)}
-                  </span>
+                    How light or dark a color is (adding white vs. black).
+                  </p>
                 </div>
                 <input
                   id="wheel-value-slider"
@@ -533,17 +547,26 @@ export function ColorWheelDemo({
               </div>
 
               {/* Slider 2: Chroma (Soft ↔ Bright) */}
-              <div className="space-y-2.5">
-                <div className="flex items-baseline justify-between gap-2">
-                  <label
-                    htmlFor="wheel-chroma-slider"
-                    className="text-xs font-semibold uppercase tracking-[0.16em]"
+              <div className="space-y-2">
+                <div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <label
+                      htmlFor="wheel-chroma-slider"
+                      className="text-xs font-semibold uppercase tracking-[0.16em]"
+                    >
+                      Chroma
+                    </label>
+                    <span className="text-xs font-semibold text-[#006D77]">
+                      {describeChromaLabel(chromaLevel)}
+                    </span>
+                  </div>
+                  <p
+                    className={`text-[11px] mt-0.5 ${
+                      isDarkStage ? 'text-white/60' : 'text-foreground/60'
+                    }`}
                   >
-                    Chroma
-                  </label>
-                  <span className="text-xs font-semibold text-[#006D77]">
-                    {describeChromaLabel(chromaLevel)}
-                  </span>
+                    How soft or vivid a color is (muted with grey vs. pure clarity).
+                  </p>
                 </div>
                 <input
                   id="wheel-chroma-slider"
@@ -835,7 +858,7 @@ export function ColorWheelDemo({
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-3 h-0.5 border-t-2 border-dashed border-[#2EC4B6] inline-block" />{' '}
-                Sister Season
+                Sister Season (Shared Primary Trait)
               </span>
               {revealClientType && assignedSeason && (
                 <span className="inline-flex items-center gap-1.5 text-[#FFB84D]">
@@ -948,18 +971,26 @@ export function ColorWheelDemo({
                       : 'bg-[#FFFBF5] border-foreground/10'
                   }`}
                 >
-                  <div>
+                  <div className="min-w-0">
                     <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#006D77]">
                       Sister Season
                     </div>
                     <div className="text-sm font-semibold mt-0.5">
                       {displayedSeason.sisterSeason.name}
                     </div>
+                    <p
+                      className={`text-[11px] mt-1 leading-snug ${
+                        isDarkStage ? 'text-white/65' : 'text-foreground/65'
+                      }`}
+                    >
+                      Shares your primary {displayedSeason.primaryTrait.toLowerCase()} trait — your
+                      closest cousin and safest palette to borrow from.
+                    </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setInspectSeasonSlug(displayedSeason.sisterSeason.slug)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#006D77] hover:bg-[#005860] text-white text-xs font-semibold transition-colors"
+                    className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#006D77] hover:bg-[#005860] text-white text-xs font-semibold transition-colors"
                   >
                     Compare
                     <ArrowRight aria-hidden="true" className="w-3 h-3" />
@@ -976,12 +1007,15 @@ export function ColorWheelDemo({
                     Select a Season
                   </h3>
                   <p
-                    className={`text-xs mt-1.5 max-w-xs mx-auto leading-relaxed ${
+                    className={`text-xs mt-1.5 max-w-sm mx-auto leading-relaxed ${
                       isDarkStage ? 'text-white/70' : 'text-foreground/65'
                     }`}
                   >
-                    Click any slice on the wheel to explore its temperature, value, chroma, and
-                    sister season.
+                    Each season is led by one primary trait (<strong>Light</strong>,{' '}
+                    <strong>Dark</strong>, <strong>Bright</strong>, <strong>Soft</strong>,{' '}
+                    <strong>Warm</strong>, or <strong>Cool</strong>). Two seasons sharing the same
+                    primary trait are <strong>sister seasons</strong> — your safest palette to
+                    borrow from.
                   </p>
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-left text-xs">
