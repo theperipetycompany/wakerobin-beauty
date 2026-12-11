@@ -73,6 +73,36 @@ export function PersonalizedDossier({ data }: { data: PersonalizedSheetData }) {
         </div>
       </header>
 
+      {/* Season Archetype Band — directly beneath Cover Header */}
+      <section className="bg-[#F6EFE6] border-b border-foreground/10 px-6 py-7 sm:px-14 sm:py-8 print:px-10 print:py-6 break-inside-avoid">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-2.5">
+          <div className="inline-flex items-center gap-2 text-[11px] font-semibold tracking-[0.2em] uppercase text-[#8B1538]">
+            <Sparkles aria-hidden="true" className="w-3.5 h-3.5 text-[#C83E4D]" />
+            {season.name} Archetype
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {season.archetype.traits.map((trait) => (
+              <span
+                key={trait}
+                className="px-2.5 py-0.5 rounded-full bg-white/85 border border-foreground/10 text-[11px] font-medium text-foreground/80"
+              >
+                {trait}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <h2
+          className="text-2xl sm:text-3xl italic text-foreground mb-2 leading-snug"
+          style={{ fontFamily: 'Cormorant Garamond, serif', fontWeight: 600 }}
+        >
+          {season.archetype.title}
+        </h2>
+        <p className="text-sm sm:text-[15px] text-foreground/80 leading-relaxed max-w-3xl">
+          {season.archetype.description}
+        </p>
+      </section>
+
       <div className="px-6 py-10 sm:px-14 sm:py-12 space-y-12 print:px-10 print:py-8 print:space-y-8">
         {/* SECTION 1: Personal Color DNA + Exact Wheel Placement */}
         <section className="break-inside-avoid">

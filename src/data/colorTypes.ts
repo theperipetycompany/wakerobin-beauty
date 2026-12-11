@@ -12,11 +12,18 @@ export interface CelebrityExample {
   credit?: string;
 }
 
+export interface SeasonArchetype {
+  title: string;
+  traits: [string, string, string];
+  description: string;
+}
+
 export interface ColorTypeData {
   slug: string;
   name: string;
   family: SeasonFamily;
   tagline: string;
+  archetype: SeasonArchetype;
   primaryTrait: string;
   secondaryTrait: string;
   flowsToward: string;
@@ -104,6 +111,12 @@ export const COLOR_TYPES: ColorTypeData[] = [
     name: 'Light Spring',
     family: 'Spring',
     tagline: 'Airy, sunlit, and delicately warm',
+    archetype: {
+      title: 'The Morning Light',
+      traits: ['Radiant', 'Approachable', 'Fresh'],
+      description:
+        'Light Spring carries the unmistakable lift of first sunlight after a long winter — airy, optimistic, and effortlessly inviting. Your presence feels open, lively, and gently luminous, thriving in crisp daylight tones and delicate warmth rather than anything heavy or severe. You shine most when your wardrobe feels breezy, fresh, and quietly joyful.',
+    },
     primaryTrait: 'Light',
     secondaryTrait: 'Warm',
     flowsToward: 'Light Summer',
@@ -196,6 +209,12 @@ export const COLOR_TYPES: ColorTypeData[] = [
     name: 'True Spring',
     family: 'Spring',
     tagline: 'Pure golden warmth and sunlit vibrancy',
+    archetype: {
+      title: 'The Sunlit Optimist',
+      traits: ['Vibrant', 'Warmhearted', 'Magnetic'],
+      description:
+        'True Spring holds pure, golden energy — like an orchard in full bloom under a clear blue sky. Your natural coloring radiates warmth, vitality, and unmistakable charm that draws people in immediately. You come alive in sunlit, clear hues that echo your upbeat spirit rather than muted, shadowy, or overly restrained tones.',
+    },
     primaryTrait: 'Warm',
     secondaryTrait: 'Bright',
     flowsToward: 'True Autumn',
@@ -288,6 +307,12 @@ export const COLOR_TYPES: ColorTypeData[] = [
     name: 'Bright Spring',
     family: 'Spring',
     tagline: 'Luminous, high-chroma, and warm-clear',
+    archetype: {
+      title: 'The Luminous Spark',
+      traits: ['Vivid', 'Expressive', 'Dynamic'],
+      description:
+        'Bright Spring is pure kinetic brilliance — crisp, crystal-clear, and impossible to overlook. Your natural contrast and clarity give you an electric, modern polish that makes lively hues look effortless rather than loud. When you wear clean, high-energy color with crisp definition, your whole presence lights up the room.',
+    },
     primaryTrait: 'Bright',
     secondaryTrait: 'Warm',
     flowsToward: 'Bright Winter',
@@ -384,6 +409,12 @@ export const COLOR_TYPES: ColorTypeData[] = [
     name: 'Light Summer',
     family: 'Summer',
     tagline: 'Delicate, cool, and pastel-lit',
+    archetype: {
+      title: 'The Ethereal Romantic',
+      traits: ['Graceful', 'Poetic', 'Luminous'],
+      description:
+        'Light Summer holds the serene, watercolor softness of sea glass and morning mist. Your presence feels refined, gentle, and quietly captivating — never forced or heavy. You look most harmonious when soft cool pastels and airy light layers frame your features without sharp contrast competing with your natural delicacy.',
+    },
     primaryTrait: 'Light',
     secondaryTrait: 'Cool',
     flowsToward: 'Light Spring',
@@ -476,6 +507,12 @@ export const COLOR_TYPES: ColorTypeData[] = [
     name: 'True Summer',
     family: 'Summer',
     tagline: 'Pure cool elegance and watery serenity',
+    archetype: {
+      title: 'The Serene Classic',
+      traits: ['Composed', 'Timeless', 'Graceful'],
+      description:
+        'True Summer embodies calm, effortless elegance — like still coastal water under a silver sky. There is a poised, quiet authority in your coloring that never needs harsh contrast or loud brightness to command attention. Cool, softly blended hues mirror your natural composure and make you look timelessly put together.',
+    },
     primaryTrait: 'Cool',
     secondaryTrait: 'Muted',
     flowsToward: 'True Winter',
@@ -568,6 +605,12 @@ export const COLOR_TYPES: ColorTypeData[] = [
     name: 'Soft Summer',
     family: 'Summer',
     tagline: 'Smoky, muted, and quietly cool',
+    archetype: {
+      title: 'The Velvet Dreamer',
+      traits: ['Understated', 'Artistic', 'Refined'],
+      description:
+        'Soft Summer moves with quiet, painterly sophistication — smoky, nuanced, and deeply calming. Your blended features have an understated, old-world allure that shines in tonal layers, misty roses, and soft pewter greys rather than stark edges or jarring pops of color. Subtlety is where your true magnetism lives.',
+    },
     primaryTrait: 'Muted',
     secondaryTrait: 'Cool',
     flowsToward: 'Soft Autumn',
@@ -664,6 +707,12 @@ export const COLOR_TYPES: ColorTypeData[] = [
     name: 'Soft Autumn',
     family: 'Autumn',
     tagline: 'Earthy, hushed, and warmly blended',
+    archetype: {
+      title: 'The Earthy Poet',
+      traits: ['Grounded', 'Warm', 'Effortless'],
+      description:
+        'Soft Autumn carries the hushed beauty of late-summer fields and sunlit linen — approachable, soulful, and organically refined. Your gentle warmth and softly blended contrast make relaxed luxury look completely natural on you. Muted, nature-kissed tones bring out your quiet glow far better than stark, glossy extremes.',
+    },
     primaryTrait: 'Muted',
     secondaryTrait: 'Warm',
     flowsToward: 'Soft Summer',
@@ -756,6 +805,12 @@ export const COLOR_TYPES: ColorTypeData[] = [
     name: 'True Autumn',
     family: 'Autumn',
     tagline: 'Sun-drenched harvest richness and pure warmth',
+    archetype: {
+      title: 'The Golden Harvest',
+      traits: ['Rich', 'Grounded', 'Magnetic'],
+      description:
+        'True Autumn holds the unmistakable warmth of golden hour — abundant, sensual, and deeply rooted. Your coloring radiates natural richness and timeless confidence that makes earthy spices, burnished metals, and textured fabrics look regal rather than rustic. You glow brightest in sumptuous, sun-baked warmth.',
+    },
     primaryTrait: 'Warm',
     secondaryTrait: 'Muted',
     flowsToward: 'True Spring',
@@ -848,6 +903,12 @@ export const COLOR_TYPES: ColorTypeData[] = [
     name: 'Dark Autumn',
     family: 'Autumn',
     tagline: 'Velvety depth, spiced warmth, and sultry richness',
+    archetype: {
+      title: 'The Sultry Alchemist',
+      traits: ['Depth-Filled', 'Commanding', 'Warm'],
+      description:
+        'Dark Autumn carries the velvety allure of candlelight and aged bronze — rich, mysterious, and quietly powerful. Your deep, warm features hold remarkable gravitas and sophistication that come alive in shadowed jewel tones and spiced darks. Richness and depth don’t overwhelm you; they bring your warmth into unmistakable focus.',
+    },
     primaryTrait: 'Dark',
     secondaryTrait: 'Warm',
     flowsToward: 'Dark Winter',
@@ -944,6 +1005,12 @@ export const COLOR_TYPES: ColorTypeData[] = [
     name: 'Bright Winter',
     family: 'Winter',
     tagline: 'Electric clarity, cool brilliance, and high contrast',
+    archetype: {
+      title: 'The Crystal Visionary',
+      traits: ['Striking', 'Crisp', 'Unmistakable'],
+      description:
+        'Bright Winter radiates diamond-like clarity — bold, modern, and electrifyingly crisp. Your sharp natural contrast gives you an editorial edge where clear jewel hues and pure black-and-white pairings feel completely effortless. You shine brightest when you lean into precision, luster, and unapologetic clarity.',
+    },
     primaryTrait: 'Bright',
     secondaryTrait: 'Cool',
     flowsToward: 'Bright Spring',
@@ -1036,6 +1103,12 @@ export const COLOR_TYPES: ColorTypeData[] = [
     name: 'True Winter',
     family: 'Winter',
     tagline: 'Pure icy coolness and razor-sharp contrast',
+    archetype: {
+      title: 'The Regal Modernist',
+      traits: ['Poised', 'Striking', 'Crisp'],
+      description:
+        'True Winter embodies architectural elegance — pure, cool, and sharply defined like moonlight on fresh snow. There is an unmistakable clarity and poise in your coloring that thrives on dramatic contrast and icy brilliance. Clean lines, polished silver, and pure cool jewel tones let your natural command shine.',
+    },
     primaryTrait: 'Cool',
     secondaryTrait: 'Bright',
     flowsToward: 'True Summer',
@@ -1128,6 +1201,12 @@ export const COLOR_TYPES: ColorTypeData[] = [
     name: 'Dark Winter',
     family: 'Winter',
     tagline: 'Nocturnal depth, cool drama, and velvet jewel tones',
+    archetype: {
+      title: 'The Midnight Sovereign',
+      traits: ['Dramatic', 'Magnetic', 'Luxurious'],
+      description:
+        'Dark Winter holds the quiet drama of velvet night — deep, intense, and effortlessly regal. Your rich cool contrast carries natural luxury and presence that turns deep oxblood, ink black, and midnight sapphire into everyday elegance. You shine most when your wardrobe honors your depth with sleek, polished richness.',
+    },
     primaryTrait: 'Dark',
     secondaryTrait: 'Cool',
     flowsToward: 'Dark Autumn',
