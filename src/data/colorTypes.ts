@@ -455,8 +455,8 @@ export const COLOR_TYPES: ColorTypeData[] = [
         { name: 'Powder Blue', hex: '#9CC4E4' },
         { name: 'Sky Blue', hex: '#7FAAD4' },
         { name: 'Seafoam Mint', hex: '#8ED1C6' },
-        { name: 'Cool Sage', hex: '#9CC7B4' },
         { name: 'Primrose Lemon', hex: '#F5EEB4' },
+        { name: 'Cool Sage', hex: '#9CC7B4' },
         { name: 'Raspberry Sorbet', hex: '#D97A9E' },
       ],
       accents: [
@@ -553,9 +553,9 @@ export const COLOR_TYPES: ColorTypeData[] = [
         { name: 'Soft Indigo', hex: '#756C9E' },
         { name: 'Wedgewood Blue', hex: '#7297BC' },
         { name: 'Denim Blue', hex: '#52779E' },
+        { name: 'Cool Lemon', hex: '#EFE9A4' },
         { name: 'Spruce Teal', hex: '#558B87' },
         { name: 'Cool Sage', hex: '#7AA396' },
-        { name: 'Cool Lemon', hex: '#EFE9A4' },
       ],
       accents: [
         { name: 'Cool Fuchsia', hex: '#C24270' },
@@ -651,8 +651,8 @@ export const COLOR_TYPES: ColorTypeData[] = [
         { name: 'Slate Blue', hex: '#8397AA' },
         { name: 'Chambray Blue', hex: '#687F94' },
         { name: 'Muted Teal', hex: '#6F928E' },
-        { name: 'Eucalyptus Sage', hex: '#8AA396' },
         { name: 'Soft Lemon', hex: '#E4DFA8' },
+        { name: 'Eucalyptus Sage', hex: '#8AA396' },
         { name: 'Soft Burgundy', hex: '#84576B' },
       ],
       accents: [
