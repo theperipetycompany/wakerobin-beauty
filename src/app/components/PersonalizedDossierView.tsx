@@ -1,7 +1,11 @@
 import { useState } from 'react';
 import { Ban, Gem, Heart, Leaf, Scissors, Shirt, Sparkles } from 'lucide-react';
 import { COLOR_TYPES, getColorTypeBySlug } from '@/data/colorTypes';
-import { MAKEUP_TRACKS, type MakeupBrandTier } from '@/data/makeupProducts';
+import {
+  MAKEUP_TRACKS,
+  ensureFoundationInMakeupProducts,
+  type MakeupBrandTier,
+} from '@/data/makeupProducts';
 import type { PersonalizedSheetData } from '@/data/sheetDefaults';
 import { WakerobinLogo } from '@/app/components/WakerobinLogo';
 
@@ -40,7 +44,11 @@ export function PersonalizedDossier({
   ).slice(0, 5);
   const makeupTier: MakeupBrandTier =
     data.makeupBrandTier ?? (data.makeupProducts?.length ? 'clean' : 'none');
-  const makeupProducts = data.makeupProducts ?? [];
+  const makeupProducts = ensureFoundationInMakeupProducts(
+    season.slug,
+    makeupTier,
+    data.makeupProducts,
+  );
   const hasMakeupProducts = makeupTier !== 'none' && makeupProducts.length > 0;
 
   return (

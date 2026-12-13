@@ -66,7 +66,11 @@ import {
   scheduleAdminManualClientCall,
 } from '@/app/utils/bookingApi';
 
-import type { ClientPhotoSlot, ManualClientRecord } from '@/data/sheetDefaults';
+import {
+  hasUnpublishedProfileChanges,
+  type ClientPhotoSlot,
+  type ManualClientRecord,
+} from '@/data/sheetDefaults';
 
 const BOOKING_PHOTO_LABELS: Array<{ label: string; shortLabel: string }> = [
   { label: '1 · Natural Daylight', shortLabel: 'Daylight' },
@@ -1056,24 +1060,34 @@ export function StudioSchedule({
                           {updatedShort && <span>Updated {updatedShort}</span>}
                           {client.sheet.sessionDate && <span>{client.sheet.sessionDate}</span>}
                           {client.sheet.publishedToken && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const shareUrl = buildClientProfileShareUrl(
-                                  client.sheet.publishedToken!,
-                                );
-                                void navigator.clipboard?.writeText(shareUrl).then(() => {
-                                  onToast(
-                                    `Copied client profile link for ${client.sheet.clientName?.trim() || 'client'}`,
+                            <span className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const shareUrl = buildClientProfileShareUrl(
+                                    client.sheet.publishedToken!,
                                   );
-                                });
-                              }}
-                              title="Copy client's live Color Profile link"
-                              className="inline-flex items-center gap-1 text-[#006D77] font-semibold hover:underline underline-offset-2"
-                            >
-                              <Link2 aria-hidden="true" className="w-3 h-3" />
-                              Link Live · Copy
-                            </button>
+                                  void navigator.clipboard?.writeText(shareUrl).then(() => {
+                                    onToast(
+                                      `Copied client profile link for ${client.sheet.clientName?.trim() || 'client'}`,
+                                    );
+                                  });
+                                }}
+                                title="Copy client's live Color Profile link"
+                                className="inline-flex items-center gap-1 text-[#006D77] font-semibold hover:underline underline-offset-2"
+                              >
+                                <Link2 aria-hidden="true" className="w-3 h-3" />
+                                Link Live · Copy
+                              </button>
+                              {hasUnpublishedProfileChanges(client.sheet) && (
+                                <span
+                                  title="Saved in Studio after last Update Link — open client and click Client Link → Update Link to push changes live"
+                                  className="px-1.5 py-0.5 rounded-full bg-[#B45309]/12 text-[#B45309] text-[9.5px] font-semibold"
+                                >
+                                  Unsynced edits
+                                </span>
+                              )}
+                            </span>
                           )}
                         </div>
                       </div>

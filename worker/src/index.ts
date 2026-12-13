@@ -292,6 +292,7 @@ async function handleSaveManualClient(
   let sheetData: Record<string, unknown> | null = null;
   let coverPhotoIndex: number | null = 0;
   let incomingSlots: IncomingManualPhotoSlot[] = [];
+  let syncPublishedTimestamp = false;
   let formData: FormData | null = null;
 
   const contentTypeHeader = request.headers.get('Content-Type') ?? '';
@@ -303,6 +304,7 @@ async function handleSaveManualClient(
         sheet?: Record<string, unknown>;
         coverPhotoIndex?: number | null;
         photoSlots?: IncomingManualPhotoSlot[];
+        syncPublishedTimestamp?: boolean;
       };
       sheetData = parsed.sheet && typeof parsed.sheet === 'object' ? parsed.sheet : null;
       coverPhotoIndex =
@@ -312,6 +314,7 @@ async function handleSaveManualClient(
             ? parsed.coverPhotoIndex
             : 0;
       incomingSlots = Array.isArray(parsed.photoSlots) ? parsed.photoSlots : [];
+      syncPublishedTimestamp = parsed.syncPublishedTimestamp === true;
     } catch {
       return jsonResponse({ error: 'Invalid multipart manual client payload.' }, request, env, 400);
     }
@@ -321,6 +324,7 @@ async function handleSaveManualClient(
         sheet?: Record<string, unknown>;
         coverPhotoIndex?: number | null;
         photoSlots?: IncomingManualPhotoSlot[];
+        syncPublishedTimestamp?: boolean;
       };
       sheetData = parsed.sheet && typeof parsed.sheet === 'object' ? parsed.sheet : null;
       coverPhotoIndex =
@@ -330,6 +334,7 @@ async function handleSaveManualClient(
             ? parsed.coverPhotoIndex
             : 0;
       incomingSlots = Array.isArray(parsed.photoSlots) ? parsed.photoSlots : [];
+      syncPublishedTimestamp = parsed.syncPublishedTimestamp === true;
     } catch {
       return jsonResponse({ error: 'Invalid JSON manual client payload.' }, request, env, 400);
     }
@@ -469,6 +474,7 @@ async function handleSaveManualClient(
       id: clientId,
       bookingId: undefined,
       updatedAt: nowIso,
+      ...(syncPublishedTimestamp ? { publishedUpdatedAt: nowIso } : {}),
       coverPhotoIndex: normalizedCoverIndex,
     },
     coverPhotoIndex: normalizedCoverIndex,
@@ -1271,6 +1277,7 @@ async function handlePublishProfile(request: Request, env: RuntimeEnv): Promise<
       ...sanitized,
       publishedToken: token,
       publishedAt: existingRecord?.publishedAt ?? nowIso,
+      publishedUpdatedAt: nowIso,
       updatedAt: nowIso,
     },
     coverPhotoKey: nextCoverKey,

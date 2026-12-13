@@ -45,6 +45,7 @@ import {
   createDefaultSheetForSeason,
   createManualClientId,
   createUntypedSheet,
+  hasUnpublishedProfileChanges,
   type ClientPhotoSlot,
   type LeanMode,
   type ManualClientRecord,
@@ -52,6 +53,7 @@ import {
 } from '@/data/sheetDefaults';
 import {
   MAKEUP_TRACKS,
+  ensureFoundationInMakeupProducts,
   getDefaultMakeupProducts,
   type MakeupBrandTier,
   type MakeupProductRec,
@@ -187,6 +189,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   const publishedProfileUrl = sheet.publishedToken
     ? buildClientProfileShareUrl(sheet.publishedToken)
     : null;
+  const hasUnpublishedChanges = hasUnpublishedProfileChanges(sheet, hasUnsavedChanges);
 
   const season = sheet.seasonSlug ? getColorTypeBySlug(sheet.seasonSlug) ?? null : null;
   const sisterSeason = season ? getColorTypeBySlug(season.sisterSeason.slug) ?? null : null;
@@ -194,7 +197,11 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   const activePresetIds = sheet.selectedClosetPresets ?? [];
   const makeupBrandTier: MakeupBrandTier =
     sheet.makeupBrandTier ?? (sheet.makeupProducts?.length ? 'clean' : 'none');
-  const activeMakeupProducts = sheet.makeupProducts ?? [];
+  const activeMakeupProducts = ensureFoundationInMakeupProducts(
+    sheet.seasonSlug,
+    makeupBrandTier,
+    sheet.makeupProducts,
+  );
   const fineTuneMakeupRef = useRef<HTMLDivElement | null>(null);
 
   // Keep /studio out of search indexes
@@ -303,6 +310,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   const persistManualClient = async (opts?: {
     silentToast?: boolean;
     syncActive?: boolean;
+    syncPublishedTimestamp?: boolean;
     targetSheet?: PersonalizedSheetData;
     targetPhotos?: ClientPhotoSlot[];
     targetCoverIdx?: number | null;
@@ -332,6 +340,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
           sheet: sheetToSave,
           coverPhotoIndex: targetCoverIdx,
           photos: targetPhotos,
+          syncPublishedTimestamp: opts?.syncPublishedTimestamp,
         },
         activePasscode,
       );
@@ -457,7 +466,11 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
       const res = await publishClientProfile(
         {
           existingToken: sheet.publishedToken,
-          sheet: { ...sheet, coverPhotoIndex },
+          sheet: {
+            ...sheet,
+            coverPhotoIndex,
+            makeupProducts: activeMakeupProducts,
+          },
           coverSlot,
         },
         activePasscode,
@@ -466,8 +479,10 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
       const nextSheet: PersonalizedSheetData = {
         ...sheet,
         coverPhotoIndex,
+        makeupProducts: activeMakeupProducts,
         publishedToken: res.token,
         publishedAt: res.publishedAt,
+        publishedUpdatedAt: res.updatedAt,
         updatedAt: res.updatedAt,
       };
       setSheet(nextSheet);
@@ -487,6 +502,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
         await persistManualClient({
           silentToast: true,
           syncActive: true,
+          syncPublishedTimestamp: true,
           targetSheet: nextSheet,
           targetPhotos: clientPhotos,
           targetCoverIdx: coverPhotoIndex,
@@ -515,6 +531,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
         ...sheet,
         publishedToken: undefined,
         publishedAt: undefined,
+        publishedUpdatedAt: undefined,
         updatedAt: new Date().toISOString(),
       };
       setSheet(nextSheet);
@@ -787,12 +804,19 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   };
 
   const handleUpdateMakeupProduct = (idx: number, patch: Partial<MakeupProductRec>) => {
-    updateSheet((prev) => ({
-      ...prev,
-      makeupProducts: (prev.makeupProducts ?? []).map((item, i) =>
-        i === idx ? { ...item, ...patch } : item,
-      ),
-    }));
+    updateSheet((prev) => {
+      const prevTier: MakeupBrandTier =
+        prev.makeupBrandTier ?? (prev.makeupProducts?.length ? 'clean' : 'none');
+      const currentList = ensureFoundationInMakeupProducts(
+        prev.seasonSlug,
+        prevTier,
+        prev.makeupProducts,
+      );
+      return {
+        ...prev,
+        makeupProducts: currentList.map((item, i) => (i === idx ? { ...item, ...patch } : item)),
+      };
+    });
   };
 
   const handleResetMakeupProducts = () => {
@@ -802,19 +826,6 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
       makeupProducts: getDefaultMakeupProducts(season.slug, makeupBrandTier),
     }));
     showToast(`Reset makeup picks to ${season.name} defaults`);
-  };
-
-  const handleAddDefaultFoundation = () => {
-    if (!season || makeupBrandTier === 'none') return;
-    const defaultFoundation = getDefaultMakeupProducts(season.slug, makeupBrandTier).find((p) =>
-      p.category.toLowerCase().includes('foundation'),
-    );
-    if (!defaultFoundation) return;
-    updateSheet((prev) => ({
-      ...prev,
-      makeupProducts: [defaultFoundation, ...(prev.makeupProducts ?? [])],
-    }));
-    showToast(`Added ${season.name} foundation pick`);
   };
 
   const handleClearSeason = () => {
@@ -1276,7 +1287,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                   <span
                     aria-hidden="true"
                     className={`w-2 h-2 rounded-full ${
-                      hasUnsavedChanges ? 'bg-[#FFB84D]' : 'bg-[#6EE7B7]'
+                      hasUnpublishedChanges ? 'bg-[#FFB84D]' : 'bg-[#6EE7B7]'
                     }`}
                   />
                 )}
@@ -1328,7 +1339,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                     <span className="w-2 h-2 rounded-full bg-[#10B981]" />
                     Persistent Client Link Live
                   </span>
-                  {hasUnsavedChanges && (
+                  {hasUnpublishedChanges && (
                     <span className="px-2 py-0.5 rounded-full bg-[#B45309]/12 text-[#B45309] text-[10px] font-semibold">
                       Edited since last publish — click Update Link
                     </span>
@@ -1368,7 +1379,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                   disabled={publishingLink}
                   onClick={() => void handlePublishOrUpdateShareLink()}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold uppercase tracking-wider transition-colors disabled:opacity-55 ${
-                    hasUnsavedChanges
+                    hasUnpublishedChanges
                       ? 'bg-[#B45309] text-white hover:bg-[#92400E]'
                       : 'border border-[#006D77]/35 bg-white text-[#006D77] hover:bg-[#006D77] hover:text-white'
                   }`}
@@ -2450,35 +2461,21 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                   </p>
                 </div>
                 {makeupBrandTier !== 'none' && activeMakeupProducts.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-3">
-                    {!activeMakeupProducts.some((p) =>
-                      p.category.toLowerCase().includes('foundation'),
-                    ) && (
-                      <button
-                        type="button"
-                        onClick={handleAddDefaultFoundation}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#006D77]/10 text-[#006D77] border border-[#006D77]/25 text-[11px] font-semibold uppercase tracking-wider hover:bg-[#006D77] hover:text-white transition-colors"
-                      >
-                        <Plus aria-hidden="true" className="w-3 h-3" />
-                        Add Foundation
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowFineTune(true);
-                        window.setTimeout(() => {
-                          fineTuneMakeupRef.current?.scrollIntoView({
-                            behavior: 'smooth',
-                            block: 'nearest',
-                          });
-                        }, 80);
-                      }}
-                      className="text-[11px] font-semibold uppercase tracking-wider text-[#8B1538] hover:underline underline-offset-4"
-                    >
-                      Customize Shades ↓
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowFineTune(true);
+                      window.setTimeout(() => {
+                        fineTuneMakeupRef.current?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'nearest',
+                        });
+                      }, 80);
+                    }}
+                    className="text-[11px] font-semibold uppercase tracking-wider text-[#8B1538] hover:underline underline-offset-4"
+                  >
+                    Customize Shades ↓
+                  </button>
                 )}
               </div>
 

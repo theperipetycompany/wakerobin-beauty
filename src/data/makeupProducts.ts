@@ -1408,3 +1408,26 @@ export function getDefaultMakeupProducts(
       : undefined,
   }));
 }
+
+/**
+ * Automatically backfill the season's default Foundation pick onto older
+ * saved or published profiles that have makeup recommendations enabled,
+ * without overwriting any customized Lip, Blush, or Eye shades.
+ */
+export function ensureFoundationInMakeupProducts(
+  seasonSlug: string,
+  tier: MakeupBrandTier,
+  products?: MakeupProductRec[],
+): MakeupProductRec[] {
+  if (tier === 'none' || !seasonSlug || !products || products.length === 0) {
+    return products ?? [];
+  }
+  const hasFoundation = products.some((p) =>
+    p.category.toLowerCase().includes('foundation'),
+  );
+  if (hasFoundation) return products;
+  const defaultFoundation = getDefaultMakeupProducts(seasonSlug, tier).find((p) =>
+    p.category.toLowerCase().includes('foundation'),
+  );
+  return defaultFoundation ? [defaultFoundation, ...products] : products;
+}

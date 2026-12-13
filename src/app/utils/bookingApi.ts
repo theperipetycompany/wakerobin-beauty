@@ -776,6 +776,8 @@ export interface SaveManualClientInput {
   sheet: PersonalizedSheetData;
   coverPhotoIndex: number | null;
   photos: ClientPhotoSlot[];
+  /** True only when persisting immediately after Publish / Update Link so updatedAt matches publishedUpdatedAt */
+  syncPublishedTimestamp?: boolean;
 }
 
 export async function saveAdminManualClient(
@@ -841,6 +843,7 @@ export async function saveAdminManualClient(
           sheet: { ...input.sheet, id: input.id, bookingId: undefined },
           coverPhotoIndex: input.coverPhotoIndex,
           photoSlots,
+          syncPublishedTimestamp: Boolean(input.syncPublishedTimestamp),
         }),
       );
 
@@ -883,6 +886,7 @@ export async function saveAdminManualClient(
           sheet: { ...input.sheet, id: input.id, bookingId: undefined },
           coverPhotoIndex: input.coverPhotoIndex,
           photoSlots,
+          syncPublishedTimestamp: Boolean(input.syncPublishedTimestamp),
         }),
       },
     );
@@ -945,6 +949,7 @@ export async function saveAdminManualClient(
       id: input.id,
       bookingId: undefined,
       updatedAt: nowIso,
+      ...(input.syncPublishedTimestamp ? { publishedUpdatedAt: nowIso } : {}),
       coverPhotoIndex: input.coverPhotoIndex,
     },
     coverPhotoIndex: input.coverPhotoIndex,

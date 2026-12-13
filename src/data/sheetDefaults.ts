@@ -243,6 +243,24 @@ export function createManualClientId(): string {
   return `mc_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+/**
+ * True when a client has a live published link AND either unsaved edits in the editor
+ * or private Studio saves made after the last time `Update Link` was pushed.
+ */
+export function hasUnpublishedProfileChanges(
+  sheet: PersonalizedSheetData,
+  hasUnsavedEdits = false,
+): boolean {
+  if (!sheet.publishedToken) return false;
+  if (hasUnsavedEdits) return true;
+  const lastPublishedIso = sheet.publishedUpdatedAt ?? sheet.publishedAt;
+  if (!lastPublishedIso || !sheet.updatedAt) return false;
+  const updatedMs = new Date(sheet.updatedAt).getTime();
+  const publishedMs = new Date(lastPublishedIso).getTime();
+  if (Number.isNaN(updatedMs) || Number.isNaN(publishedMs)) return false;
+  return updatedMs - publishedMs > 2000;
+}
+
 export interface PersonalizedSheetData {
   id: string;
   bookingId?: string;
@@ -255,8 +273,10 @@ export interface PersonalizedSheetData {
   coverPhotoIndex?: number | null;
   /** Persistent private client share link token (/profile?id=<token>) */
   publishedToken?: string;
-  /** ISO timestamp when the client share link was first published or last synced */
+  /** ISO timestamp when the client share link was first published */
   publishedAt?: string;
+  /** ISO timestamp when the live client link was last synced via Publish / Update Link */
+  publishedUpdatedAt?: string;
   naturalHairStatus?: string;
   naturalHairDetail?: string;
   clientNotes?: string;
