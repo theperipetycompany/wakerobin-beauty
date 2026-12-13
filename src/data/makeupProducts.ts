@@ -6,8 +6,12 @@ export interface MakeupProductRec {
   product: string;
   shade: string;
   hex: string;
-  /** Optional 3-pan swatch hexes for tri-color / multi-shade compacts */
+  /** Optional 3-pan swatch hexes for tri-color compacts or 3-depth foundation undertone guides */
   paletteSwatches?: [string, string, string];
+  /** Optional caption beneath 3-swatch strip (e.g. 'Light · Med · Deep' vs 'Lid · Crease · Depth') */
+  swatchLabel?: string;
+  /** Optional pill prefix (e.g. 'Undertone', 'Palette', or 'Shade') */
+  shadeLabel?: string;
   note: string;
 }
 
@@ -26,7 +30,7 @@ export const MAKEUP_TRACKS: Record<MakeupBrandTier, MakeupTrackMeta> = {
     label: 'Clean / Non-Toxic',
     badge: 'Clean & Non-Toxic Edit',
     shortDesc: 'Non-toxic, clean-ingredient beauty favorites',
-    brandsLine: 'ILIA Beauty, MERIT, Saie, Westman Atelier, Jane Iredale & more',
+    brandsLine: 'ILIA Beauty, Kosas, MERIT, Saie, Westman Atelier, RMS Beauty & more',
     profileSubtitle: (seasonName) =>
       `Clean, non-toxic formulas curated for your ${seasonName} undertone, value, and clarity.`,
   },
@@ -35,7 +39,7 @@ export const MAKEUP_TRACKS: Record<MakeupBrandTier, MakeupTrackMeta> = {
     label: 'Standard / Mainstream',
     badge: 'Classic Mainstream Edit',
     shortDesc: 'Widely available Sephora, Ulta & counter classics',
-    brandsLine: 'MAC, NARS, Charlotte Tilbury, Clinique, Rare Beauty, Bobbi Brown & more',
+    brandsLine: 'NARS, Clinique, Estée Lauder, Laura Mercier, MAC, Charlotte Tilbury & more',
     profileSubtitle: (seasonName) =>
       `Iconic, widely available shades curated for your ${seasonName} undertone, value, and clarity.`,
   },
@@ -59,6 +63,17 @@ type SeasonProductLibrary = Record<string, Record<'clean' | 'standard', MakeupPr
 export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
   'light-spring': {
     clean: [
+      {
+        category: 'Foundation / Base',
+        brand: 'ILIA Beauty',
+        product: 'Super Serum Skin Tint SPF 40',
+        shade: 'Warm / Neutral-Warm (e.g., ST4 Formosa · ST8 Shela · ST12 Kokkini)',
+        hex: '#E4BEA0',
+        paletteSwatches: ['#F2D8C4', '#D9AC8B', '#9A6C4F'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'Sheer, dewy mineral serum tint that lets Light Spring’s airy golden clarity breathe without heavy coverage; skip cool rosy bases.',
+      },
       {
         category: 'Everyday Lip',
         brand: 'ILIA Beauty',
@@ -102,6 +117,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
       },
     ],
     standard: [
+      {
+        category: 'Foundation / Base',
+        brand: 'Clinique',
+        product: 'Even Better Clinical Serum Foundation SPF 25',
+        shade: 'WN — Warm-Neutral (e.g., WN 04 Bone · WN 46 Golden Neutral · WN 100 Deep Honey)',
+        hex: '#E5C0A3',
+        paletteSwatches: ['#F3DAC6', '#DBAE8A', '#96684B'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'Weightless brightening satin finish in Clinique’s WN family; avoid cool-pink CN shades that flatten Light Spring’s sunlit glow.',
+      },
       {
         category: 'Everyday Lip',
         brand: 'Clinique',
@@ -149,6 +175,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
   'true-spring': {
     clean: [
       {
+        category: 'Foundation / Base',
+        brand: 'ILIA Beauty',
+        product: 'True Skin Serum Foundation',
+        shade: 'Warm Golden (e.g., SF4 Bowen · SF7 Catalina · SF9.5 Bonaire)',
+        hex: '#E0B48A',
+        paletteSwatches: ['#F1D2B4', '#D5A375', '#96613E'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'Radiant skin-like serum finish in pure warm and golden-peach undertones; skip cool rosy or ashy beige shades.',
+      },
+      {
         category: 'Everyday Lip',
         brand: 'ILIA Beauty',
         product: 'Lip Sketch Hydrating Crayon',
@@ -191,6 +228,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
       },
     ],
     standard: [
+      {
+        category: 'Foundation / Base',
+        brand: 'NARS',
+        product: 'Light Reflecting Foundation',
+        shade: 'Warm Golden (e.g., Gobi · Fiji · Valencia · Macao)',
+        hex: '#DFB389',
+        paletteSwatches: ['#F0D3B3', '#D5A374', '#94603C'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'Luminous light-catching finish that echoes True Spring’s sunlit golden vibrancy without dulling or turning grey.',
+      },
       {
         category: 'Everyday Lip',
         brand: 'Charlotte Tilbury',
@@ -238,6 +286,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
   'bright-spring': {
     clean: [
       {
+        category: 'Foundation / Base',
+        brand: 'Kosas',
+        product: 'Revealer Skin-Improving Foundation SPF 25',
+        shade: 'Neutral-Warm / Warm (e.g., 130 · 230 · 350)',
+        hex: '#E0B592',
+        paletteSwatches: ['#F2D6BE', '#D6A57D', '#966343'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'Fresh, bouncy luminous finish with crisp warm-neutral clarity — avoids muddy olive or heavy flat matte textures.',
+      },
+      {
         category: 'Everyday Lip',
         brand: 'ILIA Beauty',
         product: 'Balmy Tint Hydrating Lip Balm',
@@ -280,6 +339,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
       },
     ],
     standard: [
+      {
+        category: 'Foundation / Base',
+        brand: 'NARS',
+        product: 'Light Reflecting Foundation',
+        shade: 'Warm / Neutral-Peach (e.g., Deauville · Santa Fe · Stromboli · Tahoe)',
+        hex: '#DFB592',
+        paletteSwatches: ['#F0D4BC', '#D6A57E', '#946342'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'Translucent, glass-skin luminosity that preserves Bright Spring’s high clarity and crisp natural contrast.',
+      },
       {
         category: 'Everyday Lip',
         brand: 'Bobbi Brown',
@@ -327,6 +397,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
   'light-summer': {
     clean: [
       {
+        category: 'Foundation / Base',
+        brand: 'ILIA Beauty',
+        product: 'Super Serum Skin Tint SPF 40',
+        shade: 'Cool / Neutral-Cool (e.g., ST1 Rendezvous · ST3 Balos · ST11 Matira · ST15 Porto Covo)',
+        hex: '#E2BEB8',
+        paletteSwatches: ['#F3DCD8', '#D8B1AA', '#966B63'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'Featherlight dewy serum tint in cool and neutral-cool shades that never feels heavy or turns yellow on Light Summer skin.',
+      },
+      {
         category: 'Everyday Lip',
         brand: 'ILIA Beauty',
         product: 'Balmy Tint Hydrating Lip Balm',
@@ -369,6 +450,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
       },
     ],
     standard: [
+      {
+        category: 'Foundation / Base',
+        brand: 'Laura Mercier',
+        product: 'Real Flawless Weightless Perfecting Foundation',
+        shade: 'C / N — Cool & Neutral (e.g., 1C1 Cool Vanille · 2C1 Ecru · 3C1 Dune · 5C1 Sepia)',
+        hex: '#E2BDB5',
+        paletteSwatches: ['#F2DBD6', '#D8B0A7', '#956960'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'Breathable second-skin finish in Laura Mercier’s Cool (C) and balanced Neutral (N) codes — skip warm golden W shades.',
+      },
       {
         category: 'Everyday Lip',
         brand: 'Bobbi Brown',
@@ -416,6 +508,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
   'true-summer': {
     clean: [
       {
+        category: 'Foundation / Base',
+        brand: 'ILIA Beauty',
+        product: 'True Skin Serum Foundation',
+        shade: 'Cool (e.g., SF1 Formentera · SF3 Texel · SF8 Milos · SF15 Grenada)',
+        hex: '#DFB9B5',
+        paletteSwatches: ['#F0D6D4', '#D3A8A4', '#906360'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'Silky natural-satin serum foundation in ILIA’s cool undertone shades — keeps True Summer skin calm and clear with zero yellow cast.',
+      },
+      {
         category: 'Everyday Lip',
         brand: 'ILIA Beauty',
         product: 'Lip Sketch Hydrating Crayon',
@@ -458,6 +561,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
       },
     ],
     standard: [
+      {
+        category: 'Foundation / Base',
+        brand: 'Clinique',
+        product: 'Even Better Clinical Serum Foundation SPF 25',
+        shade: 'CN — Cool-Neutral (e.g., CN 10 Alabaster · CN 40 Cream Chamois · CN 74 Beige · CN 116 Spice)',
+        hex: '#E0BBB6',
+        paletteSwatches: ['#F1D8D5', '#D5ABA5', '#91645E'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'Refined satin finish across Clinique’s CN (Cool-Neutral) scale — skip golden WN shades that pull sallow or orange near your jawline.',
+      },
       {
         category: 'Everyday Lip',
         brand: 'MAC',
@@ -505,6 +619,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
   'soft-summer': {
     clean: [
       {
+        category: 'Foundation / Base',
+        brand: 'Kosas',
+        product: 'Revealer Skin-Improving Foundation SPF 25',
+        shade: 'Neutral & Cool (e.g., 140 · 200 · 310 · 420)',
+        hex: '#DDBBB4',
+        paletteSwatches: ['#EED8D4', '#D2ACA5', '#8F6761'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'Softly blurred natural-satin finish in neutral and cool-neutral numbers — matches Soft Summer’s muted low-chroma harmony without glare.',
+      },
+      {
         category: 'Everyday Lip',
         brand: 'ILIA Beauty',
         product: 'Balmy Tint Hydrating Lip Balm',
@@ -547,6 +672,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
       },
     ],
     standard: [
+      {
+        category: 'Foundation / Base',
+        brand: 'Laura Mercier',
+        product: 'Real Flawless Weightless Perfecting Foundation',
+        shade: 'N / C — Neutral & Cool (e.g., 2N1 Cashew · 3N1 Buff · 3C1 Dune · 5C1 Sepia)',
+        hex: '#DEBDB5',
+        paletteSwatches: ['#EED9D4', '#D3AEA5', '#906961'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'Velvety soft-focus finish in Neutral (N) and Cool (C) tones that blends seamlessly without stark brightness or golden warmth.',
+      },
       {
         category: 'Everyday Lip',
         brand: 'MAC',
@@ -594,6 +730,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
   'soft-autumn': {
     clean: [
       {
+        category: 'Foundation / Base',
+        brand: 'MERIT',
+        product: 'The Minimalist Perfecting Complexion Stick',
+        shade: 'Neutral & Soft Warm (e.g., Silk · Bisque · Camel · Amber)',
+        hex: '#DFBC9F',
+        paletteSwatches: ['#EED6C2', '#D2AC8E', '#946D52'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'Breathable soft-velvet finish that melts like cashmere — honors Soft Autumn’s muted warm-neutral tone without heavy sheen.',
+      },
+      {
         category: 'Everyday Lip',
         brand: 'MERIT',
         product: 'Signature Lip Lightweight Satin',
@@ -636,6 +783,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
       },
     ],
     standard: [
+      {
+        category: 'Foundation / Base',
+        brand: 'Laura Mercier',
+        product: 'Real Flawless Weightless Perfecting Foundation',
+        shade: 'N / W — Neutral & Soft Warm (e.g., 2N1 Cashew · 2W1 Macadamia · 3W1 Dusk · 5W1 Sienna)',
+        hex: '#DFBC9E',
+        paletteSwatches: ['#EED7C3', '#D2AC8D', '#956D51'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'Weightless satin-velvet coverage bridging neutral and gentle warm tones — skip rosy C shades or overly brassy warm bases.',
+      },
       {
         category: 'Everyday Lip',
         brand: 'MAC',
@@ -683,6 +841,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
   'true-autumn': {
     clean: [
       {
+        category: 'Foundation / Base',
+        brand: 'ILIA Beauty',
+        product: 'True Skin Serum Foundation',
+        shade: 'Warm / Golden-Olive (e.g., SF4 Bowen · SF7 Catalina · SF8.5 Bedarra · SF9.5 Bonaire)',
+        hex: '#DAB086',
+        paletteSwatches: ['#EED1B4', '#CFA072', '#8E5E3B'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'Rich golden-warm serum foundation that complements True Autumn’s earthy radiance and prevents chalky pink cast.',
+      },
+      {
         category: 'Everyday Lip',
         brand: 'ILIA Beauty',
         product: 'Lip Sketch Hydrating Crayon',
@@ -725,6 +894,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
       },
     ],
     standard: [
+      {
+        category: 'Foundation / Base',
+        brand: 'Estée Lauder',
+        product: 'Double Wear Stay-in-Place Foundation',
+        shade: 'W — Warm Golden (e.g., 1W1 Bone · 2W1 Dawn · 3W1 Tawny · 4W1 Honey Bronze · 5W1 Bronze)',
+        hex: '#DBB087',
+        paletteSwatches: ['#EFD2B5', '#D0A073', '#8D5D3A'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'True-to-tone satin-matte polish across Estée Lauder’s W (Warm) golden-olive family; avoid cool-pink C codes that look ashy.',
+      },
       {
         category: 'Everyday Lip',
         brand: 'MAC',
@@ -772,6 +952,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
   'dark-autumn': {
     clean: [
       {
+        category: 'Foundation / Base',
+        brand: 'Kosas',
+        product: 'Revealer Skin-Improving Foundation SPF 25',
+        shade: 'Warm & Olive-Neutral (e.g., 190 · 260 · 340 · 400)',
+        hex: '#D7AC84',
+        paletteSwatches: ['#ECD0B7', '#CB9B71', '#87593A'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'Plush natural-satin finish with rich warm, neutral-warm, and olive depth that never oxidizes flat or chalky on Dark Autumn contrast.',
+      },
+      {
         category: 'Everyday Lip',
         brand: 'MERIT',
         product: 'Signature Lip Lightweight Satin',
@@ -814,6 +1005,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
       },
     ],
     standard: [
+      {
+        category: 'Foundation / Base',
+        brand: 'Estée Lauder',
+        product: 'Double Wear Stay-in-Place Foundation',
+        shade: 'W / N — Warm & Neutral (e.g., 2W1 Dawn · 3W1 Tawny · 4W1 Honey Bronze · 5W1 Bronze)',
+        hex: '#D8AD85',
+        paletteSwatches: ['#ECD1B8', '#CC9C72', '#885A3B'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'Long-wearing velvety satin finish in rich warm and warm-neutral codes that honors Dark Autumn’s depth and golden warmth.',
+      },
       {
         category: 'Everyday Lip',
         brand: 'Bobbi Brown',
@@ -861,6 +1063,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
   'bright-winter': {
     clean: [
       {
+        category: 'Foundation / Base',
+        brand: 'RMS Beauty',
+        product: 'ReEvolve Natural Finish Liquid Foundation',
+        shade: 'Cool & Neutral (e.g., 000 · 11.5 · 22.5 · 44 · 111)',
+        hex: '#DFBBB6',
+        paletteSwatches: ['#F2DBD9', '#D3AAA6', '#8C615D'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'Bouncy, light-reflecting clean finish in cool and crisp neutral shades that preserves Bright Winter’s glassy, awake clarity.',
+      },
+      {
         category: 'Everyday Lip',
         brand: 'Kosas',
         product: 'Wet Lip Oil Gloss',
@@ -903,6 +1116,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
       },
     ],
     standard: [
+      {
+        category: 'Foundation / Base',
+        brand: 'Clinique',
+        product: 'Even Better Clinical Serum Foundation SPF 25',
+        shade: 'CN — Cool-Neutral (e.g., CN 02 Breeze · CN 28 Ivory · CN 52 Neutral · CN 90 Sand · CN 126 Espresso)',
+        hex: '#E0BCB7',
+        paletteSwatches: ['#F2DCD9', '#D4ABA6', '#8C615D'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'Fresh, radiant satin finish across Clinique’s CN (Cool-Neutral) range — avoids muddy warm tones that dull Bright Winter contrast.',
+      },
       {
         category: 'Everyday Lip',
         brand: 'Charlotte Tilbury',
@@ -950,6 +1174,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
   'true-winter': {
     clean: [
       {
+        category: 'Foundation / Base',
+        brand: 'ILIA Beauty',
+        product: 'True Skin Serum Foundation',
+        shade: 'Cool (e.g., SF1 Formentera · SF3 Texel · SF8 Milos · SF15 Grenada)',
+        hex: '#DFB9BA',
+        paletteSwatches: ['#F2D9DA', '#D3A8A9', '#8B5F62'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'Crisp satin-luminous finish in ILIA’s pure cool shades — mirrors True Winter’s icy clarity with zero golden or peach warmth.',
+      },
+      {
         category: 'Everyday Lip',
         brand: 'ILIA Beauty',
         product: 'Lip Sketch Hydrating Crayon',
@@ -992,6 +1227,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
       },
     ],
     standard: [
+      {
+        category: 'Foundation / Base',
+        brand: 'NARS',
+        product: 'Light Reflecting Foundation',
+        shade: 'Cool / Neutral (e.g., Oslo · Mont Blanc · Aruba)',
+        hex: '#DFB9BA',
+        paletteSwatches: ['#F2DADB', '#D2A8A9', '#8A5E61'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'High-clarity luminous formula that enhances True Winter’s cool complexion — skip golden-yellow or warm peach shades.',
+      },
       {
         category: 'Everyday Lip',
         brand: 'Bobbi Brown',
@@ -1039,6 +1285,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
   'dark-winter': {
     clean: [
       {
+        category: 'Foundation / Base',
+        brand: 'Kosas',
+        product: 'Revealer Skin-Improving Foundation SPF 25',
+        shade: 'Cool & Neutral-Cool (e.g., 150 · 220 · 310 · 420)',
+        hex: '#DDB7B3',
+        paletteSwatches: ['#F0D7D5', '#CEA5A1', '#865C59'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'Clean, crisp skin-like satin finish in cool and true neutral tones — keeps Dark Winter skin bright without warm orange heaviness.',
+      },
+      {
         category: 'Everyday Lip',
         brand: 'ILIA Beauty',
         product: 'Lip Sketch Hydrating Crayon',
@@ -1081,6 +1338,17 @@ export const MAKEUP_PRODUCT_LIBRARY: SeasonProductLibrary = {
       },
     ],
     standard: [
+      {
+        category: 'Foundation / Base',
+        brand: 'Estée Lauder',
+        product: 'Double Wear Stay-in-Place Foundation',
+        shade: 'C / N — Cool & Neutral (e.g., 1C1 · 2C0 · 3C2 Pebble · 4C1 · 5C1)',
+        hex: '#DDB8B3',
+        paletteSwatches: ['#F0D8D6', '#CFA6A1', '#865C58'],
+        swatchLabel: 'Light · Med · Deep',
+        shadeLabel: 'Undertone',
+        note: 'High-clarity satin-matte finish across Estée Lauder’s C (Cool) and N (Neutral) codes — stays true all day without turning golden.',
+      },
       {
         category: 'Everyday Lip',
         brand: 'Clinique',

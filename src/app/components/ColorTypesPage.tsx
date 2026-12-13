@@ -216,7 +216,7 @@ export function ColorTypesPage({ navigate }: ColorTypesPageProps) {
             Not sure which of the twelve is yours?
           </h2>
           <p className="text-[#FFFBF5]/80 max-w-2xl mx-auto mb-8 leading-relaxed">
-            Book a 1-hour virtual Personal Color Analysis ($100) with Chiara for personalized color
+            Book a 1-hour virtual Personal Color Analysis with Chiara for personalized color
             demos, wardrobe, jewelry, and makeup guidance, plus your own Personal Color Profile.
           </p>
           <a
@@ -227,7 +227,7 @@ export function ColorTypesPage({ navigate }: ColorTypesPageProps) {
             }}
             className="inline-flex items-center justify-center gap-2.5 px-8 py-4 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white text-sm font-semibold tracking-wider uppercase shadow-xl transition-all focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FFB84D]"
           >
-            Book Your Color Analysis — $100
+            Book Your Color Analysis
             <ArrowRight aria-hidden="true" className="w-4 h-4" />
           </a>
         </motion.div>

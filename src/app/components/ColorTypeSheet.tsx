@@ -461,7 +461,7 @@ export function ColorTypeSheet({ slug, navigate }: ColorTypeSheetProps) {
             <div className="max-w-3xl mb-10">
               <div className="inline-flex items-center gap-2 text-xs font-medium tracking-[0.2em] uppercase text-[#FFB84D] mb-3">
                 <Lock aria-hidden="true" className="w-3.5 h-3.5" />
-                Included With Your 1-Hour Color Analysis ($100)
+                Included With Your 1-Hour Color Analysis
               </div>
               <h2 id="unlock-heading" className="text-3xl sm:text-5xl mb-4" style={{ fontWeight: 500 }}>
                 Go Beyond a Generic Season Chart
@@ -512,7 +512,7 @@ export function ColorTypeSheet({ slug, navigate }: ColorTypeSheetProps) {
                 }}
                 className="inline-flex items-center justify-center gap-2.5 px-7 py-4 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white text-sm font-semibold tracking-wider uppercase shadow-xl transition-all focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FFB84D]"
               >
-                Book Your Color Analysis — $100
+                Book Your Color Analysis
                 <ArrowRight aria-hidden="true" className="w-4 h-4" />
               </a>
             </div>

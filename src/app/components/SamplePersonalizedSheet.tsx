@@ -87,7 +87,7 @@ export function SamplePersonalizedSheet({ navigate }: SamplePersonalizedSheetPro
               Sample Deliverable
             </span>
             This is an example of the custom <strong>Personal Color Profile</strong> &amp;{' '}
-            <strong>Phone Shopping Card</strong> included with every 1-hour $100 Color Analysis.
+            <strong>Phone Shopping Card</strong> included with every 1-hour Personal Color Analysis.
           </div>
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             <a
@@ -98,7 +98,7 @@ export function SamplePersonalizedSheet({ navigate }: SamplePersonalizedSheetPro
               }}
               className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wider uppercase text-[#8B1538] hover:underline underline-offset-4"
             >
-              Book Yours ($100)
+              Book Your Session
               <ArrowRight aria-hidden="true" className="w-3.5 h-3.5" />
             </a>
           </div>
@@ -163,7 +163,7 @@ export function SamplePersonalizedSheet({ navigate }: SamplePersonalizedSheetPro
                   }}
                   className="inline-flex items-center justify-center gap-2.5 px-7 py-4 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white text-sm font-semibold tracking-wider uppercase shadow-xl transition-all"
                 >
-                  Book Your Color Analysis — $100
+                  Book Your Color Analysis
                   <ArrowRight aria-hidden="true" className="w-4 h-4" />
                 </a>
               </div>
@@ -189,7 +189,7 @@ export function SamplePersonalizedSheet({ navigate }: SamplePersonalizedSheetPro
             className="inline-flex items-center justify-center gap-2.5 px-8 py-4 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white text-sm font-semibold tracking-wider uppercase shadow-xl transition-all"
           >
             <Sparkles aria-hidden="true" className="w-4 h-4" />
-            Book Your 1-Hour Color Analysis — $100
+            Book Your 1-Hour Color Analysis
           </a>
         </div>
       </div>

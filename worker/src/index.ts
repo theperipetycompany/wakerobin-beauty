@@ -709,7 +709,9 @@ async function handlePublishProfile(request: Request, env: RuntimeEnv): Promise<
     await env.HEADSHOTS_BUCKET.delete(oldCoverKey).catch(() => undefined);
   }
 
-  const profileUrl = `${env.ALLOWED_ORIGIN}/profile?id=${encodeURIComponent(token)}`;
+  const apiOrigin = new URL(request.url).origin;
+  const shareUrl = `${apiOrigin}/p/${encodeURIComponent(token)}`;
+  const directUrl = `${env.ALLOWED_ORIGIN}/profile?id=${encodeURIComponent(token)}`;
   console.log(
     JSON.stringify({
       message: existingRecord ? 'published_profile_updated' : 'published_profile_created',
@@ -723,7 +725,8 @@ async function handlePublishProfile(request: Request, env: RuntimeEnv): Promise<
     {
       ok: true,
       token,
-      url: profileUrl,
+      url: shareUrl,
+      directUrl,
       publishedAt: record.publishedAt,
       updatedAt: record.updatedAt,
       updated: Boolean(existingRecord),
@@ -843,6 +846,168 @@ async function handleGetPublishedProfileCover(
       'Cache-Control': 'private, max-age=3600',
       ...getCorsHeaders(request, env),
     },
+  });
+}
+
+const PROFILE_SEASON_LABELS: Record<string, string> = {
+  'light-spring': 'Light Spring',
+  'true-spring': 'True Spring',
+  'bright-spring': 'Bright Spring',
+  'light-summer': 'Light Summer',
+  'true-summer': 'True Summer',
+  'soft-summer': 'Soft Summer',
+  'soft-autumn': 'Soft Autumn',
+  'true-autumn': 'True Autumn',
+  'dark-autumn': 'Dark Autumn',
+  'bright-winter': 'Bright Winter',
+  'true-winter': 'True Winter',
+  'dark-winter': 'Dark Winter',
+};
+
+/**
+ * Serve dynamic Open Graph / Twitter share-card HTML containing the client's
+ * name (and zero pricing) for iMessage, SMS, WhatsApp, and social unfurlers,
+ * then immediately redirect human browsers to the full Color Profile page.
+ */
+async function handleRenderProfileShareCard(
+  request: Request,
+  env: RuntimeEnv,
+  token: string,
+): Promise<Response> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'text/html; charset=utf-8',
+    'X-Robots-Tag': 'noindex, nofollow',
+    'Cache-Control': 'public, max-age=300',
+  };
+
+  if (!isValidProfileToken(token)) {
+    const notFoundHtml = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Profile Unavailable — Wakerobin Beauty</title>
+</head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#F7F1E8;font-family:Georgia,serif;color:#2E1A1F;padding:24px;text-align:center;">
+  <div style="max-width:420px;background:#FFFBF5;border:1px solid rgba(46,26,31,0.12);border-radius:20px;padding:36px 28px;">
+    <h1 style="margin:0 0 10px;font-size:26px;font-weight:500;">Profile Unavailable</h1>
+    <p style="margin:0 0 22px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:14px;line-height:1.6;color:#6E535B;">
+      This Personal Color Profile link is unavailable or has been removed.
+    </p>
+    <a href="${escapeHtml(env.ALLOWED_ORIGIN)}/" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#2E1A1F;color:#FFFBF5;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:12px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;">
+      Visit Wakerobin Beauty
+    </a>
+  </div>
+</body>
+</html>`;
+    return new Response(request.method === 'HEAD' ? null : notFoundHtml, {
+      status: 404,
+      headers,
+    });
+  }
+
+  const record = await env.BOOKING_KV.get<PublishedProfileRecord>(
+    `published-profile:${token}`,
+    'json',
+  );
+  if (!record) {
+    const notFoundHtml = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Profile Unavailable — Wakerobin Beauty</title>
+</head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#F7F1E8;font-family:Georgia,serif;color:#2E1A1F;padding:24px;text-align:center;">
+  <div style="max-width:420px;background:#FFFBF5;border:1px solid rgba(46,26,31,0.12);border-radius:20px;padding:36px 28px;">
+    <h1 style="margin:0 0 10px;font-size:26px;font-weight:500;">Profile Unavailable</h1>
+    <p style="margin:0 0 22px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:14px;line-height:1.6;color:#6E535B;">
+      This Personal Color Profile link is unavailable or was removed.
+    </p>
+    <a href="${escapeHtml(env.ALLOWED_ORIGIN)}/" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#2E1A1F;color:#FFFBF5;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:12px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;">
+      Visit Wakerobin Beauty
+    </a>
+  </div>
+</body>
+</html>`;
+    return new Response(request.method === 'HEAD' ? null : notFoundHtml, {
+      status: 404,
+      headers,
+    });
+  }
+
+  const rawName =
+    typeof record.sheet.clientName === 'string' ? record.sheet.clientName.trim() : '';
+  const rawSeasonSlug =
+    typeof record.sheet.seasonSlug === 'string' ? record.sheet.seasonSlug.trim() : '';
+  const seasonLabel = PROFILE_SEASON_LABELS[rawSeasonSlug] ?? '';
+
+  const headline = rawName
+    ? `${rawName}\u2019s Personal Color Profile`
+    : 'Personal Color Profile';
+  const fullTitle = `${headline} — Wakerobin Beauty`;
+  const description =
+    rawName && seasonLabel
+      ? `${seasonLabel} · Prepared exclusively for ${rawName} by Chiara Hamilton at Wakerobin Beauty.`
+      : rawName
+        ? `Prepared exclusively for ${rawName} by Chiara Hamilton — custom palette, Color DNA, makeup guide & pocket swatch card.`
+        : seasonLabel
+          ? `${seasonLabel} · Prepared exclusively by Chiara Hamilton at Wakerobin Beauty.`
+          : 'Your bespoke 12-season Personal Color Profile, custom palette, makeup guide & pocket swatch card by Chiara Hamilton.';
+
+  const apiOrigin = new URL(request.url).origin;
+  const shareUrl = `${apiOrigin}/p/${encodeURIComponent(token)}`;
+  const targetUrl = `${env.ALLOWED_ORIGIN}/profile?id=${encodeURIComponent(token)}`;
+  const ogImageUrl = `${env.ALLOWED_ORIGIN}/og-profile.jpg`;
+  const safeTargetJson = JSON.stringify(targetUrl).replace(/</g, '\\u003c');
+
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#2E1A1F" />
+  <title>${escapeHtml(fullTitle)}</title>
+  <meta name="description" content="${escapeHtml(description)}" />
+  <meta property="og:site_name" content="Wakerobin Beauty" />
+  <meta property="og:type" content="website" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:url" content="${escapeHtml(shareUrl)}" />
+  <meta property="og:title" content="${escapeHtml(fullTitle)}" />
+  <meta property="og:description" content="${escapeHtml(description)}" />
+  <meta property="og:image" content="${escapeHtml(ogImageUrl)}" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="${escapeHtml(fullTitle)}" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="${escapeHtml(fullTitle)}" />
+  <meta name="twitter:description" content="${escapeHtml(description)}" />
+  <meta name="twitter:image" content="${escapeHtml(ogImageUrl)}" />
+  <link rel="icon" type="image/svg+xml" href="${escapeHtml(env.ALLOWED_ORIGIN)}/favicon.svg" />
+  <script>window.location.replace(${safeTargetJson});</script>
+</head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#F7F1E8;font-family:Georgia,serif;color:#2E1A1F;padding:24px;text-align:center;">
+  <div style="max-width:440px;background:#FFFBF5;border:1px solid rgba(46,26,31,0.12);border-radius:20px;padding:36px 28px;box-shadow:0 12px 32px rgba(46,26,31,0.08);">
+    <div style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:11px;font-weight:600;letter-spacing:0.2em;text-transform:uppercase;color:#8B1538;margin-bottom:10px;">
+      Wakerobin Beauty
+    </div>
+    <h1 style="margin:0 0 10px;font-size:28px;font-weight:500;">${escapeHtml(headline)}</h1>
+    <p style="margin:0 0 24px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:14px;line-height:1.6;color:#6E535B;">
+      ${escapeHtml(description)}
+    </p>
+    <a href="${escapeHtml(targetUrl)}" style="display:inline-block;padding:13px 24px;border-radius:12px;background:#2E1A1F;color:#FFFBF5;text-decoration:none;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:12px;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;">
+      Open Color Profile
+    </a>
+  </div>
+</body>
+</html>`;
+
+  return new Response(request.method === 'HEAD' ? null : html, {
+    status: 200,
+    headers,
   });
 }
 
@@ -3148,6 +3313,12 @@ export default {
 
       if (request.method === 'POST' && pathname === '/api/photo-request/upload') {
         return await handleUploadRequestedPhotos(request, env);
+      }
+
+      // Dynamic client-named OG share card + instant redirect for Personal Color Profile links
+      if ((request.method === 'GET' || request.method === 'HEAD') && pathname.startsWith('/p/')) {
+        const token = decodeURIComponent(pathname.slice('/p/'.length)).replace(/\/+$/, '').trim();
+        return await handleRenderProfileShareCard(request, env, token);
       }
 
       // Public token-gated Persistent Client Color Profile endpoints (noindex, unguessable token)

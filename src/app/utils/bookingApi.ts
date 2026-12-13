@@ -29,6 +29,20 @@ export function isLiveBookingApiEnabled(): boolean {
   return Boolean(BOOKING_API_BASE);
 }
 
+/**
+ * Build the shareable Personal Color Profile URL for a published client token.
+ * In live mode, routes through the Cloudflare Worker `/p/:token` card endpoint so
+ * iMessage, SMS, WhatsApp, and social unfurlers render the client's name (with zero pricing)
+ * before redirecting instantaneously to `wakerobinbeauty.com/profile?id=<token>`.
+ */
+export function buildClientProfileShareUrl(token: string): string {
+  const encoded = encodeURIComponent(token);
+  if (BOOKING_API_BASE) {
+    return `${BOOKING_API_BASE}/p/${encoded}`;
+  }
+  return `${window.location.origin}/profile?id=${encoded}`;
+}
+
 function readLocalAvailability(): AvailabilityConfig {
   try {
     const raw = localStorage.getItem(LOCAL_AVAILABILITY_KEY);

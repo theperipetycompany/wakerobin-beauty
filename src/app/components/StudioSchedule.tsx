@@ -53,6 +53,7 @@ import {
   type WeekdayIndex,
 } from '@/data/booking';
 import {
+  buildClientProfileShareUrl,
   deleteAdminBooking,
   fetchAdminBookings,
   fetchAdminPhotoBlobUrl,
@@ -932,7 +933,9 @@ export function StudioSchedule({
                             <button
                               type="button"
                               onClick={() => {
-                                const shareUrl = `${window.location.origin}/profile?id=${encodeURIComponent(client.sheet.publishedToken!)}`;
+                                const shareUrl = buildClientProfileShareUrl(
+                                  client.sheet.publishedToken!,
+                                );
                                 void navigator.clipboard?.writeText(shareUrl).then(() => {
                                   onToast(
                                     `Copied client profile link for ${client.sheet.clientName?.trim() || 'client'}`,

@@ -67,6 +67,7 @@ import {
   type CreateManualClientFormInput,
 } from '@/app/components/StudioSchedule';
 import {
+  buildClientProfileShareUrl,
   deleteAdminManualClient,
   fetchAdminManualClients,
   fetchAdminManualPhotoBlobUrl,
@@ -183,7 +184,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   const isSavedManualClient = manualClients.some((c) => c.id === sheet.id);
   const isSavedDraft = drafts.some((d) => d.id === sheet.id);
   const publishedProfileUrl = sheet.publishedToken
-    ? `${window.location.origin}/profile?id=${encodeURIComponent(sheet.publishedToken)}`
+    ? buildClientProfileShareUrl(sheet.publishedToken)
     : null;
 
   const season = sheet.seasonSlug ? getColorTypeBySlug(sheet.seasonSlug) ?? null : null;
@@ -800,6 +801,19 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
       makeupProducts: getDefaultMakeupProducts(season.slug, makeupBrandTier),
     }));
     showToast(`Reset makeup picks to ${season.name} defaults`);
+  };
+
+  const handleAddDefaultFoundation = () => {
+    if (!season || makeupBrandTier === 'none') return;
+    const defaultFoundation = getDefaultMakeupProducts(season.slug, makeupBrandTier).find((p) =>
+      p.category.toLowerCase().includes('foundation'),
+    );
+    if (!defaultFoundation) return;
+    updateSheet((prev) => ({
+      ...prev,
+      makeupProducts: [defaultFoundation, ...(prev.makeupProducts ?? [])],
+    }));
+    showToast(`Added ${season.name} foundation pick`);
   };
 
   const handleClearSeason = () => {
@@ -2409,21 +2423,35 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                   </p>
                 </div>
                 {makeupBrandTier !== 'none' && activeMakeupProducts.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowFineTune(true);
-                      window.setTimeout(() => {
-                        fineTuneMakeupRef.current?.scrollIntoView({
-                          behavior: 'smooth',
-                          block: 'nearest',
-                        });
-                      }, 80);
-                    }}
-                    className="text-[11px] font-semibold uppercase tracking-wider text-[#8B1538] hover:underline underline-offset-4"
-                  >
-                    Customize Shades ↓
-                  </button>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {!activeMakeupProducts.some((p) =>
+                      p.category.toLowerCase().includes('foundation'),
+                    ) && (
+                      <button
+                        type="button"
+                        onClick={handleAddDefaultFoundation}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#006D77]/10 text-[#006D77] border border-[#006D77]/25 text-[11px] font-semibold uppercase tracking-wider hover:bg-[#006D77] hover:text-white transition-colors"
+                      >
+                        <Plus aria-hidden="true" className="w-3 h-3" />
+                        Add Foundation
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowFineTune(true);
+                        window.setTimeout(() => {
+                          fineTuneMakeupRef.current?.scrollIntoView({
+                            behavior: 'smooth',
+                            block: 'nearest',
+                          });
+                        }, 80);
+                      }}
+                      className="text-[11px] font-semibold uppercase tracking-wider text-[#8B1538] hover:underline underline-offset-4"
+                    >
+                      Customize Shades ↓
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -2483,23 +2511,35 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
               {makeupBrandTier !== 'none' && activeMakeupProducts.length > 0 && (
                 <div className="pt-3 border-t border-foreground/8 grid sm:grid-cols-2 gap-2.5">
                   {activeMakeupProducts.map((rec, idx) => {
-                    const isCompact = Boolean(rec.paletteSwatches?.length);
+                    const isMultiSwatch = Boolean(rec.paletteSwatches?.length);
+                    const isFoundation = rec.category.toLowerCase().includes('foundation');
+                    const badgePrefix =
+                      rec.shadeLabel ??
+                      (isFoundation ? 'Undertone' : isMultiSwatch ? 'Palette' : 'Shade');
                     return (
                       <div
                         key={`${rec.category}-${idx}`}
                         className={`rounded-xl bg-[#FFFBF5] border border-foreground/10 px-3.5 py-2.5 flex items-center gap-3 ${
-                          isCompact ? 'sm:col-span-2' : ''
+                          isMultiSwatch ? 'sm:col-span-2' : ''
                         }`}
                       >
-                        {isCompact && rec.paletteSwatches ? (
+                        {isMultiSwatch && rec.paletteSwatches ? (
                           <span
-                            className="inline-flex items-center gap-1 p-1.5 rounded-lg bg-[#2E1A1F] shrink-0 border border-black/15"
+                            className={`inline-flex items-center gap-1 p-1.5 rounded-lg shrink-0 border ${
+                              isFoundation
+                                ? 'bg-[#F5ECE2] border-foreground/12'
+                                : 'bg-[#2E1A1F] border-black/15'
+                            }`}
                             aria-hidden="true"
                           >
                             {rec.paletteSwatches.map((panHex, panIdx) => (
                               <span
                                 key={`${panHex}-${panIdx}`}
-                                className="w-5 h-5 rounded-sm border border-white/25"
+                                className={`w-5 h-5 ${
+                                  isFoundation
+                                    ? 'rounded-full border border-black/10'
+                                    : 'rounded-sm border border-white/25'
+                                }`}
                                 style={{ backgroundColor: panHex }}
                               />
                             ))}
@@ -2519,7 +2559,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                             <span className="font-normal text-foreground/75">· {rec.product}</span>
                           </div>
                           <div className="text-[11px] font-medium text-[#8B1538] truncate">
-                            {isCompact ? 'Palette' : 'Shade'}: {rec.shade}
+                            {badgePrefix}: {rec.shade}
                           </div>
                         </div>
                       </div>
@@ -2702,25 +2742,30 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
 
                       <div className="grid md:grid-cols-2 gap-3">
                         {activeMakeupProducts.map((rec, idx) => {
-                          const isCompact = Boolean(rec.paletteSwatches?.length);
+                          const isMultiSwatch = Boolean(rec.paletteSwatches?.length);
+                          const isFoundation = rec.category.toLowerCase().includes('foundation');
                           return (
                             <div
                               key={`edit-rec-${rec.category}-${idx}`}
                               className={`rounded-xl bg-[#FFFBF5] border border-foreground/12 p-3.5 space-y-2.5 ${
-                                isCompact ? 'md:col-span-2' : ''
+                                isMultiSwatch ? 'md:col-span-2' : ''
                               }`}
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#8B1538]">
                                   {rec.category}
                                 </span>
-                                {isCompact && rec.paletteSwatches ? (
+                                {isMultiSwatch && rec.paletteSwatches ? (
                                   <div className="inline-flex items-center gap-1.5">
+                                    <span className="text-[9px] uppercase tracking-wider text-foreground/50 mr-0.5">
+                                      {rec.swatchLabel ??
+                                        (isFoundation ? 'Light · Med · Deep' : 'Lid · Crease · Depth')}
+                                    </span>
                                     {rec.paletteSwatches.map((panHex, panIdx) => (
                                       <input
                                         key={`pan-${idx}-${panIdx}`}
                                         type="color"
-                                        aria-label={`${rec.category} pan ${panIdx + 1} swatch`}
+                                        aria-label={`${rec.category} swatch ${panIdx + 1}`}
                                         value={panHex}
                                         onChange={(e) => {
                                           const nextPans = [...rec.paletteSwatches!] as [
@@ -2734,7 +2779,9 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                                             hex: nextPans[1],
                                           });
                                         }}
-                                        className="w-6 h-6 rounded-md border border-black/15 cursor-pointer bg-transparent"
+                                        className={`w-6 h-6 border border-black/15 cursor-pointer bg-transparent ${
+                                          isFoundation ? 'rounded-full' : 'rounded-md'
+                                        }`}
                                       />
                                     ))}
                                   </div>
@@ -2768,7 +2815,13 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                                   onChange={(e) =>
                                     handleUpdateMakeupProduct(idx, { shade: e.target.value })
                                   }
-                                  placeholder={isCompact ? 'Palette / colorway' : 'Shade name'}
+                                  placeholder={
+                                    isFoundation
+                                      ? 'Undertone guide or exact matched shade'
+                                      : isMultiSwatch
+                                        ? 'Palette / colorway'
+                                        : 'Shade name'
+                                  }
                                   className={inputClass}
                                 />
                               </div>

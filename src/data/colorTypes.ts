@@ -529,7 +529,7 @@ export const COLOR_TYPES: ColorTypeData[] = [
       'The purely cool heart of Summer: blue-undertoned and gently softened, radiant in wedgewood blue, dusty rose, cool raspberry, spruce teal, and soft navy.',
     description: [
       'True Summer is the archetypal cool, serene Summer palette. There is zero golden or orange warmth in your coloring — ash brown or cool dark blonde hair, cool blue, grey, or slate-green eyes, and rosy or cool neutral skin create balanced medium contrast.',
-      'Your palette evokes coastal water and English garden roses: refreshing, cool, and subtly blended. Soft navy, silver grey, cool cocoa, dusty rose, wedgewood blue, raspberry, and lavender flatter your undertone effortlessly without ever looking harsh.',
+      'Your palette evokes coastal water and English garden roses: refreshing, cool, and subtly blended. Soft navy, silver grey, cool cocoa, dusty rose, wedgewood blue, raspberry, cool lemon, and lavender flatter your undertone effortlessly without ever looking harsh.',
     ],
     previewHexes: ['#D88AA6', '#B95B7F', '#9C8BC2', '#7297BC', '#558B87'],
     palette: {
@@ -555,14 +555,14 @@ export const COLOR_TYPES: ColorTypeData[] = [
         { name: 'Denim Blue', hex: '#52779E' },
         { name: 'Spruce Teal', hex: '#558B87' },
         { name: 'Cool Sage', hex: '#7AA396' },
-        { name: 'Mauve Plum', hex: '#8D5A7E' },
+        { name: 'Cool Lemon', hex: '#EFE9A4' },
       ],
       accents: [
         { name: 'Cool Fuchsia', hex: '#C24270' },
         { name: 'Slate Sapphire', hex: '#4F6D9A' },
         { name: 'Sea Pine', hex: '#4E948C' },
         { name: 'Orchid Rose', hex: '#A86495' },
-        { name: 'Harbor Blue', hex: '#6D93B8' },
+        { name: 'Mauve Plum', hex: '#8D5A7E' },
         { name: 'Mulberry', hex: '#7A4268' },
       ],
       avoid: [
@@ -652,7 +652,7 @@ export const COLOR_TYPES: ColorTypeData[] = [
         { name: 'Chambray Blue', hex: '#687F94' },
         { name: 'Muted Teal', hex: '#6F928E' },
         { name: 'Eucalyptus Sage', hex: '#8AA396' },
-        { name: 'Heather Lilac', hex: '#A895A3' },
+        { name: 'Soft Lemon', hex: '#E4DFA8' },
         { name: 'Soft Burgundy', hex: '#84576B' },
       ],
       accents: [

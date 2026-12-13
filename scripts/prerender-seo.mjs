@@ -151,9 +151,9 @@ function buildHomeFallbackHtml({ COLOR_TYPES, HOMEPAGE_FAQS }) {
 <main style="max-width:960px;margin:0 auto;padding:48px 20px;font-family:Georgia,serif;color:#2E1A1F;background:#FFFBF5;">
   <header>
     <h1>Wakerobin Beauty — Virtual Personal Color Analysis by Chiara Hamilton</h1>
-    <p>Discover your 12-season color palette with Chiara Hamilton, Color Theory Specialist. 1-hour virtual Personal Color Analysis ($100) with photo-based color demos, styling guidance for clothing, jewelry, and makeup, and a custom Personal Color Profile.</p>
+    <p>Discover your 12-season color palette with Chiara Hamilton, Color Theory Specialist. 1-hour virtual Personal Color Analysis with photo-based color demos, styling guidance for clothing, jewelry, and makeup, and a custom Personal Color Profile.</p>
     <nav aria-label="Primary navigation">
-      <a href="/">Home</a> · <a href="/#about">About Me</a> · <a href="/types">The 12 Color Types</a> · <a href="/sample-sheet">Sample Color Profile</a> · <a href="/#book">Book Now ($100)</a>
+      <a href="/">Home</a> · <a href="/#about">About Me</a> · <a href="/types">The 12 Color Types</a> · <a href="/sample-sheet">Sample Color Profile</a> · <a href="/#book">Book Now</a>
     </nav>
   </header>
   <section id="about">
@@ -206,7 +206,7 @@ function buildTypesIndexFallbackHtml({ SEASON_FAMILIES, getColorTypesByFamily })
   <h1>The Twelve Color Types — 12-Season Color Analysis</h1>
   <p>Every person's natural coloring falls along three dimensions — temperature, depth, and clarity — creating twelve harmonious seasonal palettes across Spring, Summer, Autumn, and Winter.</p>
   ${familySections}
-  <p><a href="/#book">Book a 1-Hour Virtual Personal Color Analysis ($100)</a> or <a href="/sample-sheet">view a Sample Personal Color Profile</a>.</p>
+  <p><a href="/#book">Book a 1-Hour Virtual Personal Color Analysis</a> or <a href="/sample-sheet">view a Sample Personal Color Profile</a>.</p>
 </main>`.trim();
 }
 
@@ -254,7 +254,7 @@ function buildColorTypeFallbackHtml(type, sister, faqs, prevType, nextType) {
     <h2>Common Questions About ${escapeHtml(type.name)}</h2>
     <dl>${faqHtml}</dl>
   </section>
-  <p>Not sure if you are ${escapeHtml(type.name)}${sister ? ` or ${escapeHtml(sister.name)}` : ''}? <a href="/#book">Book your 1-Hour Virtual Personal Color Analysis ($100)</a> with Chiara Hamilton or <a href="/sample-sheet">preview a Sample Color Profile</a>.</p>
+  <p>Not sure if you are ${escapeHtml(type.name)}${sister ? ` or ${escapeHtml(sister.name)}` : ''}? <a href="/#book">Book your 1-Hour Virtual Personal Color Analysis</a> with Chiara Hamilton or <a href="/sample-sheet">preview a Sample Color Profile</a>.</p>
   <nav aria-label="Adjacent color types">
     <a href="/types/${escapeHtml(prevType.slug)}">Previous: ${escapeHtml(prevType.name)}</a> · <a href="/types/${escapeHtml(nextType.slug)}">Next: ${escapeHtml(nextType.name)}</a>
   </nav>
@@ -266,7 +266,7 @@ function buildSampleSheetFallbackHtml() {
 <main style="max-width:960px;margin:0 auto;padding:48px 20px;font-family:Georgia,serif;color:#2E1A1F;background:#FFFBF5;">
   <nav aria-label="Breadcrumb"><a href="/">Home</a> / <span>Sample Personal Color Profile</span></nav>
   <h1>Sample Personal Color Profile &amp; Phone Swatch Card</h1>
-  <p>Preview the bespoke digital Personal Color Profile and 9:16 Pocket Phone Swatch Card included with every $100 1-hour virtual Personal Color Analysis by Chiara Hamilton.</p>
+  <p>Preview the bespoke digital Personal Color Profile and 9:16 Pocket Phone Swatch Card included with every 1-hour virtual Personal Color Analysis by Chiara Hamilton.</p>
   <ul>
     <li>Sampled Personal Color DNA (skin, eyes, hair, and lip flush) &amp; contrast level</li>
     <li>Your Power 5 signature showstopper colors &amp; 3 anchor wardrobe neutrals</li>
@@ -274,7 +274,7 @@ function buildSampleSheetFallbackHtml() {
     <li>Tailored clothing pairing, jewelry metal, and makeup undertone notes</li>
     <li>Mobile-sized 1080x1920 Phone Pocket Swatch Card for effortless shopping</li>
   </ul>
-  <p><a href="/#book">Book Your 1-Hour Personal Color Analysis ($100)</a> · <a href="/types">Explore All 12 Color Types</a></p>
+  <p><a href="/#book">Book Your 1-Hour Personal Color Analysis</a> · <a href="/types">Explore All 12 Color Types</a></p>
 </main>`.trim();
 }
 
@@ -288,7 +288,7 @@ function buildSitemapXml({ SITE_ORIGIN, DEFAULT_OG_IMAGE, COLOR_TYPES }) {
       images: [
         {
           loc: DEFAULT_OG_IMAGE,
-          title: 'Wakerobin Beauty — Virtual Personal Color Analysis ($100)',
+          title: 'Wakerobin Beauty — Virtual Personal Color Analysis',
           caption: '12-Season Virtual Personal Color Analysis with Chiara Hamilton',
         },
       ],
@@ -414,20 +414,63 @@ async function main() {
   }
 
   // 5. Private /studio & unlisted /profile entries (direct HTTP 200 on GitHub Pages without 404.html redirect; strictly noindex, excluded from sitemap)
-  const studioHtml = templateHtml
-    .replace(
-      /<title>[\s\S]*?<\/title>/i,
-      '<title>Wakerobin Studio — Chiara Hamilton</title>\n    <meta name="robots" content="noindex, nofollow" />',
-    )
-    .replace(/<link\s+rel="canonical"[^>]*\/>\s*/i, '');
+  const rewritePrivateMeta = (baseHtml, { title, description, ogImage, ogImageAlt }) =>
+    baseHtml
+      .replace(
+        /<title>[\s\S]*?<\/title>/i,
+        `<title>${escapeHtml(title)}</title>\n    <meta name="robots" content="noindex, nofollow" />`,
+      )
+      .replace(
+        /<meta\s+name="description"\s+content="[\s\S]*?"\s*\/>/i,
+        `<meta name="description" content="${escapeHtml(description)}" />`,
+      )
+      .replace(/<link\s+rel="canonical"[^>]*\/>\s*/i, '')
+      .replace(/<meta\s+property="og:url"[^>]*\/>\s*/i, '')
+      .replace(
+        /<meta\s+property="og:title"\s+content="[\s\S]*?"\s*\/>/i,
+        `<meta property="og:title" content="${escapeHtml(title)}" />`,
+      )
+      .replace(
+        /<meta\s+property="og:description"\s+content="[\s\S]*?"\s*\/>/i,
+        `<meta property="og:description" content="${escapeHtml(description)}" />`,
+      )
+      .replace(
+        /<meta\s+property="og:image"\s+content="[\s\S]*?"\s*\/>/i,
+        `<meta property="og:image" content="${escapeHtml(ogImage)}" />`,
+      )
+      .replace(
+        /<meta\s+property="og:image:alt"\s+content="[\s\S]*?"\s*\/>/i,
+        `<meta property="og:image:alt" content="${escapeHtml(ogImageAlt)}" />`,
+      )
+      .replace(
+        /<meta\s+name="twitter:title"\s+content="[\s\S]*?"\s*\/>/i,
+        `<meta name="twitter:title" content="${escapeHtml(title)}" />`,
+      )
+      .replace(
+        /<meta\s+name="twitter:description"\s+content="[\s\S]*?"\s*\/>/i,
+        `<meta name="twitter:description" content="${escapeHtml(description)}" />`,
+      )
+      .replace(
+        /<meta\s+name="twitter:image"\s+content="[\s\S]*?"\s*\/>/i,
+        `<meta name="twitter:image" content="${escapeHtml(ogImage)}" />`,
+      );
+
+  const studioHtml = rewritePrivateMeta(templateHtml, {
+    title: 'Wakerobin Studio — Chiara Hamilton',
+    description: 'Private color analysis workspace for Wakerobin Beauty.',
+    ogImage: DEFAULT_OG_IMAGE,
+    ogImageAlt: 'Wakerobin Beauty Studio',
+  });
   await writeRouteFile('studio.html', studioHtml);
 
-  const profileHtml = templateHtml
-    .replace(
-      /<title>[\s\S]*?<\/title>/i,
-      '<title>Personal Color Profile — Wakerobin Beauty</title>\n    <meta name="robots" content="noindex, nofollow" />',
-    )
-    .replace(/<link\s+rel="canonical"[^>]*\/>\s*/i, '');
+  const profileOgImage = `${SITE_ORIGIN}/og-profile.jpg`;
+  const profileHtml = rewritePrivateMeta(templateHtml, {
+    title: 'Personal Color Profile — Wakerobin Beauty',
+    description:
+      'Your bespoke 12-season Personal Color Profile, custom palette, makeup guide, and pocket swatch card prepared by Chiara Hamilton.',
+    ogImage: profileOgImage,
+    ogImageAlt: 'Personal Color Profile — Wakerobin Beauty by Chiara Hamilton',
+  });
   await writeRouteFile('profile.html', profileHtml);
 
   // 6. Generate dist/sitemap.xml (15 indexable URLs + 37 image entries)

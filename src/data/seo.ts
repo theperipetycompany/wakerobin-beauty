@@ -4,9 +4,9 @@ export const SITE_ORIGIN = 'https://wakerobinbeauty.com';
 export const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/og-image.jpg`;
 
 export const HOMEPAGE_TITLE =
-  'Virtual Personal Color Analysis ($100) | Wakerobin Beauty — Chiara Hamilton';
+  'Virtual Personal Color Analysis | Wakerobin Beauty — Chiara Hamilton';
 export const HOMEPAGE_DESCRIPTION =
-  'Discover your 12-season color palette with Chiara Hamilton. 1-hour virtual Personal Color Analysis ($100) with photo-based color demos, styling guidance, and a custom Color Profile.';
+  'Discover your 12-season color palette with Chiara Hamilton. 1-hour virtual Personal Color Analysis with photo-based color demos, styling guidance, and a custom Color Profile.';
 
 export interface FaqItem {
   question: string;
@@ -42,7 +42,7 @@ export const HOMEPAGE_FAQS: FaqItem[] = [
   {
     question: 'What do I receive after my 1-hour color analysis?',
     answer:
-      'Every $100 Personal Color Analysis includes your bespoke digital Personal Color Profile prepared under your name — featuring your exact season placement, sampled Personal Color DNA, Power 5 signature shades, full seasonal palette of neutrals and accents, shades to avoid, jewelry metal guidance, curated Clean / Non-Toxic or standard makeup product recommendations, and a pocket Phone Swatch Card sized for your camera roll while shopping.',
+      'Every Personal Color Analysis includes your bespoke digital Personal Color Profile prepared under your name — featuring your exact season placement, sampled Personal Color DNA, Power 5 signature shades, full seasonal palette of neutrals and accents, shades to avoid, jewelry metal guidance, curated Clean / Non-Toxic or standard makeup product recommendations, and a pocket Phone Swatch Card sized for your camera roll while shopping.',
   },
   {
     question: 'What is your rescheduling and cancellation policy?',
@@ -133,7 +133,7 @@ export function getHomeSeo(): RouteSeoMeta {
     canonicalUrl: `${SITE_ORIGIN}/`,
     ogImage: DEFAULT_OG_IMAGE,
     ogImageAlt:
-      'Wakerobin Beauty — 12-Season Virtual Personal Color Analysis ($100) by Chiara Hamilton',
+      'Wakerobin Beauty — 12-Season Virtual Personal Color Analysis by Chiara Hamilton',
     jsonLd: {
       '@context': 'https://schema.org',
       '@graph': [
@@ -277,7 +277,7 @@ export function getSampleSheetSeo(): RouteSeoMeta {
   return {
     title: 'Sample Personal Color Profile & Phone Swatch Card | Wakerobin Beauty',
     description:
-      'Preview the custom Personal Color Profile and 9:16 Pocket Phone Swatch Card included with every $100 1-hour virtual Personal Color Analysis by Chiara Hamilton.',
+      'Preview the custom Personal Color Profile and 9:16 Pocket Phone Swatch Card included with every 1-hour virtual Personal Color Analysis by Chiara Hamilton.',
     canonicalUrl,
     ogImage: DEFAULT_OG_IMAGE,
     ogImageAlt: 'Sample Personal Color Profile and Phone Swatch Card — Wakerobin Beauty',
