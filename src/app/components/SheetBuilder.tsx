@@ -27,6 +27,7 @@ import {
   Trash2,
   Upload,
   Users,
+  Video,
   X,
 } from 'lucide-react';
 import {
@@ -1620,12 +1621,33 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                   Booked Client: {sheet.clientName.trim() || 'Client'}
                 </span>
               ) : isSavedManualClient ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#8B1538]/10 text-[#8B1538] font-semibold">
-                  Manual: {sheet.clientName.trim() || 'Untitled'}
-                  {hasUnsavedChanges && (
-                    <span className="text-[#B45309] font-normal">· Unsaved edits</span>
-                  )}
-                </span>
+                <>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#8B1538]/10 text-[#8B1538] font-semibold">
+                    Manual: {sheet.clientName.trim() || 'Untitled'}
+                    {hasUnsavedChanges && (
+                      <span className="text-[#B45309] font-normal">· Unsaved edits</span>
+                    )}
+                  </span>
+                  {(() => {
+                    const activeManual = manualClients.find((c) => c.id === sheet.id);
+                    const callUrl =
+                      activeManual?.scheduledCall?.videoHostUrl ||
+                      activeManual?.scheduledCall?.videoRoomUrl;
+                    if (!callUrl) return null;
+                    return (
+                      <a
+                        href={callUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#006D77] text-white font-semibold hover:bg-[#005860] transition-colors"
+                      >
+                        <Video aria-hidden="true" className="w-3 h-3" />
+                        Join Call
+                        <ExternalLink aria-hidden="true" className="w-2.5 h-2.5 opacity-80" />
+                      </a>
+                    );
+                  })()}
+                </>
               ) : sheet.clientName.trim() || clientPhotos.length > 0 ? (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#B45309]/12 text-[#B45309] font-semibold">
                   Unsaved Manual Client — click Save to keep photos
@@ -1689,6 +1711,11 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
             onOpenManualClient={handleOpenManualClient}
             onCreateManualClient={handleCreateManualClientFromForm}
             onDeleteManualClient={handleDeleteManualClient}
+            onManualClientUpdated={(updated) => {
+              setManualClients((prev) =>
+                prev.map((c) => (c.id === updated.id ? updated : c)),
+              );
+            }}
             onRefreshManualClients={refreshManualClients}
             onLoadBookingIntoStudio={(booking: BookingRecord, loadedPhotos: ClientPhotoSlot[]) => {
               void (async () => {

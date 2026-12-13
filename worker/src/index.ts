@@ -24,6 +24,21 @@ interface ManualClientPhotoMeta {
   staticUrl?: string;
 }
 
+interface ManualClientCallMeta {
+  date: string;
+  time: string;
+  timezone: string;
+  clientEmail?: string;
+  videoRoomName?: string;
+  videoRoomUrl?: string;
+  /** Host-only Daily.co join link with owner token — returned only on /api/admin/* */
+  videoHostUrl?: string;
+  icsSequence?: number;
+  emailSent?: boolean;
+  scheduledAt: string;
+  updatedAt: string;
+}
+
 interface ManualClientRecord {
   id: string;
   createdAt: string;
@@ -31,6 +46,7 @@ interface ManualClientRecord {
   sheet: Record<string, unknown>;
   coverPhotoIndex: number | null;
   photos: ManualClientPhotoMeta[];
+  scheduledCall?: ManualClientCallMeta;
 }
 
 interface PublishedProfileRecord {
@@ -457,6 +473,7 @@ async function handleSaveManualClient(
     },
     coverPhotoIndex: normalizedCoverIndex,
     photos: finalPhotos,
+    scheduledCall: existing?.scheduledCall,
   };
 
   await saveManualClientRecord(env, record);
@@ -497,6 +514,17 @@ async function handleDeleteManualClient(
     return jsonResponse({ error: 'Manual client not found.' }, request, env, 404);
   }
 
+  if (existing.scheduledCall?.videoRoomName) {
+    await deleteDailyConsultationRoom(env, existing.scheduledCall.videoRoomName);
+  }
+  if (existing.scheduledCall?.date && existing.scheduledCall?.time) {
+    const lockKey = slotLockKey(existing.scheduledCall.date, existing.scheduledCall.time);
+    const lockOwner = await env.BOOKING_KV.get(lockKey);
+    if (lockOwner === `manual:${clientId}`) {
+      await env.BOOKING_KV.delete(lockKey);
+    }
+  }
+
   const keysToDelete = (existing.photos ?? [])
     .map((p) => p.key)
     .filter((k) => k.startsWith(`manual/${clientId}/`));
@@ -518,6 +546,562 @@ async function handleDeleteManualClient(
   );
 
   return jsonResponse({ ok: true, id: clientId }, request, env);
+}
+
+/** Build an RFC 5545 .ics calendar invite or cancellation for a scheduled manual client call. */
+function buildManualCallIcs(
+  opts: {
+    clientId: string;
+    clientName: string;
+    clientEmail?: string;
+    date: string;
+    time: string;
+    timezone: string;
+    videoRoomUrl?: string;
+    videoHostUrl?: string;
+    icsSequence?: number;
+  },
+  role: 'client' | 'host' = 'client',
+  method: 'REQUEST' | 'CANCEL' = 'REQUEST',
+): string {
+  const isCancel = method === 'CANCEL';
+  const startUtc = zonedWallTimeToUtc(opts.date, opts.time, opts.timezone);
+  const endUtc = new Date(startUtc.getTime() + 60 * 60 * 1000);
+  const nowUtc = new Date();
+  const sequence = (opts.icsSequence ?? 0) + (isCancel ? 1 : 0);
+  const joinUrl =
+    role === 'host' ? opts.videoHostUrl || opts.videoRoomUrl : opts.videoRoomUrl;
+
+  const summary =
+    role === 'host'
+      ? `${isCancel ? 'CANCELLED: ' : ''}Personal Color Analysis — ${opts.clientName}`
+      : `${isCancel ? 'CANCELLED: ' : ''}Personal Color Analysis — Wakerobin Beauty`;
+
+  const descLines = isCancel
+    ? [
+        'This virtual Personal Color Analysis appointment with Wakerobin Beauty has been cancelled.',
+        'Questions? Reply to hello@wakerobinbeauty.com.',
+      ]
+    : role === 'host'
+      ? [
+          `Manual Studio Client: ${opts.clientName}${opts.clientEmail ? ` (${opts.clientEmail})` : ''}`,
+          joinUrl ? `Host Video Link (opens in browser): ${joinUrl}` : '',
+          `Open Color Demos Studio: https://wakerobinbeauty.com/studio`,
+        ]
+      : [
+          'Your 1-hour virtual Personal Color Analysis with Chiara Hamilton (Wakerobin Beauty).',
+          joinUrl
+            ? `Join your private video room (no app download required, opens 15 min early): ${joinUrl}`
+            : 'Chiara will share your private video link ahead of your session.',
+          'Before we meet: sit near soft natural daylight if possible, and keep any favorite jewelry or lip shades nearby if you want to ask about them.',
+        ];
+
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Wakerobin Beauty//Personal Color Analysis//EN',
+    'CALSCALE:GREGORIAN',
+    `METHOD:${method}`,
+    'BEGIN:VEVENT',
+    `UID:manual-${opts.clientId}@wakerobinbeauty.com`,
+    `SEQUENCE:${sequence}`,
+    `DTSTAMP:${toIcsUtcStamp(nowUtc)}`,
+    `DTSTART:${toIcsUtcStamp(startUtc)}`,
+    `DTEND:${toIcsUtcStamp(endUtc)}`,
+    `SUMMARY:${escapeIcsText(summary)}`,
+    `LOCATION:${escapeIcsText(isCancel ? 'Cancelled' : joinUrl || 'Virtual Video Consultation (Wakerobin Beauty)')}`,
+    `DESCRIPTION:${escapeIcsText(descLines.filter(Boolean).join('\n\n'))}`,
+    ...(!isCancel && joinUrl ? [`URL:${joinUrl}`] : []),
+    `STATUS:${isCancel ? 'CANCELLED' : 'CONFIRMED'}`,
+    ...(!isCancel
+      ? [
+          'BEGIN:VALARM',
+          'TRIGGER:-PT30M',
+          'ACTION:DISPLAY',
+          'DESCRIPTION:Your Wakerobin Beauty Personal Color Analysis starts in 30 minutes.',
+          'END:VALARM',
+        ]
+      : []),
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ];
+
+  return `${lines.join('\r\n')}\r\n`;
+}
+
+/** Send branded virtual call invite (or rescheduled / cancelled update) + .ics for a manual client. */
+async function sendManualCallEmails(
+  env: RuntimeEnv,
+  opts: {
+    clientId: string;
+    clientName: string;
+    clientEmail: string;
+    call: ManualClientCallMeta;
+    kind: 'scheduled' | 'rescheduled' | 'cancelled';
+    previousDate?: string;
+    previousTime?: string;
+  },
+): Promise<boolean> {
+  if (!env.RESEND_API_KEY || !opts.clientEmail.trim()) return false;
+
+  const fromAddress = env.EMAIL_FROM?.trim() || env.DEFAULT_EMAIL_FROM;
+  const replyTo = env.REPLY_TO_EMAIL || 'hello@wakerobinbeauty.com';
+  const startUtc = zonedWallTimeToUtc(opts.call.date, opts.call.time, opts.call.timezone);
+  const readableDate = formatReadableDate(opts.call.date);
+  const readableTime = `${formatTime12(opts.call.time)} ${getTimezoneShort(opts.call.timezone, startUtc)}`;
+  const firstName = opts.clientName.split(/\s+/)[0] || opts.clientName;
+  const isCancel = opts.kind === 'cancelled';
+  const isReschedule = opts.kind === 'rescheduled';
+
+  const prevLabel =
+    isReschedule && opts.previousDate && opts.previousTime
+      ? `${formatReadableDate(opts.previousDate)} at ${formatTime12(opts.previousTime)} ${getTimezoneShort(
+          opts.call.timezone,
+          zonedWallTimeToUtc(opts.previousDate, opts.previousTime, opts.call.timezone),
+        )}`
+      : '';
+
+  const clientIcs = buildManualCallIcs(
+    {
+      clientId: opts.clientId,
+      clientName: opts.clientName,
+      clientEmail: opts.clientEmail,
+      date: opts.call.date,
+      time: opts.call.time,
+      timezone: opts.call.timezone,
+      videoRoomUrl: opts.call.videoRoomUrl,
+      videoHostUrl: opts.call.videoHostUrl,
+      icsSequence: opts.call.icsSequence,
+    },
+    'client',
+    isCancel ? 'CANCEL' : 'REQUEST',
+  );
+
+  const heading = isCancel
+    ? 'Your Virtual Session Has Been Cancelled'
+    : isReschedule
+      ? 'Your Virtual Session Has Been Rescheduled'
+      : 'Your Virtual Color Analysis Is Scheduled';
+
+  const intro = isCancel
+    ? `Hi ${escapeHtml(firstName)}, this confirms that your virtual Personal Color Analysis scheduled for <strong>${escapeHtml(readableDate)}</strong> at <strong>${escapeHtml(readableTime)}</strong> has been cancelled.`
+    : isReschedule
+      ? `Hi ${escapeHtml(firstName)}, your 1-hour virtual Personal Color Analysis with Chiara has been moved to a new time. Your private browser video room link has been updated below.`
+      : `Hi ${escapeHtml(firstName)}, I’m so looking forward to our 1-hour virtual Personal Color Analysis together! Below is your appointment time and private browser video link — no app download required.`;
+
+  const joinBlockHtml =
+    !isCancel && opts.call.videoRoomUrl
+      ? `<div style="text-align:center;margin:26px 0;">
+        <a href="${escapeHtml(opts.call.videoRoomUrl)}" style="display:inline-block;background:#8B1538;color:#FFFFFF;text-decoration:none;font-size:13px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;padding:15px 28px;border-radius:12px;">
+          ${isReschedule ? 'Join Your Updated Video Room' : 'Join Your Private Video Room'}
+        </a>
+        <p style="margin:12px 0 0;font-size:12px;color:#755A62;">
+          Opens 15 minutes before our session in Safari, Chrome, or Edge — no account needed.
+        </p>
+        <p style="margin:6px 0 0;font-size:12px;word-break:break-all;color:#8B1538;">
+          ${escapeHtml(opts.call.videoRoomUrl)}
+        </p>
+      </div>`
+      : '';
+
+  const clientHtml = `
+<!DOCTYPE html>
+<html lang="en">
+<body style="margin:0;padding:0;background-color:#FFFBF5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#2E1A1F;">
+  <div style="max-width:580px;margin:0 auto;padding:36px 20px;">
+    <div style="background:#FFFFFF;border:1px solid #EDE2D8;border-radius:20px;padding:36px 32px;">
+      <div style="font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#C83E4D;font-weight:600;margin-bottom:8px;">
+        Wakerobin Beauty
+      </div>
+      <h1 style="margin:0 0 12px;font-family:Georgia,'Times New Roman',serif;font-size:28px;font-weight:600;color:#2E1A1F;">
+        ${heading}
+      </h1>
+      <p style="margin:0 0 22px;font-size:15px;line-height:1.6;color:#543B42;">
+        ${intro}
+      </p>
+
+      ${
+        !isCancel
+          ? `<div style="background:#FFFBF5;border:1px solid #EDE2D8;border-radius:14px;padding:20px 22px;margin-bottom:24px;">
+        <div style="font-size:11px;letter-spacing:0.16em;text-transform:uppercase;color:#8B1538;font-weight:600;margin-bottom:6px;">
+          ${isReschedule ? 'Updated Appointment Time' : 'Your Appointment'}
+        </div>
+        <div style="font-size:18px;font-weight:600;color:#2E1A1F;margin-bottom:4px;">
+          ${escapeHtml(readableDate)}
+        </div>
+        <div style="font-size:15px;color:#543B42;">
+          ${escapeHtml(readableTime)} · 60 Minutes (Virtual)
+        </div>
+        ${
+          prevLabel
+            ? `<div style="font-size:12px;color:#8A7279;text-decoration:line-through;margin-top:8px;">Previously: ${escapeHtml(prevLabel)}</div>`
+            : ''
+        }
+      </div>`
+          : ''
+      }
+
+      ${joinBlockHtml}
+
+      <div style="border-top:1px solid #EFE5DC;padding-top:18px;margin-top:20px;font-size:13px;line-height:1.6;color:#543B42;">
+        ${
+          isCancel
+            ? 'A calendar cancellation file (<code>wakerobin-cancellation.ics</code>) is attached.'
+            : 'A calendar invite (<code>wakerobin-color-analysis.ics</code>) is attached so you can add it to Apple Calendar, Google Calendar, or Outlook in one click.'
+        }
+      </div>
+    </div>
+    <p style="text-align:center;font-size:12px;color:#8A7279;margin-top:18px;">
+      Questions? Reply directly to this email (${escapeHtml(replyTo)}).
+    </p>
+  </div>
+</body>
+</html>`.trim();
+
+  const clientText = [
+    `Hi ${firstName},`,
+    '',
+    isCancel
+      ? `Your virtual Personal Color Analysis scheduled for ${readableDate} at ${readableTime} has been cancelled.`
+      : isReschedule
+        ? `Your 1-hour virtual Personal Color Analysis with Chiara Hamilton has been rescheduled.`
+        : `Your 1-hour virtual Personal Color Analysis with Chiara Hamilton (Wakerobin Beauty) is scheduled!`,
+    '',
+    ...(!isCancel
+      ? [
+          `Date & Time: ${readableDate} at ${readableTime}`,
+          prevLabel ? `Previously: ${prevLabel}` : '',
+          opts.call.videoRoomUrl ? `Private Video Room: ${opts.call.videoRoomUrl}` : '',
+          '',
+          'A calendar invite (.ics) is attached.',
+        ]
+      : []),
+    `Questions? Reply to ${replyTo}.`,
+  ]
+    .filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''))
+    .join('\n');
+
+  const subject = isCancel
+    ? `Cancelled: Virtual Personal Color Analysis on ${readableDate}`
+    : isReschedule
+      ? `Rescheduled: Your Virtual Color Analysis on ${readableDate}`
+      : `Scheduled: Your Personal Color Analysis on ${readableDate}`;
+
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: fromAddress,
+      to: [opts.clientEmail.trim()],
+      reply_to: replyTo,
+      subject,
+      html: clientHtml,
+      text: clientText,
+      attachments: [
+        {
+          filename: isCancel ? 'wakerobin-cancellation.ics' : 'wakerobin-color-analysis.ics',
+          content: utf8ToBase64(clientIcs),
+          content_type: `text/calendar; charset=utf-8; method=${isCancel ? 'CANCEL' : 'REQUEST'}`,
+        },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    console.error(
+      JSON.stringify({
+        message: 'resend_manual_call_email_failed',
+        clientId: opts.clientId,
+        kind: opts.kind,
+        status: res.status,
+        error: errText.slice(0, 240),
+      }),
+    );
+    return false;
+  }
+
+  // Send Chiara a host calendar copy as well
+  if (env.CHIARA_EMAIL?.trim()) {
+    const hostIcs = buildManualCallIcs(
+      {
+        clientId: opts.clientId,
+        clientName: opts.clientName,
+        clientEmail: opts.clientEmail,
+        date: opts.call.date,
+        time: opts.call.time,
+        timezone: opts.call.timezone,
+        videoRoomUrl: opts.call.videoRoomUrl,
+        videoHostUrl: opts.call.videoHostUrl,
+        icsSequence: opts.call.icsSequence,
+      },
+      'host',
+      isCancel ? 'CANCEL' : 'REQUEST',
+    );
+    const hostLink = opts.call.videoHostUrl || opts.call.videoRoomUrl || '';
+    await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromAddress,
+        to: [env.CHIARA_EMAIL.trim()],
+        reply_to: opts.clientEmail.trim(),
+        subject: `${isCancel ? 'Cancelled' : isReschedule ? 'Rescheduled' : 'Scheduled'} (Manual): ${opts.clientName} — ${readableDate} at ${readableTime}`,
+        text: [
+          `Manual Studio Client Virtual Call (${opts.kind})`,
+          `Client: ${opts.clientName} (${opts.clientEmail.trim()})`,
+          `When: ${readableDate} at ${readableTime}`,
+          prevLabel ? `Previously: ${prevLabel}` : '',
+          !isCancel && hostLink ? `Host Video Room: ${hostLink}` : '',
+          `Open Studio: ${env.ALLOWED_ORIGIN}/studio`,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        attachments: [
+          {
+            filename: isCancel ? 'wakerobin-host-cancellation.ics' : 'wakerobin-host-session.ics',
+            content: utf8ToBase64(hostIcs),
+            content_type: `text/calendar; charset=utf-8; method=${isCancel ? 'CANCEL' : 'REQUEST'}`,
+          },
+        ],
+      }),
+    }).catch(() => undefined);
+  }
+
+  return true;
+}
+
+async function handleScheduleManualClientCall(
+  request: Request,
+  env: RuntimeEnv,
+  clientId: string,
+): Promise<Response> {
+  if (!isValidManualClientId(clientId)) {
+    return jsonResponse({ error: 'Invalid manual client ID.' }, request, env, 400);
+  }
+
+  const existing = await env.BOOKING_KV.get<ManualClientRecord>(`manual-client:${clientId}`, 'json');
+  if (!existing) {
+    return jsonResponse({ error: 'Manual client not found.' }, request, env, 404);
+  }
+
+  let body: {
+    date?: string;
+    time?: string;
+    timezone?: string;
+    clientEmail?: string;
+    sendInvite?: boolean;
+  };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return jsonResponse({ error: 'Invalid JSON request body.' }, request, env, 400);
+  }
+
+  const date = String(body.date ?? '').trim();
+  const time = String(body.time ?? '').trim();
+  const availConfig = await getAvailability(env);
+  const timezone = String(body.timezone ?? availConfig.timezone ?? env.STUDIO_TIMEZONE).trim();
+  const clientEmail = String(body.clientEmail ?? '').trim().slice(0, 160);
+  const sendInvite = body.sendInvite !== false;
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) {
+    return jsonResponse(
+      { error: 'Please select a valid date and time for the virtual call.' },
+      request,
+      env,
+      400,
+    );
+  }
+
+  if (clientEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clientEmail)) {
+    return jsonResponse({ error: 'Please enter a valid client email address.' }, request, env, 400);
+  }
+
+  const ownerTag = `manual:${clientId}`;
+  const newLockKey = slotLockKey(date, time);
+  const existingLockOwner = await env.BOOKING_KV.get(newLockKey);
+  if (existingLockOwner && existingLockOwner !== ownerTag) {
+    return jsonResponse(
+      { error: 'That date and time is already reserved by another client.' },
+      request,
+      env,
+      409,
+    );
+  }
+
+  const prevCall = existing.scheduledCall;
+  const isReschedule = Boolean(prevCall);
+
+  // Release old slot lock & close previous Daily room if rescheduling
+  if (prevCall?.date && prevCall?.time && (prevCall.date !== date || prevCall.time !== time)) {
+    const oldLockKey = slotLockKey(prevCall.date, prevCall.time);
+    const oldOwner = await env.BOOKING_KV.get(oldLockKey);
+    if (oldOwner === ownerTag) {
+      await env.BOOKING_KV.delete(oldLockKey);
+    }
+  }
+  if (prevCall?.videoRoomName) {
+    await deleteDailyConsultationRoom(env, prevCall.videoRoomName);
+  }
+
+  await env.BOOKING_KV.put(newLockKey, ownerTag);
+
+  const uniqueSuffix = `${time.replace(':', '')}${Date.now().toString(36).slice(-3)}`;
+  const room = await createDailyConsultationRoom(
+    env,
+    { id: clientId, date, time, timezone },
+    { uniqueSuffix },
+  );
+
+  const nowIso = new Date().toISOString();
+  const nextCall: ManualClientCallMeta = {
+    date,
+    time,
+    timezone,
+    clientEmail: clientEmail || undefined,
+    videoRoomName: room?.roomName,
+    videoRoomUrl: room?.roomUrl,
+    videoHostUrl: room?.hostUrl,
+    icsSequence: (prevCall?.icsSequence ?? -1) + 1,
+    emailSent: false,
+    scheduledAt: prevCall?.scheduledAt ?? nowIso,
+    updatedAt: nowIso,
+  };
+
+  const clientName =
+    typeof existing.sheet.clientName === 'string' && existing.sheet.clientName.trim()
+      ? existing.sheet.clientName.trim()
+      : 'Client';
+
+  let emailSent = false;
+  if (sendInvite && clientEmail) {
+    emailSent = await sendManualCallEmails(env, {
+      clientId,
+      clientName,
+      clientEmail,
+      call: nextCall,
+      kind: isReschedule ? 'rescheduled' : 'scheduled',
+      previousDate: prevCall?.date,
+      previousTime: prevCall?.time,
+    });
+    nextCall.emailSent = emailSent;
+  }
+
+  const updatedRecord: ManualClientRecord = {
+    ...existing,
+    updatedAt: nowIso,
+    scheduledCall: nextCall,
+  };
+  await saveManualClientRecord(env, updatedRecord);
+
+  console.log(
+    JSON.stringify({
+      message: isReschedule ? 'manual_client_call_rescheduled' : 'manual_client_call_scheduled',
+      clientId,
+      date,
+      time,
+      timezone,
+      hasVideoRoom: Boolean(room),
+      emailSent,
+    }),
+  );
+
+  return jsonResponse(
+    {
+      ok: true,
+      client: updatedRecord,
+      emailSent,
+      hasVideoRoom: Boolean(room),
+      rescheduled: isReschedule,
+    },
+    request,
+    env,
+  );
+}
+
+async function handleCancelManualClientCall(
+  request: Request,
+  env: RuntimeEnv,
+  clientId: string,
+): Promise<Response> {
+  if (!isValidManualClientId(clientId)) {
+    return jsonResponse({ error: 'Invalid manual client ID.' }, request, env, 400);
+  }
+
+  const existing = await env.BOOKING_KV.get<ManualClientRecord>(`manual-client:${clientId}`, 'json');
+  if (!existing) {
+    return jsonResponse({ error: 'Manual client not found.' }, request, env, 404);
+  }
+
+  if (!existing.scheduledCall) {
+    return jsonResponse({ ok: true, client: existing, emailSent: false, videoRoomDeleted: false }, request, env);
+  }
+
+  let notifyClient = false;
+  if (request.headers.get('Content-Type')?.includes('application/json')) {
+    try {
+      const body = (await request.json()) as { notifyClient?: boolean };
+      notifyClient = body.notifyClient === true;
+    } catch {
+      // Empty body is fine
+    }
+  }
+
+  const prevCall = existing.scheduledCall;
+  const videoRoomDeleted = await deleteDailyConsultationRoom(env, prevCall.videoRoomName);
+
+  const lockKey = slotLockKey(prevCall.date, prevCall.time);
+  const lockOwner = await env.BOOKING_KV.get(lockKey);
+  if (lockOwner === `manual:${clientId}`) {
+    await env.BOOKING_KV.delete(lockKey);
+  }
+
+  let emailSent = false;
+  if (notifyClient && prevCall.clientEmail) {
+    const clientName =
+      typeof existing.sheet.clientName === 'string' && existing.sheet.clientName.trim()
+        ? existing.sheet.clientName.trim()
+        : 'Client';
+    emailSent = await sendManualCallEmails(env, {
+      clientId,
+      clientName,
+      clientEmail: prevCall.clientEmail,
+      call: prevCall,
+      kind: 'cancelled',
+    });
+  }
+
+  const nowIso = new Date().toISOString();
+  const updatedRecord: ManualClientRecord = {
+    ...existing,
+    updatedAt: nowIso,
+    scheduledCall: undefined,
+  };
+  await saveManualClientRecord(env, updatedRecord);
+
+  console.log(
+    JSON.stringify({
+      message: 'manual_client_call_cancelled',
+      clientId,
+      date: prevCall.date,
+      time: prevCall.time,
+      videoRoomDeleted,
+      emailSent,
+    }),
+  );
+
+  return jsonResponse(
+    { ok: true, client: updatedRecord, emailSent, videoRoomDeleted },
+    request,
+    env,
+  );
 }
 
 // ============================================================================
@@ -1206,7 +1790,7 @@ function buildBookingIcs(
 /** Create a unique private Daily.co video room + owner host token for Chiara. */
 async function createDailyConsultationRoom(
   env: RuntimeEnv,
-  booking: BookingRecord,
+  booking: { id: string; date: string; time: string; timezone: string },
   opts: { uniqueSuffix?: string } = {},
 ): Promise<{ roomName: string; roomUrl: string; hostUrl: string } | null> {
   if (!env.DAILY_API_KEY) {
@@ -1222,7 +1806,8 @@ async function createDailyConsultationRoom(
   const nbf = startEpoch - 15 * 60;
   const exp = startEpoch + 150 * 60;
   const suffix = opts.uniqueSuffix ? `-${opts.uniqueSuffix}` : '';
-  const roomName = `wakerobin-${booking.date}-${booking.id.slice(0, 8)}${suffix}`
+  const idPart = booking.id.replace(/[^a-z0-9]/gi, '').slice(0, 10) || 'session';
+  const roomName = `wakerobin-${booking.date}-${idPart}${suffix}`
     .toLowerCase()
     .replace(/[^a-z0-9-]/g, '');
 
@@ -2830,7 +3415,11 @@ async function sendChiaraSms(env: RuntimeEnv, booking: BookingRecord): Promise<b
 }
 
 async function handlePublicAvailability(request: Request, env: RuntimeEnv): Promise<Response> {
-  const [config, bookings] = await Promise.all([getAvailability(env), listBookings(env)]);
+  const [config, bookings, manualClients] = await Promise.all([
+    getAvailability(env),
+    listBookings(env),
+    listManualClients(env),
+  ]);
   const reservedSlots: Array<{ date: string; time: string }> = [];
 
   for (const b of bookings) {
@@ -2841,6 +3430,12 @@ async function handlePublicAvailability(request: Request, env: RuntimeEnv): Prom
       if (stillHeld) {
         reservedSlots.push({ date: b.date, time: b.time });
       }
+    }
+  }
+
+  for (const c of manualClients) {
+    if (c.scheduledCall?.date && c.scheduledCall?.time) {
+      reservedSlots.push({ date: c.scheduledCall.date, time: c.scheduledCall.time });
     }
   }
 
@@ -3355,6 +3950,29 @@ export default {
         if (request.method === 'GET' && pathname === '/api/admin/manual-clients') {
           const clients = await listManualClients(env);
           return jsonResponse({ clients }, request, env);
+        }
+
+        // Schedule / Reschedule / Cancel Virtual Call (Daily.co + optional Resend .ics) for a Manual Client
+        if (
+          request.method === 'POST' &&
+          pathname.startsWith('/api/admin/manual-clients/') &&
+          pathname.endsWith('/schedule-call')
+        ) {
+          const clientId = decodeURIComponent(
+            pathname.slice('/api/admin/manual-clients/'.length, -'/schedule-call'.length),
+          ).trim();
+          return await handleScheduleManualClientCall(request, env, clientId);
+        }
+
+        if (
+          request.method === 'DELETE' &&
+          pathname.startsWith('/api/admin/manual-clients/') &&
+          pathname.endsWith('/schedule-call')
+        ) {
+          const clientId = decodeURIComponent(
+            pathname.slice('/api/admin/manual-clients/'.length, -'/schedule-call'.length),
+          ).trim();
+          return await handleCancelManualClientCall(request, env, clientId);
         }
 
         if (request.method === 'PUT' && pathname.startsWith('/api/admin/manual-clients/')) {

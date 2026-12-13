@@ -54,6 +54,7 @@ import {
 } from '@/data/booking';
 import {
   buildClientProfileShareUrl,
+  cancelAdminManualClientCall,
   deleteAdminBooking,
   fetchAdminBookings,
   fetchAdminPhotoBlobUrl,
@@ -62,6 +63,7 @@ import {
   requestClientBetterPhotos,
   rescheduleAdminBooking,
   saveAdminAvailability,
+  scheduleAdminManualClientCall,
 } from '@/app/utils/bookingApi';
 
 import type { ClientPhotoSlot, ManualClientRecord } from '@/data/sheetDefaults';
@@ -71,6 +73,20 @@ const BOOKING_PHOTO_LABELS: Array<{ label: string; shortLabel: string }> = [
   { label: '2 · Hair Pulled Back', shortLabel: 'Hair Back' },
   { label: '3 · Close-Up Features', shortLabel: 'Close-Up' },
 ];
+
+/** 30-minute increments from 7:00 AM through 9:30 PM for flexible manual client virtual calls */
+const MANUAL_CALL_TIME_OPTIONS: string[] = Array.from({ length: 30 }, (_, i) => {
+  const totalMinutes = 7 * 60 + i * 30;
+  const hh = String(Math.floor(totalMinutes / 60)).padStart(2, '0');
+  const mm = String(totalMinutes % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+});
+
+function getDefaultManualCallDate(): string {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  return formatDateKey(tomorrow);
+}
 
 function formatHoursRemaining(hoursLeft: number): string {
   if (hoursLeft <= 0) return 'Session time passed';
@@ -113,6 +129,7 @@ interface StudioScheduleProps {
   onOpenManualClient: (client: ManualClientRecord, targetTab: 'drape' | 'build') => Promise<void> | void;
   onCreateManualClient: (input: CreateManualClientFormInput) => Promise<void>;
   onDeleteManualClient: (clientId: string) => Promise<void>;
+  onManualClientUpdated: (client: ManualClientRecord) => void;
   onRefreshManualClients: () => Promise<void>;
 }
 
@@ -129,6 +146,7 @@ export function StudioSchedule({
   onOpenManualClient,
   onCreateManualClient,
   onDeleteManualClient,
+  onManualClientUpdated,
   onRefreshManualClients,
 }: StudioScheduleProps) {
   const [config, setConfig] = useState<AvailabilityConfig>(DEFAULT_AVAILABILITY);
@@ -173,7 +191,106 @@ export function StudioSchedule({
   const [openingManualId, setOpeningManualId] = useState<string | null>(null);
   const [confirmDeleteManualId, setConfirmDeleteManualId] = useState<string | null>(null);
   const [deletingManualId, setDeletingManualId] = useState<string | null>(null);
+
+  // Manual client virtual call scheduling state
+  const [scheduleCallManualId, setScheduleCallManualId] = useState<string | null>(null);
+  const [manualCallDate, setManualCallDate] = useState<string>(getDefaultManualCallDate);
+  const [manualCallTime, setManualCallTime] = useState<string>('10:00');
+  const [manualCallEmail, setManualCallEmail] = useState<string>('');
+  const [manualCallSendInvite, setManualCallSendInvite] = useState<boolean>(true);
+  const [schedulingManualCallId, setSchedulingManualCallId] = useState<string | null>(null);
+  const [confirmCancelCallId, setConfirmCancelCallId] = useState<string | null>(null);
+  const [cancelCallNotify, setCancelCallNotify] = useState<boolean>(true);
+  const [cancellingManualCallId, setCancellingManualCallId] = useState<string | null>(null);
+
   const manualFormPreviewsRef = useRef<Set<string>>(new Set());
+
+  const openManualCallScheduler = (client: ManualClientRecord) => {
+    setConfirmDeleteManualId(null);
+    setConfirmCancelCallId(null);
+    setScheduleCallManualId(client.id);
+    setManualCallDate(client.scheduledCall?.date ?? getDefaultManualCallDate());
+    setManualCallTime(client.scheduledCall?.time ?? '10:00');
+    const savedEmail = client.scheduledCall?.clientEmail ?? '';
+    setManualCallEmail(savedEmail);
+    setManualCallSendInvite(true);
+  };
+
+  const handleSubmitManualCallSchedule = async (
+    e: React.FormEvent,
+    client: ManualClientRecord,
+  ) => {
+    e.preventDefault();
+    if (!manualCallDate || !manualCallTime) {
+      onToast('Select both a date and time for the virtual call');
+      return;
+    }
+    const trimmedEmail = manualCallEmail.trim();
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      onToast('Enter a valid email address or leave email blank');
+      return;
+    }
+
+    setSchedulingManualCallId(client.id);
+    try {
+      const res = await scheduleAdminManualClientCall(
+        client.id,
+        {
+          date: manualCallDate,
+          time: manualCallTime,
+          timezone: config.timezone,
+          clientEmail: trimmedEmail || undefined,
+          sendInvite: Boolean(trimmedEmail) && manualCallSendInvite,
+        },
+        studioPasscode,
+      );
+      onManualClientUpdated(res.client);
+      setScheduleCallManualId(null);
+      const labelName = client.sheet.clientName?.trim() || 'client';
+      if (res.emailSent) {
+        onToast(
+          res.rescheduled
+            ? `Rescheduled call for ${labelName} & emailed updated video link + .ics`
+            : `Scheduled call for ${labelName} & emailed video link + .ics`,
+        );
+      } else if (res.hasVideoRoom) {
+        onToast(
+          res.rescheduled
+            ? `Updated call & video room for ${labelName} — ready to copy link`
+            : `Video room ready for ${labelName} — copy client link or download .ics`,
+        );
+      } else {
+        onToast(`Saved call time for ${labelName}`);
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not schedule virtual call');
+    } finally {
+      setSchedulingManualCallId(null);
+    }
+  };
+
+  const handleConfirmCancelManualCall = async (client: ManualClientRecord) => {
+    setCancellingManualCallId(client.id);
+    try {
+      const res = await cancelAdminManualClientCall(
+        client.id,
+        { notifyClient: Boolean(client.scheduledCall?.clientEmail) && cancelCallNotify },
+        studioPasscode,
+      );
+      onManualClientUpdated(res.client);
+      setConfirmCancelCallId(null);
+      const labelName = client.sheet.clientName?.trim() || 'client';
+      onToast(
+        res.emailSent
+          ? `Cancelled call for ${labelName}, closed video room & emailed cancellation`
+          : `Cancelled virtual call for ${labelName} & closed video room`,
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not cancel virtual call');
+    } finally {
+      setCancellingManualCallId(null);
+    }
+  };
 
   useEffect(() => {
     const owned = manualFormPreviewsRef.current;
@@ -896,8 +1013,17 @@ export function StudioSchedule({
                 : null;
               const isActive = activeClientId === client.id;
               const isConfirmingDelete = confirmDeleteManualId === client.id;
-              const isBusy = openingManualId === client.id || deletingManualId === client.id;
+              const isSchedulingOpen = scheduleCallManualId === client.id;
+              const isConfirmingCancelCall = confirmCancelCallId === client.id;
+              const isBusy =
+                openingManualId === client.id ||
+                deletingManualId === client.id ||
+                schedulingManualCallId === client.id ||
+                cancellingManualCallId === client.id;
               const updatedShort = formatShortUpdated(client.updatedAt);
+              const call = client.scheduledCall;
+              const callTzShort = call ? getTimezoneShortLabel(call.timezone) : getTimezoneShortLabel(config.timezone);
+              const clientDisplayName = client.sheet.clientName?.trim() || 'Untitled Client';
 
               return (
                 <div
@@ -993,6 +1119,279 @@ export function StudioSchedule({
                       </div>
                     )}
 
+                    {/* Scheduled Virtual Call Card (when a call is booked for this manual client) */}
+                    {call && (
+                      <div className="rounded-xl bg-[#F2F9F9] border border-[#006D77]/25 p-3 space-y-2.5">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#006D77]">
+                                <Video aria-hidden="true" className="w-3 h-3" />
+                                Virtual Call Scheduled
+                              </span>
+                              {call.emailSent && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-white text-[#006D77] border border-[#006D77]/20 text-[9.5px] font-medium">
+                                  <Mail aria-hidden="true" className="w-2.5 h-2.5" />
+                                  Invite Sent
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs font-semibold text-foreground mt-0.5">
+                              {formatDisplayDate(call.date)} · {formatTime24To12(call.time)}{' '}
+                              {callTzShort}
+                            </div>
+                            {call.clientEmail && (
+                              <div className="text-[11px] text-foreground/65 truncate">
+                                {call.clientEmail}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(call.videoHostUrl || call.videoRoomUrl) && (
+                            <a
+                              href={call.videoHostUrl || call.videoRoomUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#006D77] hover:bg-[#005860] text-white text-[11px] font-semibold uppercase tracking-wider transition-colors"
+                            >
+                              <Video aria-hidden="true" className="w-3 h-3" />
+                              Join (Host)
+                              <ExternalLink aria-hidden="true" className="w-2.5 h-2.5 opacity-80" />
+                            </a>
+                          )}
+
+                          {call.videoRoomUrl && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!call.videoRoomUrl) return;
+                                void navigator.clipboard?.writeText(call.videoRoomUrl).then(() => {
+                                  onToast(`Copied guest video link for ${clientDisplayName}`);
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-foreground/15 bg-white text-[11px] font-medium text-foreground/80 hover:border-[#8B1538] hover:text-[#8B1538] transition-colors"
+                            >
+                              <Copy aria-hidden="true" className="w-3 h-3" />
+                              Client Link
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              downloadBookingIcsFile({
+                                id: `manual-${client.id}`,
+                                date: call.date,
+                                time: call.time,
+                                timezone: call.timezone,
+                                clientName: clientDisplayName,
+                                videoUrl: call.videoHostUrl || call.videoRoomUrl,
+                                role: 'host',
+                              })
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-foreground/15 bg-white text-[11px] font-medium text-foreground/80 hover:border-[#8B1538] hover:text-[#8B1538] transition-colors"
+                          >
+                            <CalendarPlus aria-hidden="true" className="w-3 h-3" />
+                            .ics
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              isSchedulingOpen
+                                ? setScheduleCallManualId(null)
+                                : openManualCallScheduler(client)
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-foreground/15 bg-white text-[11px] font-medium text-foreground/75 hover:border-[#8B1538] hover:text-[#8B1538] transition-colors"
+                          >
+                            <CalendarClock aria-hidden="true" className="w-3 h-3" />
+                            Reschedule
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setScheduleCallManualId(null);
+                              setCancelCallNotify(Boolean(call.clientEmail));
+                              setConfirmCancelCallId(isConfirmingCancelCall ? null : client.id);
+                            }}
+                            className="px-2 py-1.5 rounded-lg text-[11px] font-medium text-foreground/55 hover:text-[#C83E4D] transition-colors"
+                          >
+                            Cancel Call
+                          </button>
+                        </div>
+
+                        {isConfirmingCancelCall && (
+                          <div className="pt-2.5 border-t border-[#006D77]/15 space-y-2">
+                            <p className="text-[11px] text-foreground/75">
+                              Close the Daily video room and remove this scheduled time? (Client
+                              profile &amp; photos stay saved.)
+                            </p>
+                            {call.clientEmail && (
+                              <label className="inline-flex items-center gap-2 text-[11px] text-foreground/80 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={cancelCallNotify}
+                                  onChange={(e) => setCancelCallNotify(e.target.checked)}
+                                  className="rounded border-foreground/25 accent-[#C83E4D]"
+                                />
+                                Email cancellation + calendar removal to {call.clientEmail}
+                              </label>
+                            )}
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={cancellingManualCallId === client.id}
+                                onClick={() => setConfirmCancelCallId(null)}
+                                className="px-2.5 py-1 rounded-lg border border-foreground/15 bg-white text-[11px] font-medium text-foreground/70"
+                              >
+                                Keep Call
+                              </button>
+                              <button
+                                type="button"
+                                disabled={cancellingManualCallId === client.id}
+                                onClick={() => void handleConfirmCancelManualCall(client)}
+                                className="px-3 py-1 rounded-lg bg-[#C83E4D] hover:bg-[#A82E3C] text-white text-[11px] font-semibold"
+                              >
+                                {cancellingManualCallId === client.id
+                                  ? 'Cancelling…'
+                                  : 'Confirm Cancel Call'}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Inline Schedule / Reschedule Virtual Call Form */}
+                    {isSchedulingOpen && (
+                      <form
+                        onSubmit={(e) => void handleSubmitManualCallSchedule(e, client)}
+                        className="rounded-xl bg-white border border-[#006D77]/30 p-3.5 space-y-3"
+                      >
+                        <div className="flex items-center justify-between gap-2 pb-2 border-b border-foreground/10">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.15em] text-[#006D77]">
+                            <Video aria-hidden="true" className="w-3.5 h-3.5" />
+                            {call ? 'Reschedule Virtual Call' : 'Schedule Virtual Call'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setScheduleCallManualId(null)}
+                            aria-label="Close virtual call scheduler"
+                            className="p-1 rounded-lg text-foreground/50 hover:text-foreground"
+                          >
+                            <X aria-hidden="true" className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="grid sm:grid-cols-2 gap-2.5">
+                          <div>
+                            <label
+                              htmlFor={`manual-call-date-${client.id}`}
+                              className="block text-[10px] font-semibold uppercase tracking-wider text-foreground/65 mb-1"
+                            >
+                              Date *
+                            </label>
+                            <input
+                              id={`manual-call-date-${client.id}`}
+                              type="date"
+                              required
+                              value={manualCallDate}
+                              onChange={(e) => setManualCallDate(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg bg-[#FFFBF5] border border-foreground/15 text-xs text-foreground focus:border-[#006D77] outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label
+                              htmlFor={`manual-call-time-${client.id}`}
+                              className="block text-[10px] font-semibold uppercase tracking-wider text-foreground/65 mb-1"
+                            >
+                              Time ({getTimezoneShortLabel(config.timezone)}) *
+                            </label>
+                            <select
+                              id={`manual-call-time-${client.id}`}
+                              value={manualCallTime}
+                              onChange={(e) => setManualCallTime(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg bg-[#FFFBF5] border border-foreground/15 text-xs text-foreground focus:border-[#006D77] outline-none"
+                            >
+                              {!MANUAL_CALL_TIME_OPTIONS.includes(manualCallTime) && (
+                                <option value={manualCallTime}>
+                                  {formatTime24To12(manualCallTime)}
+                                </option>
+                              )}
+                              {MANUAL_CALL_TIME_OPTIONS.map((slot) => (
+                                <option key={slot} value={slot}>
+                                  {formatTime24To12(slot)}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor={`manual-call-email-${client.id}`}
+                            className="block text-[10px] font-semibold uppercase tracking-wider text-foreground/65 mb-1"
+                          >
+                            Client Email (Optional)
+                          </label>
+                          <input
+                            id={`manual-call-email-${client.id}`}
+                            type="email"
+                            value={manualCallEmail}
+                            onChange={(e) => setManualCallEmail(e.target.value)}
+                            placeholder="Optional — enter to email video link & .ics invite"
+                            className="w-full px-3 py-2 rounded-lg bg-[#FFFBF5] border border-foreground/15 text-xs text-foreground placeholder:text-foreground/45 focus:border-[#006D77] outline-none"
+                          />
+                        </div>
+
+                        {manualCallEmail.trim() ? (
+                          <label className="inline-flex items-center gap-2 text-[11px] text-foreground/80 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={manualCallSendInvite}
+                              onChange={(e) => setManualCallSendInvite(e.target.checked)}
+                              className="rounded border-foreground/25 accent-[#006D77]"
+                            />
+                            Email private video link &amp; calendar invite (.ics) to client &amp;
+                            Chiara
+                          </label>
+                        ) : (
+                          <p className="text-[11px] text-foreground/55">
+                            Leave email blank to create the private Daily video room and copy/text
+                            the guest link yourself.
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-foreground/10">
+                          <button
+                            type="button"
+                            disabled={schedulingManualCallId === client.id}
+                            onClick={() => setScheduleCallManualId(null)}
+                            className="px-3 py-1.5 rounded-lg border border-foreground/15 bg-white text-[11px] font-medium text-foreground/70"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={schedulingManualCallId === client.id}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#006D77] hover:bg-[#005860] text-white text-[11px] font-semibold uppercase tracking-wider transition-colors disabled:opacity-55"
+                          >
+                            <Video aria-hidden="true" className="w-3 h-3" />
+                            {schedulingManualCallId === client.id
+                              ? 'Creating Room…'
+                              : call
+                                ? 'Update Call & Room'
+                                : 'Create Video Room'}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
                     {/* Up to 3 Saved Headshot Thumbnails */}
                     {client.photos.length > 0 && (
                       <div className="grid grid-cols-3 gap-2">
@@ -1057,6 +1456,26 @@ export function StudioSchedule({
                         <SlidersHorizontal aria-hidden="true" className="w-3.5 h-3.5" />
                         Profile
                       </button>
+
+                      {!call && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            isSchedulingOpen
+                              ? setScheduleCallManualId(null)
+                              : openManualCallScheduler(client)
+                          }
+                          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-medium transition-colors disabled:opacity-60 ${
+                            isSchedulingOpen
+                              ? 'border-[#006D77] bg-[#006D77]/10 text-[#006D77]'
+                              : 'border-foreground/15 bg-white text-foreground/80 hover:border-[#006D77] hover:text-[#006D77]'
+                          }`}
+                        >
+                          <Video aria-hidden="true" className="w-3.5 h-3.5" />
+                          Schedule Call
+                        </button>
+                      )}
                     </div>
 
                     {isConfirmingDelete ? (

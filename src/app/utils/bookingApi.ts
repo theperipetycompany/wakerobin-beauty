@@ -949,9 +949,154 @@ export async function saveAdminManualClient(
     },
     coverPhotoIndex: input.coverPhotoIndex,
     photos: storedPhotos,
+    scheduledCall: prevRecord?.scheduledCall,
   };
   await writeLocalManualClient(record);
   return { client: record, mode: 'preview' };
+}
+
+export interface ScheduleManualClientCallInput {
+  date: string;
+  time: string;
+  timezone: string;
+  clientEmail?: string;
+  sendInvite?: boolean;
+}
+
+export interface ScheduleManualClientCallResult {
+  client: ManualClientRecord;
+  emailSent: boolean;
+  hasVideoRoom: boolean;
+  rescheduled: boolean;
+  mode: 'live' | 'preview';
+}
+
+export async function scheduleAdminManualClientCall(
+  clientId: string,
+  input: ScheduleManualClientCallInput,
+  studioPasscode: string,
+): Promise<ScheduleManualClientCallResult> {
+  if (BOOKING_API_BASE) {
+    const res = await fetch(
+      `${BOOKING_API_BASE}/api/admin/manual-clients/${encodeURIComponent(clientId)}/schedule-call`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Studio-Passcode': studioPasscode,
+        },
+        body: JSON.stringify(input),
+      },
+    );
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'Could not schedule virtual call');
+    }
+    const data = (await res.json()) as {
+      client: ManualClientRecord;
+      emailSent?: boolean;
+      hasVideoRoom?: boolean;
+      rescheduled?: boolean;
+    };
+    return {
+      client: data.client,
+      emailSent: Boolean(data.emailSent),
+      hasVideoRoom: Boolean(data.hasVideoRoom),
+      rescheduled: Boolean(data.rescheduled),
+      mode: 'live',
+    };
+  }
+
+  // Local preview mode fallback
+  const existingList = await readLocalManualClients();
+  const prev = existingList.find((c) => c.id === clientId);
+  if (!prev) {
+    throw new Error('Manual client not found');
+  }
+  const nowIso = new Date().toISOString();
+  const wasScheduled = Boolean(prev.scheduledCall);
+  const slug = `wakerobin-${input.date}-${clientId.replace(/[^a-z0-9]/gi, '').slice(0, 8)}`;
+  const previewUrl = `https://wakerobin.daily.co/${slug}`;
+  const updated: ManualClientRecord = {
+    ...prev,
+    updatedAt: nowIso,
+    scheduledCall: {
+      date: input.date,
+      time: input.time,
+      timezone: input.timezone,
+      clientEmail: input.clientEmail?.trim() || undefined,
+      videoRoomName: slug,
+      videoRoomUrl: previewUrl,
+      videoHostUrl: `${previewUrl}?host=preview`,
+      icsSequence: (prev.scheduledCall?.icsSequence ?? -1) + 1,
+      emailSent: false,
+      scheduledAt: prev.scheduledCall?.scheduledAt ?? nowIso,
+      updatedAt: nowIso,
+    },
+  };
+  await writeLocalManualClient(updated);
+  return {
+    client: updated,
+    emailSent: false,
+    hasVideoRoom: true,
+    rescheduled: wasScheduled,
+    mode: 'preview',
+  };
+}
+
+export interface CancelManualClientCallResult {
+  client: ManualClientRecord;
+  emailSent: boolean;
+  videoRoomDeleted: boolean;
+  mode: 'live' | 'preview';
+}
+
+export async function cancelAdminManualClientCall(
+  clientId: string,
+  opts: { notifyClient?: boolean },
+  studioPasscode: string,
+): Promise<CancelManualClientCallResult> {
+  if (BOOKING_API_BASE) {
+    const res = await fetch(
+      `${BOOKING_API_BASE}/api/admin/manual-clients/${encodeURIComponent(clientId)}/schedule-call`,
+      {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Studio-Passcode': studioPasscode,
+        },
+        body: JSON.stringify({ notifyClient: Boolean(opts.notifyClient) }),
+      },
+    );
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'Could not cancel virtual call');
+    }
+    const data = (await res.json()) as {
+      client: ManualClientRecord;
+      emailSent?: boolean;
+      videoRoomDeleted?: boolean;
+    };
+    return {
+      client: data.client,
+      emailSent: Boolean(data.emailSent),
+      videoRoomDeleted: Boolean(data.videoRoomDeleted),
+      mode: 'live',
+    };
+  }
+
+  const existingList = await readLocalManualClients();
+  const prev = existingList.find((c) => c.id === clientId);
+  if (!prev) {
+    throw new Error('Manual client not found');
+  }
+  const updated: ManualClientRecord = {
+    ...prev,
+    updatedAt: new Date().toISOString(),
+    scheduledCall: undefined,
+  };
+  await writeLocalManualClient(updated);
+  return { client: updated, emailSent: false, videoRoomDeleted: true, mode: 'preview' };
 }
 
 export async function deleteAdminManualClient(

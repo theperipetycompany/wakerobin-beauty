@@ -212,6 +212,20 @@ export interface ManualClientPhotoMeta {
   previewUrl?: string;
 }
 
+export interface ManualClientCallMeta {
+  date: string;
+  time: string;
+  timezone: string;
+  clientEmail?: string;
+  videoRoomName?: string;
+  videoRoomUrl?: string;
+  videoHostUrl?: string;
+  icsSequence?: number;
+  emailSent?: boolean;
+  scheduledAt: string;
+  updatedAt: string;
+}
+
 export interface ManualClientRecord {
   id: string;
   createdAt: string;
@@ -219,6 +233,7 @@ export interface ManualClientRecord {
   sheet: PersonalizedSheetData;
   coverPhotoIndex: number | null;
   photos: ManualClientPhotoMeta[];
+  scheduledCall?: ManualClientCallMeta;
 }
 
 export function createManualClientId(): string {
