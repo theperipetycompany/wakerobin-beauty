@@ -185,7 +185,7 @@ const DIAGNOSTIC_TESTS: Record<string, { title: string; pairs: DiagnosticPair[] 
       {
         label: 'Coral vs. Raspberry',
         left: { name: 'Warm Coral', hex: '#F06449', subtitle: 'Warm (Spring)' },
-        right: { name: 'Cool Raspberry', hex: '#B95B7F', subtitle: 'Cool (Summer)' },
+        right: { name: 'Cool Raspberry', hex: '#C1537F', subtitle: 'Cool (Summer)' },
       },
       {
         label: 'Camel vs. Silver Grey',
@@ -200,7 +200,7 @@ const DIAGNOSTIC_TESTS: Record<string, { title: string; pairs: DiagnosticPair[] 
       {
         label: 'Olive vs. Spruce Teal',
         left: { name: 'Olive Leaf', hex: '#556B2F', subtitle: 'Warm (Autumn)' },
-        right: { name: 'Spruce Teal', hex: '#558B87', subtitle: 'Cool (Summer)' },
+        right: { name: 'Spruce Teal', hex: '#488D89', subtitle: 'Cool (Summer)' },
       },
     ],
   },
@@ -234,7 +234,7 @@ const DIAGNOSTIC_TESTS: Record<string, { title: string; pairs: DiagnosticPair[] 
     pairs: [
       {
         label: 'Powder Blue vs. Midnight Navy',
-        left: { name: 'Powder Blue', hex: '#9CC4E4', subtitle: 'Light Cool' },
+        left: { name: 'Powder Blue', hex: '#95C5EB', subtitle: 'Light Cool' },
         right: { name: 'Midnight Navy', hex: '#141D38', subtitle: 'Dark Cool' },
       },
       {
@@ -254,7 +254,7 @@ const DIAGNOSTIC_TESTS: Record<string, { title: string; pairs: DiagnosticPair[] 
     pairs: [
       {
         label: 'Dusty Mauve vs. Electric Magenta',
-        left: { name: 'Dusty Mauve', hex: '#C898A3', subtitle: 'Muted Cool' },
+        left: { name: 'Dusty Mauve', hex: '#CF94A2', subtitle: 'Muted Cool' },
         right: { name: 'Electric Magenta', hex: '#E6005C', subtitle: 'Bright Cool' },
       },
       {
@@ -264,7 +264,7 @@ const DIAGNOSTIC_TESTS: Record<string, { title: string; pairs: DiagnosticPair[] 
       },
       {
         label: 'Slate Blue vs. Cobalt Blue',
-        left: { name: 'Slate Blue', hex: '#8397AA', subtitle: 'Muted Cool' },
+        left: { name: 'Slate Blue', hex: '#7E98B0', subtitle: 'Muted Cool' },
         right: { name: 'Cobalt Blue', hex: '#0052CC', subtitle: 'Bright Cool' },
       },
     ],
@@ -275,7 +275,7 @@ const DIAGNOSTIC_TESTS: Record<string, { title: string; pairs: DiagnosticPair[] 
       {
         label: 'True Black vs. Soft Navy',
         left: { name: 'True Black', hex: '#0A0B0E', subtitle: 'Winter Black' },
-        right: { name: 'Soft Navy', hex: '#4B586E', subtitle: 'Summer Dark' },
+        right: { name: 'Soft Navy', hex: '#495871', subtitle: 'Summer Dark' },
       },
       {
         label: 'True Black vs. Cool Charcoal',
@@ -301,7 +301,7 @@ const FOUR_SEASON_QUADS: QuadTest[] = [
     label: 'Reds',
     drapes: [
       { name: 'Poppy Red', hex: '#E63F32', subtitle: 'Spring' },
-      { name: 'Cool Raspberry', hex: '#B95B7F', subtitle: 'Summer' },
+      { name: 'Cool Raspberry', hex: '#C1537F', subtitle: 'Summer' },
       { name: 'Terracotta Rust', hex: '#B83B28', subtitle: 'Autumn' },
       { name: 'True Blue-Red', hex: '#C80036', subtitle: 'Winter' },
     ],
@@ -310,7 +310,7 @@ const FOUR_SEASON_QUADS: QuadTest[] = [
     label: 'Blues',
     drapes: [
       { name: 'Bright Turquoise', hex: '#2BB5A3', subtitle: 'Spring' },
-      { name: 'Wedgewood Blue', hex: '#7297BC', subtitle: 'Summer' },
+      { name: 'Wedgewood Blue', hex: '#6B97C4', subtitle: 'Summer' },
       { name: 'Autumn Teal', hex: '#2F7A78', subtitle: 'Autumn' },
       { name: 'Royal Blue', hex: '#1646A8', subtitle: 'Winter' },
     ],
@@ -319,7 +319,7 @@ const FOUR_SEASON_QUADS: QuadTest[] = [
     label: 'Greens',
     drapes: [
       { name: 'Kelly Green', hex: '#6CB83F', subtitle: 'Spring' },
-      { name: 'Cool Sage', hex: '#7AA396', subtitle: 'Summer' },
+      { name: 'Cool Sage', hex: '#70A695', subtitle: 'Summer' },
       { name: 'Olive Leaf', hex: '#556B2F', subtitle: 'Autumn' },
       { name: 'Emerald Pine', hex: '#007A5E', subtitle: 'Winter' },
     ],

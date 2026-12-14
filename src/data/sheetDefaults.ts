@@ -784,21 +784,21 @@ export const SAMPLE_CLIENT_SHEET: PersonalizedSheetData = {
     { feature: 'Natural Lip', label: 'Soft Rose Mauve', hex: '#C68896' },
   ],
   powerFive: [
-    { name: 'Wedgewood Blue', shortName: 'Wedgewood', hex: '#7297BC', why: 'Mirrors your iris and brightens the whites of your eyes instantly.' },
-    { name: 'Dusty Rose', shortName: 'Dusty Rose', hex: '#D88AA6', why: 'Echoes your natural cheek flush for effortless warmth-free glow.' },
-    { name: 'Spruce Teal', shortName: 'Spruce', hex: '#558B87', why: 'Brings crisp depth without feeling heavy or overpowering.' },
-    { name: 'Cool Raspberry', shortName: 'Raspberry', hex: '#B95B7F', why: 'Your signature "wow" statement color for evening and lips.' },
-    { name: 'Cool Lavender', shortName: 'Lavender', hex: '#9C8BC2', why: 'Softens redness and flatters your Light Summer lean.' },
+    { name: 'Wedgewood Blue', shortName: 'Wedgewood', hex: '#6B97C4', why: 'Mirrors your iris and brightens the whites of your eyes instantly.' },
+    { name: 'Dusty Rose', shortName: 'Dusty Rose', hex: '#E084A6', why: 'Echoes your natural cheek flush for effortless warmth-free glow.' },
+    { name: 'Spruce Teal', shortName: 'Spruce', hex: '#488D89', why: 'Brings crisp depth without feeling heavy or overpowering.' },
+    { name: 'Cool Raspberry', shortName: 'Raspberry', hex: '#C1537F', why: 'Your signature "wow" statement color for evening and lips.' },
+    { name: 'Cool Lavender', shortName: 'Lavender', hex: '#9D89CA', why: 'Softens redness and flatters your Light Summer lean.' },
   ],
   anchorNeutrals: [
-    { name: 'Soft Navy', hex: '#4B586E', role: 'Primary Dark Anchor' },
+    { name: 'Soft Navy', hex: '#495871', role: 'Primary Dark Anchor' },
     { name: 'Cool Charcoal', hex: '#545963', role: 'Soft Black Replacement' },
     { name: 'Silver Mist', hex: '#DCE0E6', role: 'Everyday Light Neutral' },
   ],
   borrowFromSister: [
-    { name: 'Powder Blue', hex: '#9CC4E4', source: 'Light Summer' },
-    { name: 'Seafoam Mint', hex: '#8ED1C6', source: 'Light Summer' },
-    { name: 'Rose Petal', hex: '#E88DAE', source: 'Light Summer' },
+    { name: 'Powder Blue', hex: '#95C5EB', source: 'Light Summer' },
+    { name: 'Seafoam Mint', hex: '#82D4C7', source: 'Light Summer' },
+    { name: 'Rose Petal', hex: '#F186AE', source: 'Light Summer' },
   ],
   makeupColors: [
     {
@@ -833,19 +833,19 @@ export const SAMPLE_CLIENT_SHEET: PersonalizedSheetData = {
       label: 'Tonal Light + Mid Pairing',
       formula:
         'Combine a light neutral (Silver Mist) with a soft dark neutral (Soft Navy), finished with silver jewelry and a sheer dusty rose lip.',
-      swatches: ['#DCE0E6', '#4B586E', '#C8D0DB', '#D88AA6'],
+      swatches: ['#DCE0E6', '#495871', '#C8D0DB', '#E084A6'],
     },
     {
       label: 'Balanced Medium Contrast',
       formula:
         'Ground a signature mid-tone (Wedgewood Blue) with Cool Charcoal and a soft Rose Sand accent for calm, effortless polish.',
-      swatches: ['#545963', '#7297BC', '#CEC5C7', '#C8D0DB'],
+      swatches: ['#545963', '#6B97C4', '#CEC5C7', '#C8D0DB'],
     },
     {
       label: 'Rich Cool Statement',
       formula:
         'Anchor deeper color (Spruce Teal or Berry Wine) with Plum Charcoal and a Cool Raspberry accent for high-impact evening harmony.',
-      swatches: ['#558B87', '#9B4A6D', '#5E4D57', '#B95B7F'],
+      swatches: ['#488D89', '#A3426E', '#5F4C58', '#C1537F'],
     },
   ],
   hairUndertone:
@@ -858,7 +858,7 @@ export const SAMPLE_CLIENT_SHEET: PersonalizedSheetData = {
     {
       topic: 'Bridging Black You Already Own',
       guidance:
-        'You shared that much of your closet is black. Keep dark neutrals below the waist or away from your neckline, and whenever black sits near your face, break it up with Soft White (#F2F4F7) or Dusty Rose (#D88AA6) near the collarbone plus a cool berry lip to soften the contrast.',
+        'You shared that much of your closet is black. Keep dark neutrals below the waist or away from your neckline, and whenever black sits near your face, break it up with Soft White (#F2F4F7) or Dusty Rose (#E084A6) near the collarbone plus a cool berry lip to soften the contrast.',
     },
     {
       topic: 'Warm Gold Jewelry You Love',
