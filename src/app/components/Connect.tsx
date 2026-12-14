@@ -11,7 +11,10 @@ import {
   CreditCard,
   ExternalLink,
   FileText,
+  Gift,
   Lock,
+  Mail,
+  Printer,
   Send,
   ShieldCheck,
   Sparkles,
@@ -27,16 +30,23 @@ import {
   formatTime24To12,
   getTimezoneShortLabel,
   type AvailabilityConfig,
+  type GiftCertificateRecord,
+  type GiftDeliveryMethod,
   type NaturalHairStatus,
   type ReservedSlot,
+  type ValidatedGiftInfo,
 } from '@/data/booking';
 import {
   createBookingCheckout,
+  createGiftCheckout,
   fetchPublicAvailability,
   isLiveBookingApiEnabled,
+  redeemGiftForBooking,
   sendContactInquiry,
+  validateGiftCode,
 } from '@/app/utils/bookingApi';
 import { BookingCalendar } from '@/app/components/BookingCalendar';
+import { WakerobinLogo } from '@/app/components/WakerobinLogo';
 
 const HEADSHOT_SLOTS = [
   {
@@ -75,6 +85,8 @@ interface ConfirmedBookingSummary {
   clientName?: string;
   videoRoomUrl?: string;
   calendarUrl?: string;
+  giftCode?: string;
+  giftedByName?: string;
   mode: 'live' | 'preview';
 }
 
@@ -99,11 +111,47 @@ const fieldLabelClass =
   'block text-[11px] font-medium uppercase tracking-[0.16em] text-foreground/70 mb-1.5 pl-1';
 
 export function Connect() {
-  const [activeTab, setActiveTab] = useState<'booking' | 'message'>('booking');
-  const [submittedType, setSubmittedType] = useState<'booking' | 'message' | null>(null);
+  const [activeTab, setActiveTab] = useState<'booking' | 'gift' | 'message'>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (window.location.hash === '#gift' || params.get('gift_purchase') === 'cancelled') {
+        return 'gift';
+      }
+    }
+    return 'booking';
+  });
+  const [submittedType, setSubmittedType] = useState<'booking' | 'gift' | 'message' | null>(null);
   const [confirmedBooking, setConfirmedBooking] = useState<ConfirmedBookingSummary | null>(null);
   const [copiedVideoLink, setCopiedVideoLink] = useState(false);
   const [checkoutBanner, setCheckoutBanner] = useState<string | null>(null);
+
+  // Gift certificate redemption state (inside Book Now)
+  const [showGiftCodeInput, setShowGiftCodeInput] = useState(false);
+  const [giftCodeInput, setGiftCodeInput] = useState('');
+  const [appliedGift, setAppliedGift] = useState<ValidatedGiftInfo | null>(null);
+  const [validatingGift, setValidatingGift] = useState(false);
+  const [giftCodeError, setGiftCodeError] = useState<string | null>(null);
+
+  // Gift purchase state (inside Gift a Session)
+  const [giftForm, setGiftForm] = useState<{
+    buyerName: string;
+    buyerEmail: string;
+    recipientName: string;
+    recipientEmail: string;
+    deliveryMethod: GiftDeliveryMethod;
+    personalMessage: string;
+  }>({
+    buyerName: '',
+    buyerEmail: '',
+    recipientName: '',
+    recipientEmail: '',
+    deliveryMethod: 'email_recipient',
+    personalMessage: '',
+  });
+  const [giftSubmitting, setGiftSubmitting] = useState(false);
+  const [giftError, setGiftError] = useState<string | null>(null);
+  const [previewGiftCreated, setPreviewGiftCreated] = useState<GiftCertificateRecord | null>(null);
+  const [copiedPreviewGiftLink, setCopiedPreviewGiftLink] = useState(false);
 
   // Live or local-preview studio availability
   const [availabilityConfig, setAvailabilityConfig] =
@@ -162,19 +210,89 @@ export function Connect() {
     return () => window.removeEventListener('focus', onFocus);
   }, [refreshAvailability]);
 
-  // Handle return from cancelled Stripe Checkout (?booking=cancelled#book)
+  const applyGiftCode = useCallback(async (rawCode: string, prefillFields = true) => {
+    const cleaned = rawCode.trim();
+    if (!cleaned) {
+      setGiftCodeError('Please enter your gift certificate code.');
+      return;
+    }
+    setValidatingGift(true);
+    setGiftCodeError(null);
+    try {
+      const info = await validateGiftCode(cleaned);
+      setAppliedGift(info);
+      setGiftCodeInput(info.code);
+      setShowGiftCodeInput(false);
+      setFormError(null);
+      if (prefillFields) {
+        setBookingData((prev) => ({
+          ...prev,
+          name: prev.name.trim() ? prev.name : info.recipientName || prev.name,
+          email: prev.email.trim() ? prev.email : info.recipientEmail || prev.email,
+        }));
+      }
+    } catch (err) {
+      setAppliedGift(null);
+      setGiftCodeError(
+        err instanceof Error
+          ? err.message
+          : 'We could not validate that gift code. Please double-check it and try again.',
+      );
+    } finally {
+      setValidatingGift(false);
+    }
+  }, []);
+
+  // Listen for CTA navigation to the Gift tab (#gift or wakerobin:open-gift-tab)
+  useEffect(() => {
+    const openGiftTab = () => {
+      setSubmittedType(null);
+      setActiveTab('gift');
+    };
+    const onHashChange = () => {
+      if (window.location.hash === '#gift') {
+        openGiftTab();
+      }
+    };
+    window.addEventListener('wakerobin:open-gift-tab', openGiftTab);
+    window.addEventListener('hashchange', onHashChange);
+    return () => {
+      window.removeEventListener('wakerobin:open-gift-tab', openGiftTab);
+      window.removeEventListener('hashchange', onHashChange);
+    };
+  }, []);
+
+  // Handle Stripe cancellation banners and ?gift=CODE auto-redemption links
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get('booking') !== 'cancelled') return;
 
-    setCheckoutBanner(
-      'Your Stripe payment was cancelled — your selected time slot has been released. You can pick another time whenever you are ready.',
-    );
+    if (params.get('booking') === 'cancelled') {
+      setCheckoutBanner(
+        'Your Stripe payment was cancelled — your selected time slot has been released. You can pick another time whenever you are ready.',
+      );
+      const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+      window.history.replaceState(null, '', cleanUrl);
+      return;
+    }
 
-    // Clean query params while preserving hash
-    const cleanUrl = `${window.location.pathname}${window.location.hash}`;
-    window.history.replaceState(null, '', cleanUrl);
-  }, []);
+    if (params.get('gift_purchase') === 'cancelled') {
+      setActiveTab('gift');
+      setCheckoutBanner(
+        'Your Stripe gift checkout was cancelled — nothing was charged. You can customize and complete your gift certificate whenever you are ready.',
+      );
+      const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+      window.history.replaceState(null, '', cleanUrl);
+      return;
+    }
+
+    const urlGiftCode = params.get('gift')?.trim();
+    if (urlGiftCode) {
+      setActiveTab('booking');
+      setShowGiftCodeInput(true);
+      setGiftCodeInput(urlGiftCode);
+      void applyGiftCode(urlGiftCode, true);
+    }
+  }, [applyGiftCode]);
 
   useEffect(() => {
     return () => {
@@ -329,7 +447,9 @@ export function Connect() {
 
     if (!acceptedPolicy) {
       setFormError(
-        'Please review and confirm the 24-hour cancellation & reschedule policy before continuing to payment.',
+        appliedGift
+          ? 'Please review and confirm the 24-hour cancellation & reschedule policy before redeeming your gift.'
+          : 'Please review and confirm the 24-hour cancellation & reschedule policy before continuing to payment.',
       );
       return;
     }
@@ -338,6 +458,56 @@ export function Connect() {
     setSubmitting(true);
 
     try {
+      if (appliedGift) {
+        const redeemed = await redeemGiftForBooking({
+          giftCode: appliedGift.code,
+          name: bookingData.name.trim(),
+          email: bookingData.email.trim(),
+          phone: bookingData.phone.trim(),
+          date: bookingData.date,
+          time: bookingData.time,
+          timezone: availabilityConfig.timezone,
+          naturalHairStatus: bookingData.naturalHairStatus,
+          naturalHairDetail: bookingData.naturalHairDetail.trim(),
+          notes: bookingData.notes.trim(),
+          headshots: [headshots[0]!.file, headshots[1]!.file, headshots[2]!.file],
+        });
+
+        setConfirmedBooking({
+          id: redeemed.booking.id,
+          date: redeemed.booking.date,
+          time: redeemed.booking.time,
+          timezone: redeemed.booking.timezone,
+          clientName: redeemed.booking.clientName,
+          videoRoomUrl: redeemed.booking.videoRoomUrl,
+          giftCode: redeemed.booking.giftCode ?? appliedGift.code,
+          giftedByName: redeemed.booking.giftedByName ?? appliedGift.buyerName,
+          mode: redeemed.mode,
+        });
+        setSubmittedType('booking');
+        setAppliedGift(null);
+        setGiftCodeInput('');
+        setShowGiftCodeInput(false);
+        setBookingData({
+          name: '',
+          email: '',
+          phone: '',
+          date: '',
+          time: '',
+          naturalHairStatus: '',
+          naturalHairDetail: '',
+          notes: '',
+        });
+        clearHeadshots();
+        setAcceptedPolicy(false);
+        if (window.location.search.includes('gift=')) {
+          window.history.replaceState(null, '', `${window.location.pathname}#book`);
+        }
+        void refreshAvailability();
+        document.getElementById('book')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+
       const result = await createBookingCheckout({
         name: bookingData.name.trim(),
         email: bookingData.email.trim(),
@@ -385,11 +555,80 @@ export function Connect() {
       setFormError(
         err instanceof Error
           ? err.message
-          : 'Could not start checkout right now. Please try again or email hello@wakerobinbeauty.com.',
+          : appliedGift
+            ? 'Could not redeem your gift certificate right now. Please try again or email hello@wakerobinbeauty.com.'
+            : 'Could not start checkout right now. Please try again or email hello@wakerobinbeauty.com.',
       );
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleGiftSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCheckoutBanner(null);
+    setGiftError(null);
+
+    const buyerName = giftForm.buyerName.trim();
+    const buyerEmail = giftForm.buyerEmail.trim();
+    const recipientName = giftForm.recipientName.trim();
+    const recipientEmail = giftForm.recipientEmail.trim();
+
+    if (!buyerName || !buyerEmail || !recipientName) {
+      setGiftError('Please enter your name, your email address, and the recipient’s name.');
+      return;
+    }
+
+    if (giftForm.deliveryMethod === 'email_recipient' && !recipientEmail) {
+      setGiftError(
+        'Please enter the recipient’s email address, or choose “Send to Me to Print or Forward”.',
+      );
+      return;
+    }
+
+    setGiftSubmitting(true);
+    try {
+      const result = await createGiftCheckout({
+        buyerName,
+        buyerEmail,
+        recipientName,
+        recipientEmail: giftForm.deliveryMethod === 'email_recipient' ? recipientEmail : undefined,
+        deliveryMethod: giftForm.deliveryMethod,
+        personalMessage: giftForm.personalMessage.trim() || undefined,
+      });
+
+      if (result.mode === 'live' && result.checkoutUrl) {
+        window.location.href = result.checkoutUrl;
+        return;
+      }
+
+      if (result.gift) {
+        setPreviewGiftCreated(result.gift);
+        setSubmittedType('gift');
+        setGiftForm({
+          buyerName: '',
+          buyerEmail: '',
+          recipientName: '',
+          recipientEmail: '',
+          deliveryMethod: 'email_recipient',
+          personalMessage: '',
+        });
+        document.getElementById('book')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    } catch (err) {
+      setGiftError(
+        err instanceof Error
+          ? err.message
+          : 'Could not start gift checkout right now. Please try again or email hello@wakerobinbeauty.com.',
+      );
+    } finally {
+      setGiftSubmitting(false);
+    }
+  };
+
+  const handleGiftChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    setGiftForm({ ...giftForm, [e.target.name]: e.target.value });
+    setGiftError(null);
   };
 
   const handleContactChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -484,8 +723,23 @@ export function Connect() {
             </div>
           </div>
           <div className="sm:text-right shrink-0">
-            <div className="text-3xl font-semibold text-[#8B1538] display-text">$100</div>
-            <div className="text-xs uppercase tracking-wider text-foreground/65">Paid at Booking</div>
+            {appliedGift && activeTab === 'booking' ? (
+              <>
+                <div className="text-2xl font-semibold text-[#006D77] display-text">
+                  Gift Included
+                </div>
+                <div className="text-xs uppercase tracking-wider text-[#006D77]/80">
+                  {appliedGift.code}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="text-3xl font-semibold text-[#8B1538] display-text">$100</div>
+                <div className="text-xs uppercase tracking-wider text-foreground/65">
+                  {activeTab === 'gift' ? 'Never Expires' : 'Paid at Booking'}
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -493,15 +747,18 @@ export function Connect() {
         <div className="flex justify-center mb-10">
           <div
             role="tablist"
-            aria-label="Booking or general inquiry"
-            className="inline-flex gap-1.5 p-1.5 rounded-xl bg-white/85 backdrop-blur-sm border border-[#2E1A1F]/12 shadow-sm"
+            aria-label="Book a session, gift a session, or ask a question"
+            className="inline-flex flex-wrap justify-center gap-1.5 p-1.5 rounded-xl bg-white/85 backdrop-blur-sm border border-[#2E1A1F]/12 shadow-sm"
           >
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === 'booking'}
-              onClick={() => setActiveTab('booking')}
-              className={`px-6 py-2.5 rounded-lg text-xs sm:text-sm font-medium tracking-wider uppercase transition-all duration-300 focus-visible:outline-2 focus-visible:outline-[#8B1538] ${
+              onClick={() => {
+                setActiveTab('booking');
+                setSubmittedType(null);
+              }}
+              className={`px-5 sm:px-6 py-2.5 rounded-lg text-xs sm:text-sm font-medium tracking-wider uppercase transition-all duration-300 focus-visible:outline-2 focus-visible:outline-[#8B1538] ${
                 activeTab === 'booking'
                   ? 'bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] text-white shadow-md'
                   : 'text-foreground/80 hover:text-foreground'
@@ -513,9 +770,29 @@ export function Connect() {
             <button
               type="button"
               role="tab"
+              aria-selected={activeTab === 'gift'}
+              onClick={() => {
+                setActiveTab('gift');
+                setSubmittedType(null);
+              }}
+              className={`px-5 sm:px-6 py-2.5 rounded-lg text-xs sm:text-sm font-medium tracking-wider uppercase transition-all duration-300 focus-visible:outline-2 focus-visible:outline-[#8B1538] ${
+                activeTab === 'gift'
+                  ? 'bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] text-white shadow-md'
+                  : 'text-foreground/80 hover:text-foreground'
+              }`}
+            >
+              <Gift aria-hidden="true" className="inline-block w-4 h-4 mr-2" />
+              Gift a Session
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={activeTab === 'message'}
-              onClick={() => setActiveTab('message')}
-              className={`px-6 py-2.5 rounded-lg text-xs sm:text-sm font-medium tracking-wider uppercase transition-all duration-300 focus-visible:outline-2 focus-visible:outline-[#8B1538] ${
+              onClick={() => {
+                setActiveTab('message');
+                setSubmittedType(null);
+              }}
+              className={`px-5 sm:px-6 py-2.5 rounded-lg text-xs sm:text-sm font-medium tracking-wider uppercase transition-all duration-300 focus-visible:outline-2 focus-visible:outline-[#8B1538] ${
                 activeTab === 'message'
                   ? 'bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] text-white shadow-md'
                   : 'text-foreground/80 hover:text-foreground'
@@ -550,6 +827,124 @@ export function Connect() {
             >
               {activeTab === 'booking' ? (
                 <form onSubmit={handleBookingSubmit} className="space-y-6 max-w-3xl mx-auto">
+                  {/* Gift Certificate Redemption Bar / Applied Banner */}
+                  {appliedGift ? (
+                    <div className="rounded-2xl bg-[#F2F9F9] border-2 border-[#006D77]/35 px-5 py-4 space-y-2.5">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex items-start gap-3">
+                          <div className="w-10 h-10 rounded-xl bg-[#006D77] text-white flex items-center justify-center shrink-0 mt-0.5">
+                            <Gift aria-hidden="true" className="w-5 h-5" />
+                          </div>
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#006D77]">
+                                Gift Certificate Applied
+                              </span>
+                              <span className="px-2.5 py-0.5 rounded-full bg-white border border-[#006D77]/25 text-[11px] font-mono font-semibold text-[#006D77]">
+                                {appliedGift.code}
+                              </span>
+                            </div>
+                            <p className="text-sm text-foreground mt-1">
+                              Your Personal Color Analysis is covered — gifted with love by{' '}
+                              <strong>{appliedGift.buyerName}</strong>. Choose your preferred date
+                              &amp; time below and upload your 3 daylight headshots. No credit card
+                              needed!
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAppliedGift(null);
+                            setGiftCodeInput('');
+                            setGiftCodeError(null);
+                          }}
+                          className="text-xs font-medium text-foreground/60 hover:text-[#8B1538] underline underline-offset-2 shrink-0"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                      {appliedGift.personalMessage && (
+                        <blockquote className="rounded-xl bg-white/85 border border-[#006D77]/15 px-4 py-3 text-sm italic text-foreground/85">
+                          &ldquo;{appliedGift.personalMessage}&rdquo;
+                          <span className="not-italic text-xs text-foreground/60 ml-2">
+                            — {appliedGift.buyerName}
+                          </span>
+                        </blockquote>
+                      )}
+                    </div>
+                  ) : showGiftCodeInput ? (
+                    <div className="rounded-2xl bg-white/90 border border-[#8B1538]/25 px-5 py-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-[#8B1538]">
+                          <Gift aria-hidden="true" className="w-4 h-4" />
+                          Redeem a Gift Certificate
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowGiftCodeInput(false);
+                            setGiftCodeError(null);
+                          }}
+                          aria-label="Close gift code input"
+                          className="p-1 rounded-lg text-foreground/50 hover:text-foreground"
+                        >
+                          <X aria-hidden="true" className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <div className="flex flex-col sm:flex-row gap-2.5">
+                        <input
+                          type="text"
+                          value={giftCodeInput}
+                          onChange={(e) => {
+                            setGiftCodeInput(e.target.value.toUpperCase());
+                            setGiftCodeError(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              void applyGiftCode(giftCodeInput, true);
+                            }
+                          }}
+                          placeholder="Enter code (e.g. WRG-ABCD-EFGH)"
+                          aria-label="Gift certificate code"
+                          className="flex-1 px-4 py-2.5 bg-[#FFFBF5] rounded-xl border border-[#2E1A1F]/18 text-sm font-mono tracking-wider uppercase text-foreground placeholder:text-foreground/45 placeholder:font-sans placeholder:normal-case placeholder:tracking-normal focus:border-[#8B1538] outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={validatingGift || !giftCodeInput.trim()}
+                          onClick={() => void applyGiftCode(giftCodeInput, true)}
+                          className="px-5 py-2.5 rounded-xl bg-[#2E1A1F] hover:bg-[#42252C] disabled:opacity-55 text-[#FFFBF5] text-xs font-semibold uppercase tracking-wider transition-colors shrink-0"
+                        >
+                          {validatingGift ? 'Checking...' : 'Apply Gift Code'}
+                        </button>
+                      </div>
+                      {giftCodeError && (
+                        <div
+                          role="alert"
+                          className="flex items-start gap-2 text-xs text-[#C83E4D]"
+                        >
+                          <AlertCircle aria-hidden="true" className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <span>{giftCodeError}</span>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white/75 border border-[#2E1A1F]/10 px-5 py-3 text-xs sm:text-sm">
+                      <span className="inline-flex items-center gap-2 text-foreground/80">
+                        <Gift aria-hidden="true" className="w-4 h-4 text-[#8B1538]" />
+                        Redeeming a Wakerobin Beauty gift certificate?
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowGiftCodeInput(true)}
+                        className="text-xs font-semibold uppercase tracking-wider text-[#8B1538] hover:underline underline-offset-4"
+                      >
+                        Enter Gift Code
+                      </button>
+                    </div>
+                  )}
+
                   {/* STEP 1: Interactive Availability Calendar + Time Slot Picker */}
                   <BookingCalendar
                     config={availabilityConfig}
@@ -902,22 +1297,30 @@ export function Connect() {
                     </div>
                   </div>
 
-                  {/* STEP 3: PCI-Compliant Stripe $100 Checkout Summary */}
+                  {/* STEP 3: PCI-Compliant Stripe $100 Checkout OR $0 Gift Redemption Summary */}
                   <div className="rounded-2xl bg-gradient-to-br from-[#2E1A1F] to-[#1A0D12] text-[#FFFBF5] p-6 sm:p-7 shadow-xl space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/12">
                       <div>
                         <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#FFB84D]">
-                          <CreditCard aria-hidden="true" className="w-3.5 h-3.5" />
-                          Step 3 · Review &amp; Secure Payment
+                          {appliedGift ? (
+                            <Gift aria-hidden="true" className="w-3.5 h-3.5" />
+                          ) : (
+                            <CreditCard aria-hidden="true" className="w-3.5 h-3.5" />
+                          )}
+                          {appliedGift
+                            ? 'Step 3 · Review & Redeem Gift Certificate'
+                            : 'Step 3 · Review & Secure Payment'}
                         </div>
                         <p className="text-xs text-[#FFFBF5]/75 mt-1">
-                          Card, Apple Pay, and Google Pay processed securely via Stripe Checkout.
+                          {appliedGift
+                            ? 'Your session is prepaid by gift certificate — no payment information required.'
+                            : 'Card, Apple Pay, and Google Pay processed securely via Stripe Checkout.'}
                         </p>
                       </div>
 
                       <div className="inline-flex items-center gap-1.5 text-[11px] text-[#2EC4B6] font-medium">
                         <ShieldCheck aria-hidden="true" className="w-4 h-4" />
-                        256-Bit Encrypted · Stripe
+                        {appliedGift ? 'Gift Certificate Verified' : '256-Bit Encrypted · Stripe'}
                       </div>
                     </div>
 
@@ -963,34 +1366,55 @@ export function Connect() {
                             : `${uploadedCount} / 3 Uploaded`}
                         </span>
                       </div>
+                      {appliedGift && (
+                        <div className="flex items-center justify-between gap-4">
+                          <span className="text-[#FFFBF5]/70">Gift Certificate</span>
+                          <span className="font-medium text-right text-[#2EC4B6]">
+                            {appliedGift.code} · from {appliedGift.buyerName}
+                          </span>
+                        </div>
+                      )}
                       <div className="flex items-baseline justify-between gap-4 pt-3 mt-2 border-t border-white/12">
                         <span className="text-xs uppercase tracking-[0.18em] text-[#FFFBF5]/70">
                           Total Due at Booking
                         </span>
-                        <span className="text-3xl font-semibold display-text text-[#FFFBF5]">
-                          $100.00
-                        </span>
+                        {appliedGift ? (
+                          <div className="text-right">
+                            <span className="text-3xl font-semibold display-text text-[#2EC4B6]">
+                              $0.00
+                            </span>
+                            <div className="text-[11px] uppercase tracking-wider text-[#2EC4B6]/85">
+                              Paid by Gift Certificate
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-3xl font-semibold display-text text-[#FFFBF5]">
+                            $100.00
+                          </span>
+                        )}
                       </div>
                     </div>
 
-                    {/* Accepted Payment Methods */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#FFFBF5]/65">
-                      <div className="flex flex-wrap items-center gap-2">
-                        {['Visa', 'Mastercard', 'Amex', 'Apple Pay', 'Google Pay'].map((brand) => (
-                          <span
-                            key={brand}
-                            className="px-2.5 py-1 rounded-md bg-white/[0.08] border border-white/12 text-[#FFFBF5]/85 font-medium"
-                          >
-                            {brand}
+                    {/* Accepted Payment Methods (standard checkout only) */}
+                    {!appliedGift && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#FFFBF5]/65">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {['Visa', 'Mastercard', 'Amex', 'Apple Pay', 'Google Pay'].map((brand) => (
+                            <span
+                              key={brand}
+                              className="px-2.5 py-1 rounded-md bg-white/[0.08] border border-white/12 text-[#FFFBF5]/85 font-medium"
+                            >
+                              {brand}
+                            </span>
+                          ))}
+                        </div>
+                        {!liveApiEnabled && (
+                          <span className="text-[#FFB84D]/85">
+                            Local preview mode · Connects to live Stripe on deploy
                           </span>
-                        ))}
+                        )}
                       </div>
-                      {!liveApiEnabled && (
-                        <span className="text-[#FFB84D]/85">
-                          Local preview mode · Connects to live Stripe on deploy
-                        </span>
-                      )}
-                    </div>
+                    )}
 
                     {/* 24-Hour Cancellation & Reschedule Policy + Consent */}
                     <div className="rounded-xl bg-white/[0.06] border border-white/12 p-4 space-y-3 text-xs leading-relaxed text-[#FFFBF5]/80">
@@ -1000,7 +1424,9 @@ export function Connect() {
                       <ul className="space-y-1.5 text-[12px]">
                         <li>
                           <strong className="text-[#FFFBF5]">24+ hours before your session:</strong>{' '}
-                          Free rescheduling or a full $100 refund — simply email{' '}
+                          {appliedGift
+                            ? 'Free rescheduling anytime — simply email '
+                            : 'Free rescheduling or a full $100 refund — simply email '}
                           <span className="text-[#FFFBF5] underline decoration-white/30">
                             hello@wakerobinbeauty.com
                           </span>
@@ -1009,7 +1435,7 @@ export function Connect() {
                         <li>
                           <strong className="text-[#FFFBF5]">Within 24 hours:</strong> Because Chiara
                           reviews your 3 daylight photos and prepares your color demos ahead of our
-                          call, cancellations inside 24 hours are non-refundable (one-time
+                          call, cancellations inside 24 hours cannot be refunded (one-time
                           reschedules may still be accommodated when possible).
                         </li>
                       </ul>
@@ -1046,14 +1472,375 @@ export function Connect() {
                       whileTap={{ scale: 0.99 }}
                       className="w-full px-8 py-4.5 bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 disabled:opacity-60 text-white rounded-xl shadow-xl transition-all duration-300 text-sm sm:text-base tracking-wider uppercase font-semibold flex items-center justify-center gap-2.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FFB84D]"
                     >
-                      <Lock aria-hidden="true" className="w-4 h-4" />
+                      {appliedGift ? (
+                        <Gift aria-hidden="true" className="w-4 h-4" />
+                      ) : (
+                        <Lock aria-hidden="true" className="w-4 h-4" />
+                      )}
                       {submitting
+                        ? appliedGift
+                          ? 'Uploading Photos & Confirming Gift Session...'
+                          : liveApiEnabled
+                            ? 'Uploading Photos & Opening Stripe...'
+                            : 'Confirming Preview Booking...'
+                        : appliedGift
+                          ? 'Redeem Gift & Confirm Booking'
+                          : liveApiEnabled
+                            ? 'Continue to Stripe Payment — $100'
+                            : 'Pay $100 & Confirm Booking'}
+                    </motion.button>
+                  </div>
+                </form>
+              ) : activeTab === 'gift' ? (
+                <form onSubmit={handleGiftSubmit} className="space-y-6 max-w-3xl mx-auto">
+                  {/* Live Keepsake Gift Certificate Preview (Zero pricing shown!) */}
+                  <div className="rounded-3xl bg-[#FFFBF5] border-2 border-[#C9A96E]/55 p-3 shadow-md">
+                    <div className="rounded-2xl border border-[#8B1538]/20 bg-gradient-to-br from-[#FFFBF5] via-[#FFF8F2] to-[#FFFDF9] px-6 py-7 sm:px-10 sm:py-9 text-center space-y-4">
+                      <div className="flex justify-center">
+                        <WakerobinLogo className="h-9 sm:h-10 w-auto text-[#8B1538]" />
+                      </div>
+                      <div className="text-[11px] font-semibold uppercase tracking-[0.26em] text-[#B45309]">
+                        Gift Certificate
+                      </div>
+                      <div>
+                        <h3 className="text-3xl sm:text-4xl text-foreground display-text font-semibold">
+                          Personal Color Analysis
+                        </h3>
+                        <p className="text-xs sm:text-sm text-foreground/70 mt-1">
+                          Private 60-Minute Virtual Session · Personalized Digital Color Profile
+                        </p>
+                      </div>
+
+                      <div className="grid sm:grid-cols-2 gap-3 max-w-lg mx-auto pt-2">
+                        <div className="rounded-xl bg-white/85 border border-[#2E1A1F]/10 px-4 py-2.5">
+                          <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-foreground/50">
+                            Presented To
+                          </div>
+                          <div className="text-lg text-foreground display-text font-semibold mt-0.5 truncate">
+                            {giftForm.recipientName.trim() || 'Your Recipient'}
+                          </div>
+                        </div>
+                        <div className="rounded-xl bg-white/85 border border-[#2E1A1F]/10 px-4 py-2.5">
+                          <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-foreground/50">
+                            With Love From
+                          </div>
+                          <div className="text-lg text-foreground display-text font-semibold mt-0.5 truncate">
+                            {giftForm.buyerName.trim() || 'Your Name'}
+                          </div>
+                        </div>
+                      </div>
+
+                      {giftForm.personalMessage.trim() && (
+                        <p
+                          className="max-w-lg mx-auto text-base italic text-foreground/85 pt-1 leading-relaxed"
+                          style={{ fontFamily: 'Cormorant Garamond, serif' }}
+                        >
+                          &ldquo;{giftForm.personalMessage.trim()}&rdquo;
+                        </p>
+                      )}
+
+                      <div className="pt-2 border-t border-[#C9A96E]/30 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-foreground/60">
+                        <span>Never expires</span>
+                        <span aria-hidden="true">·</span>
+                        <span>Redeem anytime at wakerobinbeauty.com</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Step 1: Gift Details & Delivery Preference */}
+                  <div className="rounded-2xl bg-white/90 backdrop-blur-sm border-2 border-[#2E1A1F]/12 p-5 sm:p-6 space-y-5">
+                    <div className="pb-4 border-b border-foreground/10">
+                      <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#8B1538]">
+                        <Gift aria-hidden="true" className="w-3.5 h-3.5" />
+                        Step 1 · Gift Details &amp; Delivery
+                      </div>
+                      <p className="text-xs text-foreground/70 mt-0.5">
+                        Your recipient picks their own date, time, and daylight headshots whenever
+                        they&apos;re ready. They never see the price.
+                      </p>
+                    </div>
+
+                    <div className="grid sm:grid-cols-2 gap-4">
+                      <div>
+                        <label htmlFor="gift-buyer-name" className={fieldLabelClass}>
+                          Your Name
+                        </label>
+                        <input
+                          id="gift-buyer-name"
+                          type="text"
+                          name="buyerName"
+                          autoComplete="name"
+                          required
+                          value={giftForm.buyerName}
+                          onChange={handleGiftChange}
+                          className={inputBaseClass}
+                          placeholder="Your full name"
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor="gift-buyer-email" className={fieldLabelClass}>
+                          Your Email (Receipt &amp; Copy)
+                        </label>
+                        <input
+                          id="gift-buyer-email"
+                          type="email"
+                          name="buyerEmail"
+                          autoComplete="email"
+                          required
+                          value={giftForm.buyerEmail}
+                          onChange={handleGiftChange}
+                          className={inputBaseClass}
+                          placeholder="you@example.com"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label htmlFor="gift-recipient-name" className={fieldLabelClass}>
+                        Recipient&apos;s Name
+                      </label>
+                      <input
+                        id="gift-recipient-name"
+                        type="text"
+                        name="recipientName"
+                        required
+                        value={giftForm.recipientName}
+                        onChange={handleGiftChange}
+                        className={inputBaseClass}
+                        placeholder="Who is receiving this color analysis?"
+                      />
+                    </div>
+
+                    {/* Delivery Preference Cards */}
+                    <div className="space-y-2.5">
+                      <div className={fieldLabelClass}>How should we deliver this gift?</div>
+                      <div className="grid sm:grid-cols-2 gap-3">
+                        <button
+                          type="button"
+                          aria-pressed={giftForm.deliveryMethod === 'email_recipient'}
+                          onClick={() => {
+                            setGiftForm((prev) => ({ ...prev, deliveryMethod: 'email_recipient' }));
+                            setGiftError(null);
+                          }}
+                          className={`text-left rounded-2xl border-2 p-4 transition-all ${
+                            giftForm.deliveryMethod === 'email_recipient'
+                              ? 'border-[#8B1538] bg-[#FFF8F5]'
+                              : 'border-[#2E1A1F]/12 bg-white hover:border-[#8B1538]/45'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-foreground">
+                              <Mail aria-hidden="true" className="w-4 h-4 text-[#8B1538]" />
+                              Email Recipient Directly
+                            </span>
+                            <span
+                              className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                                giftForm.deliveryMethod === 'email_recipient'
+                                  ? 'border-[#8B1538] bg-[#8B1538]'
+                                  : 'border-foreground/30'
+                              }`}
+                            >
+                              {giftForm.deliveryMethod === 'email_recipient' && (
+                                <Check aria-hidden="true" className="w-2.5 h-2.5 text-white" />
+                              )}
+                            </span>
+                          </div>
+                          <p className="text-xs text-foreground/70 mt-1.5 leading-relaxed">
+                            We email them a luxury Wakerobin Beauty gift invitation with their
+                            1-click booking link (no price shown) plus a receipt to you.
+                          </p>
+                        </button>
+
+                        <button
+                          type="button"
+                          aria-pressed={giftForm.deliveryMethod === 'buyer_only'}
+                          onClick={() => {
+                            setGiftForm((prev) => ({ ...prev, deliveryMethod: 'buyer_only' }));
+                            setGiftError(null);
+                          }}
+                          className={`text-left rounded-2xl border-2 p-4 transition-all ${
+                            giftForm.deliveryMethod === 'buyer_only'
+                              ? 'border-[#8B1538] bg-[#FFF8F5]'
+                              : 'border-[#2E1A1F]/12 bg-white hover:border-[#8B1538]/45'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-foreground">
+                              <Printer aria-hidden="true" className="w-4 h-4 text-[#8B1538]" />
+                              Send to Me to Print / Share
+                            </span>
+                            <span
+                              className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                                giftForm.deliveryMethod === 'buyer_only'
+                                  ? 'border-[#8B1538] bg-[#8B1538]'
+                                  : 'border-foreground/30'
+                              }`}
+                            >
+                              {giftForm.deliveryMethod === 'buyer_only' && (
+                                <Check aria-hidden="true" className="w-2.5 h-2.5 text-white" />
+                              )}
+                            </span>
+                          </div>
+                          <p className="text-xs text-foreground/70 mt-1.5 leading-relaxed">
+                            Keep it a surprise — we email only you with the gift code, share link,
+                            and a printable PDF Gift Certificate card.
+                          </p>
+                        </button>
+                      </div>
+                    </div>
+
+                    {giftForm.deliveryMethod === 'email_recipient' && (
+                      <div>
+                        <label htmlFor="gift-recipient-email" className={fieldLabelClass}>
+                          Recipient&apos;s Email Address
+                        </label>
+                        <input
+                          id="gift-recipient-email"
+                          type="email"
+                          name="recipientEmail"
+                          required
+                          value={giftForm.recipientEmail}
+                          onChange={handleGiftChange}
+                          className={inputBaseClass}
+                          placeholder="recipient@example.com"
+                        />
+                      </div>
+                    )}
+
+                    <div>
+                      <div className="flex items-center justify-between">
+                        <label htmlFor="gift-personal-message" className={fieldLabelClass}>
+                          Personal Gift Note (Optional)
+                        </label>
+                        <span className="text-[11px] text-foreground/50 pr-1">
+                          {giftForm.personalMessage.length} / 600
+                        </span>
+                      </div>
+                      <textarea
+                        id="gift-personal-message"
+                        name="personalMessage"
+                        maxLength={600}
+                        value={giftForm.personalMessage}
+                        onChange={handleGiftChange}
+                        rows={3}
+                        className={`${inputBaseClass} resize-none`}
+                        placeholder="Happy Birthday! Thought you would love discovering your personal color palette with Chiara..."
+                      />
+                    </div>
+                  </div>
+
+                  {/* Step 2: Secure $100 Stripe Gift Checkout Summary */}
+                  <div className="rounded-2xl bg-gradient-to-br from-[#2E1A1F] to-[#1A0D12] text-[#FFFBF5] p-6 sm:p-7 shadow-xl space-y-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/12">
+                      <div>
+                        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#FFB84D]">
+                          <CreditCard aria-hidden="true" className="w-3.5 h-3.5" />
+                          Step 2 · Review &amp; Secure Gift Payment
+                        </div>
+                        <p className="text-xs text-[#FFFBF5]/75 mt-1">
+                          Instant gift certificate code &amp; printable keepsake PDF immediately
+                          after Stripe checkout.
+                        </p>
+                      </div>
+
+                      <div className="inline-flex items-center gap-1.5 text-[11px] text-[#2EC4B6] font-medium">
+                        <ShieldCheck aria-hidden="true" className="w-4 h-4" />
+                        256-Bit Encrypted · Stripe
+                      </div>
+                    </div>
+
+                    <div className="space-y-2.5 text-sm">
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="text-[#FFFBF5]/70">Gift Included</span>
+                        <span className="font-medium text-right">
+                          Personal Color Analysis (60 min virtual + Color Profile)
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="text-[#FFFBF5]/70">Presented To</span>
+                        <span
+                          className={`font-medium text-right ${
+                            giftForm.recipientName.trim() ? 'text-[#FFFBF5]' : 'text-[#FFB84D]'
+                          }`}
+                        >
+                          {giftForm.recipientName.trim() || 'Enter recipient name above'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="text-[#FFFBF5]/70">Delivery</span>
+                        <span className="font-medium text-right text-[#FFFBF5]/90">
+                          {giftForm.deliveryMethod === 'email_recipient'
+                            ? 'Branded email to recipient (no price shown) + receipt to you'
+                            : 'Sent to you only + printable PDF Gift Certificate'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="text-[#FFFBF5]/70">Expiration</span>
+                        <span className="font-medium text-right text-[#2EC4B6]">Never expires</span>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-4 pt-3 mt-2 border-t border-white/12">
+                        <span className="text-xs uppercase tracking-[0.18em] text-[#FFFBF5]/70">
+                          Total Due Today
+                        </span>
+                        <span className="text-3xl font-semibold display-text text-[#FFFBF5]">
+                          $100.00
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#FFFBF5]/65">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {['Visa', 'Mastercard', 'Amex', 'Apple Pay', 'Google Pay'].map((brand) => (
+                          <span
+                            key={brand}
+                            className="px-2.5 py-1 rounded-md bg-white/[0.08] border border-white/12 text-[#FFFBF5]/85 font-medium"
+                          >
+                            {brand}
+                          </span>
+                        ))}
+                      </div>
+                      {!liveApiEnabled && (
+                        <span className="text-[#FFB84D]/85">
+                          Local preview mode · Connects to live Stripe on deploy
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="rounded-xl bg-white/[0.06] border border-white/12 px-4 py-3 text-xs text-[#FFFBF5]/80 leading-relaxed">
+                      Pricing is never shown on your recipient&apos;s invitation or printable gift
+                      certificate. Unredeemed gift certificates can be refunded anytime by emailing{' '}
+                      <span className="text-[#FFFBF5] underline decoration-white/30">
+                        hello@wakerobinbeauty.com
+                      </span>
+                      .
+                    </p>
+
+                    {giftError && (
+                      <div
+                        role="alert"
+                        className="flex items-start gap-2 rounded-xl bg-[#C83E4D]/25 border border-[#FF8FB3]/40 px-4 py-3 text-xs text-[#FFFBF5]"
+                      >
+                        <AlertCircle aria-hidden="true" className="w-4 h-4 shrink-0 mt-0.5 text-[#FFB84D]" />
+                        <span>{giftError}</span>
+                      </div>
+                    )}
+
+                    <motion.button
+                      type="submit"
+                      disabled={giftSubmitting}
+                      whileHover={{ scale: 1.01 }}
+                      whileTap={{ scale: 0.99 }}
+                      className="w-full px-8 py-4.5 bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 disabled:opacity-60 text-white rounded-xl shadow-xl transition-all duration-300 text-sm sm:text-base tracking-wider uppercase font-semibold flex items-center justify-center gap-2.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FFB84D]"
+                    >
+                      <Lock aria-hidden="true" className="w-4 h-4" />
+                      {giftSubmitting
                         ? liveApiEnabled
-                          ? 'Uploading Photos & Opening Stripe...'
-                          : 'Confirming Preview Booking...'
+                          ? 'Opening Stripe Checkout...'
+                          : 'Creating Preview Gift Certificate...'
                         : liveApiEnabled
                           ? 'Continue to Stripe Payment — $100'
-                          : 'Pay $100 & Confirm Booking'}
+                          : 'Purchase $100 Gift Certificate'}
                     </motion.button>
                   </div>
                 </form>
@@ -1150,14 +1937,32 @@ export function Connect() {
                 <Sparkles aria-hidden="true" className="w-10 h-10 text-white" />
               </motion.div>
               <h3 className="text-4xl md:text-5xl mb-4 text-foreground" style={{ fontWeight: 600 }}>
-                {submittedType === 'booking' ? 'Color Analysis Booked!' : 'Message Received!'}
+                {submittedType === 'booking'
+                  ? confirmedBooking?.giftCode
+                    ? 'Gift Session Booked!'
+                    : 'Color Analysis Booked!'
+                  : submittedType === 'gift'
+                    ? 'Gift Certificate Ready!'
+                    : 'Message Received!'}
               </h3>
 
               {submittedType === 'booking' && confirmedBooking ? (
                 <div className="space-y-5">
                   <p className="text-base sm:text-lg text-foreground/80 max-w-lg mx-auto">
-                    Your <strong>$100 Personal Color Analysis</strong> is confirmed and your 3
-                    daylight headshots have been delivered to Chiara.
+                    {confirmedBooking.giftCode ? (
+                      <>
+                        Your <strong>Personal Color Analysis</strong>
+                        {confirmedBooking.giftedByName
+                          ? ` — gifted by ${confirmedBooking.giftedByName}`
+                          : ''}{' '}
+                        is confirmed and your 3 daylight headshots have been delivered to Chiara.
+                      </>
+                    ) : (
+                      <>
+                        Your <strong>$100 Personal Color Analysis</strong> is confirmed and your 3
+                        daylight headshots have been delivered to Chiara.
+                      </>
+                    )}
                   </p>
 
                   {confirmedBooking.date && confirmedBooking.time && (
@@ -1276,6 +2081,57 @@ export function Connect() {
                       className="text-xs font-semibold uppercase tracking-wider text-[#8B1538] hover:underline"
                     >
                       Book Another Session
+                    </button>
+                  </div>
+                </div>
+              ) : submittedType === 'gift' && previewGiftCreated ? (
+                <div className="space-y-5">
+                  <p className="text-base text-foreground/80 max-w-lg mx-auto">
+                    Preview gift certificate created for{' '}
+                    <strong>{previewGiftCreated.recipientName}</strong>. Share the unique code or
+                    1-click booking link below:
+                  </p>
+                  <div className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#FFFBF5] border border-[#C9A96E]/50 font-mono text-lg font-semibold tracking-wider text-[#8B1538]">
+                    {previewGiftCreated.code}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = `${window.location.origin}/?gift=${encodeURIComponent(previewGiftCreated.code)}#book`;
+                        void navigator.clipboard?.writeText(url).then(() => {
+                          setCopiedPreviewGiftLink(true);
+                          window.setTimeout(() => setCopiedPreviewGiftLink(false), 2200);
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#2E1A1F] text-[#FFFBF5] text-xs font-semibold uppercase tracking-wider"
+                    >
+                      {copiedPreviewGiftLink ? (
+                        <Check aria-hidden="true" className="w-3.5 h-3.5 text-[#2EC4B6]" />
+                      ) : (
+                        <Copy aria-hidden="true" className="w-3.5 h-3.5" />
+                      )}
+                      {copiedPreviewGiftLink ? 'Gift Link Copied' : 'Copy Gift Link'}
+                    </button>
+                    <a
+                      href={`/?gift_purchase=success&session_id=${encodeURIComponent(previewGiftCreated.id)}`}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-foreground/15 bg-white text-xs font-semibold uppercase tracking-wider text-foreground hover:border-[#8B1538]"
+                    >
+                      <Printer aria-hidden="true" className="w-3.5 h-3.5 text-[#8B1538]" />
+                      Printable Gift Card
+                    </a>
+                  </div>
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSubmittedType(null);
+                        setPreviewGiftCreated(null);
+                        setCopiedPreviewGiftLink(false);
+                      }}
+                      className="text-xs font-semibold uppercase tracking-wider text-[#8B1538] hover:underline"
+                    >
+                      Send Another Gift
                     </button>
                   </div>
                 </div>

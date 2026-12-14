@@ -42,6 +42,11 @@ const ClientColorProfilePage = lazy(() =>
     default: m.ClientColorProfilePage,
   })),
 );
+const GiftConfirmationPage = lazy(() =>
+  import('@/app/components/GiftConfirmationPage').then((m) => ({
+    default: m.GiftConfirmationPage,
+  })),
+);
 
 function updateMetaTag(selector: string, attr: 'content' | 'href', value: string) {
   const el = document.querySelector(selector);
@@ -83,6 +88,13 @@ export default function App() {
     }
     return null;
   });
+  const [confirmedGiftSessionId, setConfirmedGiftSessionId] = useState<string | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('gift_purchase') === 'success') {
+      return params.get('session_id')?.trim() || null;
+    }
+    return null;
+  });
   const [photoUploadToken, setPhotoUploadToken] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search);
     const direct = params.get('photo_upload')?.trim();
@@ -93,19 +105,24 @@ export default function App() {
     return null;
   });
 
-  // Scroll to initial #hash target (e.g. /#book or ?booking=cancelled#book) after React mounts
+  // Scroll to initial #hash target (e.g. /#book, /#gift, or ?gift=WRG-...#book) after React mounts
   useEffect(() => {
-    if (confirmedSessionId || photoUploadToken || route.page !== 'home') return;
+    if (confirmedSessionId || confirmedGiftSessionId || photoUploadToken || route.page !== 'home') {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
     const hash = window.location.hash.replace(/^#/, '');
-    if (!hash) return;
+    const targetId = hash === 'gift' ? 'book' : hash || (params.get('gift') ? 'book' : '');
+    if (!targetId) return;
     const timer = window.setTimeout(() => {
-      document.getElementById(hash)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [confirmedSessionId, photoUploadToken, route.page]);
+  }, [confirmedSessionId, confirmedGiftSessionId, photoUploadToken, route.page]);
 
   const handleDismissConfirmation = (targetPath = '/') => {
     setConfirmedSessionId(null);
+    setConfirmedGiftSessionId(null);
     setPhotoUploadToken(null);
     window.history.replaceState(null, '', targetPath);
     navigate(targetPath);
@@ -114,6 +131,9 @@ export default function App() {
   const handleNavigate = (to: string) => {
     if (confirmedSessionId) {
       setConfirmedSessionId(null);
+    }
+    if (confirmedGiftSessionId) {
+      setConfirmedGiftSessionId(null);
     }
     if (photoUploadToken) {
       setPhotoUploadToken(null);
@@ -124,6 +144,11 @@ export default function App() {
   useEffect(() => {
     if (confirmedSessionId) {
       document.title = 'Booking Confirmed — Wakerobin Beauty';
+      upsertJsonLd(null);
+      return;
+    }
+    if (confirmedGiftSessionId) {
+      document.title = 'Gift Certificate Confirmed — Wakerobin Beauty';
       upsertJsonLd(null);
       return;
     }
@@ -164,7 +189,7 @@ export default function App() {
     updateMetaTag('meta[name="twitter:image"]', 'content', seo.ogImage);
     updateMetaTag('link[rel="canonical"]', 'href', seo.canonicalUrl);
     upsertJsonLd(seo.jsonLd);
-  }, [confirmedSessionId, photoUploadToken, route]);
+  }, [confirmedSessionId, confirmedGiftSessionId, photoUploadToken, route]);
 
   const isStudio = route.page === 'studio';
   const isPrivatePortal = isStudio || route.page === 'profile';
@@ -173,7 +198,8 @@ export default function App() {
     route.page === 'sample-sheet' ||
     route.page === 'upload-photos' ||
     Boolean(photoUploadToken) ||
-    Boolean(confirmedSessionId);
+    Boolean(confirmedSessionId) ||
+    Boolean(confirmedGiftSessionId);
 
   return (
     <MotionConfig reducedMotion="user">
@@ -190,6 +216,13 @@ export default function App() {
               sessionId={confirmedSessionId}
               onDismiss={handleDismissConfirmation}
             />
+          ) : confirmedGiftSessionId ? (
+            <Suspense fallback={<RouteFallback />}>
+              <GiftConfirmationPage
+                sessionId={confirmedGiftSessionId}
+                onDismiss={handleDismissConfirmation}
+              />
+            </Suspense>
           ) : photoUploadToken || route.page === 'upload-photos' ? (
             <Suspense fallback={<RouteFallback />}>
               <PhotoUploadRequestPage

@@ -103,7 +103,60 @@ export interface BookingRecord {
   videoRoomName?: string;
   videoRoomUrl?: string;
   videoHostUrl?: string;
+  giftCode?: string;
+  giftedByName?: string;
   headshots: StoredHeadshotMeta[];
+}
+
+export type GiftDeliveryMethod = 'email_recipient' | 'buyer_only';
+export type GiftStatus = 'pending_payment' | 'active' | 'redeemed' | 'refunded' | 'cancelled';
+
+export interface GiftCertificateRecord {
+  id: string;
+  code: string;
+  createdAt: string;
+  updatedAt: string;
+  status: GiftStatus;
+  amountCents: number;
+  stripeAmountPaidCents?: number;
+  stripeSessionId?: string;
+  stripePaymentIntentId?: string;
+  isComplimentary?: boolean;
+  buyerName: string;
+  buyerEmail: string;
+  recipientName: string;
+  recipientEmail?: string;
+  deliveryMethod: GiftDeliveryMethod;
+  personalMessage?: string;
+  buyerEmailSent?: boolean;
+  recipientEmailSent?: boolean;
+  redeemedAt?: string;
+  redeemedBookingId?: string;
+  redeemedByName?: string;
+  redeemedByEmail?: string;
+  refundedAt?: string;
+  refundId?: string;
+}
+
+export interface ValidatedGiftInfo {
+  valid: true;
+  code: string;
+  buyerName: string;
+  recipientName: string;
+  recipientEmail?: string;
+  personalMessage?: string;
+}
+
+export interface VerifiedGiftPurchase {
+  status: GiftStatus | 'unknown';
+  code?: string;
+  buyerName?: string;
+  recipientName?: string;
+  recipientEmail?: string;
+  deliveryMethod?: GiftDeliveryMethod;
+  personalMessage?: string;
+  recipientEmailSent?: boolean;
+  redeemUrl?: string;
 }
 
 export const CANCELLATION_WINDOW_HOURS = 24;

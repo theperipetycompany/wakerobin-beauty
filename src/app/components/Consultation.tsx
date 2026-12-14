@@ -1,6 +1,6 @@
 import { motion, useScroll, useTransform } from 'motion/react';
 import { useRef } from 'react';
-import { ArrowRight, Clock, DollarSign, FileText, Sparkles } from 'lucide-react';
+import { ArrowRight, Clock, DollarSign, FileText, Gift, Sparkles } from 'lucide-react';
 import { SEASON_FAMILIES } from '@/data/colorTypes';
 
 const agendaItems = [
@@ -235,6 +235,18 @@ export function Consultation({ navigate }: ConsultationProps) {
               >
                 Book Your Color Analysis — $100
                 <ArrowRight aria-hidden="true" className="w-4 h-4" />
+              </a>
+
+              <a
+                href="/#gift"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate('/#gift');
+                }}
+                className="inline-flex items-center justify-center gap-2.5 px-7 py-4 rounded-xl border border-[#FFB84D]/55 bg-[#FFB84D]/10 hover:bg-[#FFB84D]/20 text-[#FFFBF5] text-sm font-semibold tracking-wider uppercase transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FFB84D]"
+              >
+                <Gift aria-hidden="true" className="w-4 h-4 text-[#FFB84D]" />
+                Gift a Session
               </a>
 
               <a

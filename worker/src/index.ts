@@ -112,7 +112,40 @@ interface BookingRecord {
   videoRoomUrl?: string;
   /** Host-only Daily.co join link with owner token — returned only to /api/admin/* and Chiara's SMS/email */
   videoHostUrl?: string;
+  /** Set when this session was booked by redeeming a Gift Certificate */
+  giftCode?: string;
+  giftedByName?: string;
   headshots: StoredHeadshotMeta[];
+}
+
+type GiftDeliveryMethod = 'email_recipient' | 'buyer_only';
+type GiftStatus = 'pending_payment' | 'active' | 'redeemed' | 'refunded' | 'cancelled';
+
+interface GiftCertificateRecord {
+  id: string;
+  code: string;
+  createdAt: string;
+  updatedAt: string;
+  status: GiftStatus;
+  amountCents: number;
+  stripeAmountPaidCents?: number;
+  stripeSessionId?: string;
+  stripePaymentIntentId?: string;
+  isComplimentary?: boolean;
+  buyerName: string;
+  buyerEmail: string;
+  recipientName: string;
+  recipientEmail?: string;
+  deliveryMethod: GiftDeliveryMethod;
+  personalMessage?: string;
+  buyerEmailSent?: boolean;
+  recipientEmailSent?: boolean;
+  redeemedAt?: string;
+  redeemedBookingId?: string;
+  redeemedByName?: string;
+  redeemedByEmail?: string;
+  refundedAt?: string;
+  refundId?: string;
 }
 
 interface WorkerSecrets {
@@ -137,8 +170,10 @@ const AVAILABILITY_KEY = 'studio:availability:v1';
 const BOOKINGS_INDEX_KEY = 'studio:bookings:index:v1';
 const MANUAL_CLIENTS_INDEX_KEY = 'studio:manual-clients:index:v1';
 const PUBLISHED_PROFILES_INDEX_KEY = 'studio:published-profiles:index:v1';
+const GIFTS_INDEX_KEY = 'studio:gifts:index:v1';
 const MAX_MANUAL_CLIENTS = 200;
 const MAX_PUBLISHED_PROFILES = 1000;
+const MAX_GIFTS = 1000;
 const MAX_MANUAL_PHOTOS = 3;
 const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
 const SLOT_HOLD_SECONDS = 20 * 60; // 20-minute Stripe checkout reservation hold
@@ -258,6 +293,58 @@ async function saveManualClientRecord(env: RuntimeEnv, record: ManualClientRecor
     MAX_MANUAL_CLIENTS,
   );
   await env.BOOKING_KV.put(MANUAL_CLIENTS_INDEX_KEY, JSON.stringify(nextIds));
+}
+
+const GIFT_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+function generateGiftCode(): string {
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  let raw = '';
+  for (let i = 0; i < 8; i++) {
+    raw += GIFT_CODE_ALPHABET[bytes[i] % GIFT_CODE_ALPHABET.length];
+  }
+  return `WRG-${raw.slice(0, 4)}-${raw.slice(4, 8)}`;
+}
+
+function normalizeGiftCode(input: string): string {
+  const cleaned = input.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (cleaned.length === 11 && cleaned.startsWith('WRG')) {
+    return `${cleaned.slice(0, 3)}-${cleaned.slice(3, 7)}-${cleaned.slice(7, 11)}`;
+  }
+  return input.trim().toUpperCase();
+}
+
+async function listGiftCertificates(env: RuntimeEnv): Promise<GiftCertificateRecord[]> {
+  const ids = (await env.BOOKING_KV.get<string[]>(GIFTS_INDEX_KEY, 'json')) ?? [];
+  const records = await Promise.all(
+    ids.map((id) => env.BOOKING_KV.get<GiftCertificateRecord>(`gift:${id}`, 'json')),
+  );
+  return records
+    .filter((g): g is GiftCertificateRecord => g !== null && g.status !== 'pending_payment')
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+async function saveGiftCertificateRecord(
+  env: RuntimeEnv,
+  gift: GiftCertificateRecord,
+): Promise<void> {
+  await env.BOOKING_KV.put(`gift:${gift.id}`, JSON.stringify(gift));
+  await env.BOOKING_KV.put(`gift-code:${normalizeGiftCode(gift.code)}`, gift.id);
+  const existingIds = (await env.BOOKING_KV.get<string[]>(GIFTS_INDEX_KEY, 'json')) ?? [];
+  const nextIds = [gift.id, ...existingIds.filter((id) => id !== gift.id)].slice(0, MAX_GIFTS);
+  await env.BOOKING_KV.put(GIFTS_INDEX_KEY, JSON.stringify(nextIds));
+}
+
+async function findGiftByCode(
+  env: RuntimeEnv,
+  rawCode: string,
+): Promise<GiftCertificateRecord | null> {
+  const code = normalizeGiftCode(rawCode);
+  if (!/^WRG-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code)) return null;
+  const giftId = await env.BOOKING_KV.get(`gift-code:${code}`);
+  if (!giftId) return null;
+  return await env.BOOKING_KV.get<GiftCertificateRecord>(`gift:${giftId}`, 'json');
 }
 
 interface IncomingManualPhotoSlot {
@@ -2071,8 +2158,15 @@ async function sendConfirmationEmails(env: RuntimeEnv, booking: BookingRecord): 
   const readableTime = `${formatTime12(booking.time)} ${getTimezoneShort(booking.timezone, startUtc)}`;
   const amountText = `$${(booking.amountCents / 100).toFixed(0)}`;
   const firstName = booking.clientName.split(/\s+/)[0] || booking.clientName;
+  const isGiftBooking = Boolean(booking.giftCode);
 
   const clientIcs = buildBookingIcs(booking, 'client');
+  const clientIntroHtml = isGiftBooking
+    ? `Hi ${escapeHtml(firstName)}, your gifted 1-hour Personal Color Analysis${booking.giftedByName ? ` from <strong>${escapeHtml(booking.giftedByName)}</strong>` : ''} with Chiara is confirmed, and your 3 daylight headshots have been received.`
+    : `Hi ${escapeHtml(firstName)}, thank you for booking your 1-hour Personal Color Analysis with Chiara. Your ${amountText} payment and 3 daylight headshots have been received.`;
+  const clientPolicyHtml = isGiftBooking
+    ? `<strong>24-Hour Policy:</strong> Free rescheduling anytime up to 24 hours before your session.<br/>Need to reschedule? Reply directly to this email or write to <a href="mailto:${escapeHtml(replyTo)}" style="color:#8B1538;">${escapeHtml(replyTo)}</a>.`
+    : `<strong>24-Hour Policy:</strong> Free rescheduling or full refund up to 24 hours before your session. Within 24 hours, appointments are non-refundable once pre-session analysis begins.<br/>Need to reschedule or cancel? Reply directly to this email or write to <a href="mailto:${escapeHtml(replyTo)}" style="color:#8B1538;">${escapeHtml(replyTo)}</a>.`;
   const clientHtml = `
 <!DOCTYPE html>
 <html lang="en">
@@ -2086,7 +2180,7 @@ async function sendConfirmationEmails(env: RuntimeEnv, booking: BookingRecord): 
         Your Color Analysis Is Confirmed
       </h1>
       <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#543B42;">
-        Hi ${escapeHtml(firstName)}, thank you for booking your 1-hour Personal Color Analysis with Chiara. Your ${amountText} payment and 3 daylight headshots have been received.
+        ${clientIntroHtml}
       </p>
 
       <div style="background:#FFFBF5;border:1px solid #EDE2D8;border-radius:14px;padding:20px 22px;margin-bottom:24px;">
@@ -2127,8 +2221,7 @@ async function sendConfirmationEmails(env: RuntimeEnv, booking: BookingRecord): 
     </div>
 
     <p style="text-align:center;font-size:12px;color:#8A7279;margin-top:20px;line-height:1.6;">
-      <strong>24-Hour Policy:</strong> Free rescheduling or full refund up to 24 hours before your session. Within 24 hours, appointments are non-refundable once pre-session analysis begins.<br/>
-      Need to reschedule or cancel? Reply directly to this email or write to <a href="mailto:${escapeHtml(replyTo)}" style="color:#8B1538;">${escapeHtml(replyTo)}</a>.
+      ${clientPolicyHtml}
     </p>
   </div>
 </body>
@@ -2137,8 +2230,12 @@ async function sendConfirmationEmails(env: RuntimeEnv, booking: BookingRecord): 
   const clientText = [
     `Hi ${firstName},`,
     '',
-    `Your 1-hour Personal Color Analysis with Chiara Hamilton (Wakerobin Beauty) is confirmed!`,
-    `Payment received: ${amountText} · 3 daylight headshots received.`,
+    isGiftBooking
+      ? `Your gifted 1-hour Personal Color Analysis${booking.giftedByName ? ` from ${booking.giftedByName}` : ''} with Chiara Hamilton (Wakerobin Beauty) is confirmed!`
+      : `Your 1-hour Personal Color Analysis with Chiara Hamilton (Wakerobin Beauty) is confirmed!`,
+    isGiftBooking
+      ? 'Gift certificate redeemed · 3 daylight headshots received.'
+      : `Payment received: ${amountText} · 3 daylight headshots received.`,
     '',
     `Date & Time: ${readableDate} at ${readableTime}`,
     booking.videoRoomUrl
@@ -2146,7 +2243,9 @@ async function sendConfirmationEmails(env: RuntimeEnv, booking: BookingRecord): 
       : 'Chiara will follow up with your video room link shortly.',
     '',
     'A calendar invite (wakerobin-color-analysis.ics) is attached to this email.',
-    '24-Hour Policy: Free rescheduling or full refund up to 24 hours before your appointment.',
+    isGiftBooking
+      ? '24-Hour Policy: Free rescheduling up to 24 hours before your appointment.'
+      : '24-Hour Policy: Free rescheduling or full refund up to 24 hours before your appointment.',
     `Questions or need to reschedule? Reply to ${replyTo}.`,
   ].join('\n');
 
@@ -2202,9 +2301,13 @@ async function sendConfirmationEmails(env: RuntimeEnv, booking: BookingRecord): 
         from: fromAddress,
         to: [env.CHIARA_EMAIL.trim()],
         reply_to: booking.clientEmail,
-        subject: `New Paid Booking (${amountText}): ${booking.clientName} — ${readableDate}`,
+        subject: isGiftBooking
+          ? `New Gift Booking (${booking.giftCode}): ${booking.clientName} — ${readableDate}`
+          : `New Paid Booking (${amountText}): ${booking.clientName} — ${readableDate}`,
         text: [
-          `New Personal Color Analysis booked & paid (${amountText})`,
+          isGiftBooking
+            ? `New Gifted Personal Color Analysis redeemed (Code: ${booking.giftCode}${booking.giftedByName ? ` · Gifted by ${booking.giftedByName}` : ''})`
+            : `New Personal Color Analysis booked & paid (${amountText})`,
           `Client: ${booking.clientName}`,
           `Email: ${booking.clientEmail}`,
           `Phone: ${booking.clientPhone}`,
@@ -3738,10 +3841,37 @@ async function handleStripeWebhook(
         id?: string;
         payment_intent?: string | null;
         amount_total?: number | null;
-        metadata?: { booking_id?: string };
+        metadata?: { booking_id?: string; gift_id?: string; kind?: string };
       };
     };
   };
+
+  // Handle Gift Certificate Checkout webhooks
+  const giftId = event.data?.object?.metadata?.gift_id;
+  if (giftId) {
+    const gift = await env.BOOKING_KV.get<GiftCertificateRecord>(`gift:${giftId}`, 'json');
+    if (!gift) return new Response('OK', { status: 200 });
+
+    if (event.type === 'checkout.session.completed' && gift.status === 'pending_payment') {
+      await finalizePaidGift(env, gift, ctx, {
+        paymentIntentId:
+          typeof event.data.object.payment_intent === 'string'
+            ? event.data.object.payment_intent
+            : undefined,
+        amountPaidCents:
+          typeof event.data.object.amount_total === 'number'
+            ? event.data.object.amount_total
+            : undefined,
+      });
+    } else if (event.type === 'checkout.session.expired' && gift.status === 'pending_payment') {
+      await env.BOOKING_KV.put(
+        `gift:${gift.id}`,
+        JSON.stringify({ ...gift, status: 'cancelled', updatedAt: new Date().toISOString() }),
+      );
+      console.log(JSON.stringify({ message: 'gift_checkout_expired', giftId }));
+    }
+    return new Response('OK', { status: 200 });
+  }
 
   const bookingId = event.data?.object?.metadata?.booking_id;
   if (!bookingId) return new Response('OK', { status: 200 });
@@ -3870,6 +4000,1055 @@ async function handleDownloadCalendarIcs(request: Request, env: RuntimeEnv): Pro
   });
 }
 
+// ============================================================================
+// GIFT A COLOR ANALYSIS SESSION (Stripe Checkout, Resend Emails & Redemption)
+// ============================================================================
+
+async function sendGiftEmails(
+  env: RuntimeEnv,
+  gift: GiftCertificateRecord,
+  opts: { sendBuyer?: boolean; sendRecipient?: boolean; sendHost?: boolean } = {},
+): Promise<{ buyerSent: boolean; recipientSent: boolean }> {
+  if (!env.RESEND_API_KEY) {
+    console.log(JSON.stringify({ message: 'resend_not_configured_skipping_gift_email', giftId: gift.id }));
+    return { buyerSent: false, recipientSent: false };
+  }
+
+  const fromAddress = env.EMAIL_FROM?.trim() || env.DEFAULT_EMAIL_FROM;
+  const replyTo = env.REPLY_TO_EMAIL || 'hello@wakerobinbeauty.com';
+  const redeemUrl = `${env.ALLOWED_ORIGIN}/?gift=${encodeURIComponent(gift.code)}#book`;
+  const printableCardUrl = gift.stripeSessionId
+    ? `${env.ALLOWED_ORIGIN}/?gift_purchase=success&session_id=${encodeURIComponent(gift.stripeSessionId)}`
+    : redeemUrl;
+  const recipientFirst = gift.recipientName.trim().split(/\s+/)[0] || gift.recipientName;
+  const buyerFirst = gift.buyerName.trim().split(/\s+/)[0] || gift.buyerName;
+  const paidCents = gift.isComplimentary ? 0 : (gift.stripeAmountPaidCents ?? gift.amountCents);
+  const amountText = gift.isComplimentary ? 'Complimentary' : `$${(paidCents / 100).toFixed(0)}`;
+
+  let recipientSent = Boolean(gift.recipientEmailSent);
+  let buyerSent = Boolean(gift.buyerEmailSent);
+
+  // 1. Recipient Gift Invitation Email (STRICTLY ZERO DOLLAR AMOUNT!)
+  const shouldSendRecipient =
+    (opts.sendRecipient ?? gift.deliveryMethod === 'email_recipient') &&
+    Boolean(gift.recipientEmail?.trim());
+
+  if (shouldSendRecipient && gift.recipientEmail) {
+    const personalNoteBlock = gift.personalMessage?.trim()
+      ? `<div style="background:#FFFBF5;border-left:3px solid #C83E4D;border-radius:8px;padding:16px 20px;margin:20px 0 24px;font-family:Georgia,'Times New Roman',serif;font-style:italic;font-size:17px;line-height:1.6;color:#2E1A1F;">
+          &ldquo;${escapeHtml(gift.personalMessage.trim())}&rdquo;
+          <div style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-style:normal;font-size:12px;font-weight:600;color:#8B1538;margin-top:8px;">
+            — ${escapeHtml(gift.buyerName)}
+          </div>
+        </div>`
+      : '';
+
+    const recipientHtml = `
+<!DOCTYPE html>
+<html lang="en">
+<body style="margin:0;padding:0;background-color:#FFFBF5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#2E1A1F;">
+  <div style="max-width:580px;margin:0 auto;padding:36px 20px;">
+    <div style="background:#FFFFFF;border:1px solid #EDE2D8;border-radius:20px;overflow:hidden;">
+      <div style="background:linear-gradient(135deg,#2E1A1F 0%,#170B10 100%);padding:34px 32px;text-align:center;color:#FFFBF5;">
+        <div style="font-size:11px;letter-spacing:0.24em;text-transform:uppercase;color:#FFB84D;font-weight:600;margin-bottom:10px;">
+          Wakerobin Beauty · Gift Certificate
+        </div>
+        <h1 style="margin:0 0 8px;font-family:Georgia,'Times New Roman',serif;font-size:32px;font-weight:500;color:#FFFBF5;">
+          A Gift For You, ${escapeHtml(recipientFirst)}
+        </h1>
+        <p style="margin:0;font-size:14px;color:rgba(255,251,245,0.82);">
+          ${escapeHtml(gift.buyerName)} gifted you a 1-Hour Virtual Personal Color Analysis with Chiara Hamilton
+        </p>
+      </div>
+
+      <div style="padding:32px;">
+        ${personalNoteBlock}
+
+        <p style="margin:0 0 20px;font-size:15px;line-height:1.65;color:#543B42;">
+          Whenever you&apos;re ready, choose an open time on Chiara&apos;s calendar and upload three natural-light photos. You&apos;ll enjoy a live 1-on-1 color theory &amp; color demo session plus your own custom <strong>Personal Color Profile</strong> and pocket phone swatch card.
+        </p>
+
+        <div style="background:#FFFBF5;border:1px dashed #C83E4D;border-radius:14px;padding:18px 20px;text-align:center;margin:22px 0;">
+          <div style="font-size:10px;letter-spacing:0.2em;text-transform:uppercase;color:#8B1538;font-weight:600;margin-bottom:6px;">
+            Your Personal Gift Code
+          </div>
+          <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:24px;font-weight:700;letter-spacing:0.14em;color:#2E1A1F;">
+            ${escapeHtml(gift.code)}
+          </div>
+          <div style="font-size:12px;color:#755A62;margin-top:6px;">
+            Pre-paid in full · Never expires
+          </div>
+        </div>
+
+        <div style="text-align:center;margin:26px 0 12px;">
+          <a href="${escapeHtml(redeemUrl)}" style="display:inline-block;background:#8B1538;color:#FFFFFF;text-decoration:none;font-size:13px;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;padding:15px 30px;border-radius:12px;">
+            Redeem &amp; Book Your Session
+          </a>
+          <p style="margin:12px 0 0;font-size:12px;color:#755A62;">
+            Clicking above applies your gift code automatically — nothing due at checkout.
+          </p>
+        </div>
+      </div>
+    </div>
+    <p style="text-align:center;font-size:12px;color:#8A7279;margin-top:18px;">
+      Questions? Reply directly to this email (${escapeHtml(replyTo)}).
+    </p>
+  </div>
+</body>
+</html>`.trim();
+
+    const recipientText = [
+      `Hi ${recipientFirst},`,
+      '',
+      `${gift.buyerName} has gifted you a 1-Hour Virtual Personal Color Analysis with Chiara Hamilton at Wakerobin Beauty!`,
+      gift.personalMessage?.trim() ? `\n"${gift.personalMessage.trim()}" — ${gift.buyerName}\n` : '',
+      `Your Gift Code: ${gift.code} (pre-paid in full, never expires)`,
+      `Redeem & choose your time: ${redeemUrl}`,
+      '',
+      `Questions? Reply to ${replyTo}.`,
+    ]
+      .filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''))
+      .join('\n');
+
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromAddress,
+        to: [gift.recipientEmail.trim()],
+        reply_to: replyTo,
+        subject: `${gift.buyerName} gifted you a Personal Color Analysis — Wakerobin Beauty`,
+        html: recipientHtml,
+        text: recipientText,
+      }),
+    });
+
+    if (res.ok) {
+      recipientSent = true;
+      console.log(JSON.stringify({ message: 'resend_gift_recipient_email_sent', giftId: gift.id }));
+    } else {
+      const errText = await res.text().catch(() => '');
+      console.error(
+        JSON.stringify({
+          message: 'resend_gift_recipient_email_failed',
+          giftId: gift.id,
+          status: res.status,
+          error: errText.slice(0, 240),
+        }),
+      );
+    }
+  }
+
+  // 2. Buyer Receipt & Printable Certificate Copy Email
+  const shouldSendBuyer = (opts.sendBuyer ?? true) && Boolean(gift.buyerEmail?.trim());
+  if (shouldSendBuyer) {
+    const deliveryNote =
+      gift.deliveryMethod === 'email_recipient' && gift.recipientEmail
+        ? `We have also emailed a Wakerobin Beauty gift invitation directly to <strong>${escapeHtml(gift.recipientName)}</strong> (${escapeHtml(gift.recipientEmail)}) with zero pricing displayed.`
+        : `You chose to present this gift yourself — we have <strong>not</strong> emailed ${escapeHtml(gift.recipientName)}. Share the link below or open your printable gift certificate card anytime.`;
+
+    const buyerHtml = `
+<!DOCTYPE html>
+<html lang="en">
+<body style="margin:0;padding:0;background-color:#FFFBF5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#2E1A1F;">
+  <div style="max-width:580px;margin:0 auto;padding:36px 20px;">
+    <div style="background:#FFFFFF;border:1px solid #EDE2D8;border-radius:20px;padding:36px 32px;">
+      <div style="font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#C83E4D;font-weight:600;margin-bottom:8px;">
+        Wakerobin Beauty · Gift Receipt
+      </div>
+      <h1 style="margin:0 0 12px;font-family:Georgia,'Times New Roman',serif;font-size:28px;font-weight:600;color:#2E1A1F;">
+        Your Gift Certificate Is Ready
+      </h1>
+      <p style="margin:0 0 18px;font-size:15px;line-height:1.6;color:#543B42;">
+        Hi ${escapeHtml(buyerFirst)}, thank you for gifting a 1-hour Personal Color Analysis (${escapeHtml(amountText)}) for <strong>${escapeHtml(gift.recipientName)}</strong>!
+      </p>
+      <p style="margin:0 0 22px;font-size:14px;line-height:1.6;color:#543B42;">
+        ${deliveryNote}
+      </p>
+
+      <div style="background:#FFFBF5;border:1px solid #EDE2D8;border-radius:14px;padding:20px 22px;margin-bottom:24px;">
+        <div style="font-size:11px;letter-spacing:0.16em;text-transform:uppercase;color:#8B1538;font-weight:600;margin-bottom:6px;">
+          Gift Certificate Summary
+        </div>
+        <div style="font-size:14px;color:#2E1A1F;line-height:1.7;">
+          <strong>For:</strong> ${escapeHtml(gift.recipientName)}<br/>
+          <strong>Gift Code:</strong> <span style="font-family:ui-monospace,Menlo,monospace;font-weight:700;letter-spacing:0.08em;">${escapeHtml(gift.code)}</span><br/>
+          <strong>Redemption Link:</strong> <a href="${escapeHtml(redeemUrl)}" style="color:#8B1538;">${escapeHtml(redeemUrl)}</a><br/>
+          <strong>Expiration:</strong> Never expires
+        </div>
+      </div>
+
+      <div style="text-align:center;margin:24px 0 8px;">
+        <a href="${escapeHtml(printableCardUrl)}" style="display:inline-block;background:#2E1A1F;color:#FFFBF5;text-decoration:none;font-size:12px;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;padding:14px 26px;border-radius:12px;">
+          View Printable Gift Certificate
+        </a>
+      </div>
+    </div>
+    <p style="text-align:center;font-size:12px;color:#8A7279;margin-top:18px;">
+      Questions? Reply to ${escapeHtml(replyTo)}.
+    </p>
+  </div>
+</body>
+</html>`.trim();
+
+    const buyerText = [
+      `Hi ${buyerFirst},`,
+      '',
+      `Thank you for gifting a 1-Hour Personal Color Analysis (${amountText}) for ${gift.recipientName}!`,
+      gift.deliveryMethod === 'email_recipient' && gift.recipientEmail
+        ? `A gift invitation email (with zero price shown) has also been sent to ${gift.recipientEmail}.`
+        : `We have not emailed ${gift.recipientName} — share the code or link below whenever you're ready.`,
+      '',
+      `Gift Code: ${gift.code}`,
+      `Redemption Link: ${redeemUrl}`,
+      `Printable Gift Certificate: ${printableCardUrl}`,
+      '',
+      `Questions? Reply to ${replyTo}.`,
+    ].join('\n');
+
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromAddress,
+        to: [gift.buyerEmail.trim()],
+        reply_to: replyTo,
+        subject: `Your Wakerobin Beauty Gift Certificate for ${gift.recipientName} (${gift.code})`,
+        html: buyerHtml,
+        text: buyerText,
+      }),
+    });
+
+    if (res.ok) {
+      buyerSent = true;
+      console.log(JSON.stringify({ message: 'resend_gift_buyer_email_sent', giftId: gift.id }));
+    } else {
+      const errText = await res.text().catch(() => '');
+      console.error(
+        JSON.stringify({
+          message: 'resend_gift_buyer_email_failed',
+          giftId: gift.id,
+          status: res.status,
+          error: errText.slice(0, 240),
+        }),
+      );
+    }
+  }
+
+  // 3. Chiara Studio Notification
+  if ((opts.sendHost ?? true) && env.CHIARA_EMAIL?.trim()) {
+    await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromAddress,
+        to: [env.CHIARA_EMAIL.trim()],
+        reply_to: gift.buyerEmail || replyTo,
+        subject: `New Gift Session (${amountText}): ${gift.buyerName} → ${gift.recipientName}`,
+        text: [
+          `New Wakerobin Beauty Gift Certificate (${amountText})`,
+          `Buyer: ${gift.buyerName} (${gift.buyerEmail})`,
+          `Recipient: ${gift.recipientName}${gift.recipientEmail ? ` (${gift.recipientEmail})` : ''}`,
+          `Delivery: ${gift.deliveryMethod === 'email_recipient' ? 'Emailed directly to recipient' : 'Buyer will print/forward'}`,
+          `Gift Code: ${gift.code}`,
+          gift.personalMessage ? `Message: "${gift.personalMessage}"` : '',
+          '',
+          `Manage gifts in Wakerobin Studio: ${env.ALLOWED_ORIGIN}/studio`,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      }),
+    }).catch(() => undefined);
+  }
+
+  return { buyerSent, recipientSent };
+}
+
+/** Idempotently activate a paid Gift Certificate and dispatch buyer + recipient + Chiara emails. */
+async function finalizePaidGift(
+  env: RuntimeEnv,
+  gift: GiftCertificateRecord,
+  ctx: ExecutionContext,
+  stripeDetails?: { paymentIntentId?: string; amountPaidCents?: number },
+): Promise<GiftCertificateRecord> {
+  if (gift.status !== 'pending_payment') return gift;
+
+  const guardKey = `finalizing-gift:${gift.id}`;
+  const alreadyFinalizing = await env.BOOKING_KV.get(guardKey);
+  if (alreadyFinalizing) {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    const fresh = await env.BOOKING_KV.get<GiftCertificateRecord>(`gift:${gift.id}`, 'json');
+    return fresh ?? gift;
+  }
+  await env.BOOKING_KV.put(guardKey, '1', { expirationTtl: 120 });
+
+  const nowIso = new Date().toISOString();
+  const updated: GiftCertificateRecord = {
+    ...gift,
+    status: 'active',
+    updatedAt: nowIso,
+    stripePaymentIntentId: stripeDetails?.paymentIntentId ?? gift.stripePaymentIntentId,
+    stripeAmountPaidCents:
+      stripeDetails?.amountPaidCents !== undefined
+        ? stripeDetails.amountPaidCents
+        : gift.stripeAmountPaidCents,
+  };
+  await saveGiftCertificateRecord(env, updated);
+
+  ctx.waitUntil(
+    sendGiftEmails(env, updated).then(async ({ buyerSent, recipientSent }) => {
+      if (buyerSent !== updated.buyerEmailSent || recipientSent !== updated.recipientEmailSent) {
+        await saveGiftCertificateRecord(env, {
+          ...updated,
+          buyerEmailSent: buyerSent || updated.buyerEmailSent,
+          recipientEmailSent: recipientSent || updated.recipientEmailSent,
+        });
+      }
+    }),
+  );
+
+  console.log(
+    JSON.stringify({
+      message: 'gift_certificate_activated',
+      giftId: gift.id,
+      code: gift.code,
+      deliveryMethod: gift.deliveryMethod,
+    }),
+  );
+
+  return updated;
+}
+
+async function handleCreateGiftCheckout(request: Request, env: RuntimeEnv): Promise<Response> {
+  if (!env.STRIPE_SECRET_KEY) {
+    return jsonResponse(
+      { error: 'Stripe checkout is not yet configured on this server.' },
+      request,
+      env,
+      503,
+    );
+  }
+
+  let body: {
+    buyerName?: string;
+    buyerEmail?: string;
+    recipientName?: string;
+    recipientEmail?: string;
+    deliveryMethod?: GiftDeliveryMethod;
+    personalMessage?: string;
+    returnOrigin?: string;
+  };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return jsonResponse({ error: 'Invalid request body.' }, request, env, 400);
+  }
+
+  const buyerName = String(body.buyerName ?? '').trim().slice(0, 120);
+  const buyerEmail = String(body.buyerEmail ?? '').trim().slice(0, 180);
+  const recipientName = String(body.recipientName ?? '').trim().slice(0, 120);
+  const recipientEmail = String(body.recipientEmail ?? '').trim().slice(0, 180);
+  const deliveryMethod: GiftDeliveryMethod =
+    body.deliveryMethod === 'buyer_only' ? 'buyer_only' : 'email_recipient';
+  const personalMessage = String(body.personalMessage ?? '').trim().slice(0, 600);
+
+  const returnOriginRaw = String(body.returnOrigin ?? env.ALLOWED_ORIGIN).trim();
+  const returnOrigin =
+    returnOriginRaw === env.ALLOWED_ORIGIN || returnOriginRaw.startsWith('http://localhost:')
+      ? returnOriginRaw
+      : env.ALLOWED_ORIGIN;
+
+  const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!buyerName || !emailRe.test(buyerEmail)) {
+    return jsonResponse(
+      { error: 'Please enter your name and a valid email address for your receipt.' },
+      request,
+      env,
+      400,
+    );
+  }
+  if (!recipientName) {
+    return jsonResponse({ error: 'Please enter the gift recipient’s name.' }, request, env, 400);
+  }
+  if (deliveryMethod === 'email_recipient' && !emailRe.test(recipientEmail)) {
+    return jsonResponse(
+      { error: 'Please enter a valid recipient email address (or switch to print/forward yourself).' },
+      request,
+      env,
+      400,
+    );
+  }
+  if (recipientEmail && !emailRe.test(recipientEmail)) {
+    return jsonResponse({ error: 'Please enter a valid recipient email address.' }, request, env, 400);
+  }
+
+  const giftId = crypto.randomUUID();
+  const code = generateGiftCode();
+  const amountCents = Number(env.CONSULTATION_PRICE_CENTS) || 10000;
+
+  const stripeParams = new URLSearchParams({
+    mode: 'payment',
+    allow_promotion_codes: 'true',
+    customer_email: buyerEmail,
+    success_url: `${returnOrigin}/?gift_purchase=success&session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${returnOrigin}/?gift_purchase=cancelled#gift`,
+    'line_items[0][quantity]': '1',
+    'line_items[0][price_data][currency]': 'usd',
+    'line_items[0][price_data][unit_amount]': String(amountCents),
+    'line_items[0][price_data][product_data][name]': 'Gift: Personal Color Analysis — Wakerobin Beauty',
+    'line_items[0][price_data][product_data][description]': `Gift Certificate for ${recipientName} · 1-Hour Virtual Session + Personal Color Profile (Never Expires)`,
+    'metadata[kind]': 'gift',
+    'metadata[gift_id]': giftId,
+    'metadata[gift_code]': code,
+    'metadata[buyer_name]': buyerName,
+    'metadata[recipient_name]': recipientName,
+    expires_at: String(Math.floor(Date.now() / 1000) + 30 * 60),
+  });
+
+  const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: stripeParams.toString(),
+  });
+
+  if (!stripeRes.ok) {
+    const errBody = await stripeRes.text().catch(() => '');
+    console.error(
+      JSON.stringify({
+        message: 'stripe_gift_checkout_failed',
+        status: stripeRes.status,
+        error: errBody.slice(0, 400),
+      }),
+    );
+    return jsonResponse(
+      { error: 'Unable to start Stripe checkout right now. Please try again shortly.' },
+      request,
+      env,
+      502,
+    );
+  }
+
+  const session = (await stripeRes.json()) as { id: string; url: string };
+  const nowIso = new Date().toISOString();
+  const gift: GiftCertificateRecord = {
+    id: giftId,
+    code,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    status: 'pending_payment',
+    amountCents,
+    stripeSessionId: session.id,
+    buyerName,
+    buyerEmail,
+    recipientName,
+    recipientEmail: recipientEmail || undefined,
+    deliveryMethod,
+    personalMessage: personalMessage || undefined,
+    buyerEmailSent: false,
+    recipientEmailSent: false,
+  };
+
+  await saveGiftCertificateRecord(env, gift);
+  await env.BOOKING_KV.put(`gift-stripe-session:${session.id}`, giftId, {
+    expirationTtl: 86400 * 7,
+  });
+
+  console.log(
+    JSON.stringify({
+      message: 'gift_checkout_session_created',
+      giftId,
+      code,
+      deliveryMethod,
+    }),
+  );
+
+  return jsonResponse({ checkoutUrl: session.url, giftId }, request, env, 201);
+}
+
+async function handleVerifyGiftCheckout(
+  request: Request,
+  env: RuntimeEnv,
+  ctx: ExecutionContext,
+): Promise<Response> {
+  const url = new URL(request.url);
+  const sessionId = url.searchParams.get('session_id')?.trim();
+  if (!sessionId) {
+    return jsonResponse({ error: 'Missing session_id' }, request, env, 400);
+  }
+
+  const giftId = await env.BOOKING_KV.get(`gift-stripe-session:${sessionId}`);
+  if (!giftId) {
+    return jsonResponse({ status: 'unknown' }, request, env, 404);
+  }
+
+  let gift = await env.BOOKING_KV.get<GiftCertificateRecord>(`gift:${giftId}`, 'json');
+  if (!gift) {
+    return jsonResponse({ status: 'unknown' }, request, env, 404);
+  }
+
+  if (gift.status === 'pending_payment' && env.STRIPE_SECRET_KEY) {
+    const stripeRes = await fetch(
+      `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`,
+      {
+        headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}` },
+      },
+    );
+    if (stripeRes.ok) {
+      const session = (await stripeRes.json()) as {
+        payment_status?: string;
+        payment_intent?: string | null;
+        amount_total?: number | null;
+      };
+      if (
+        session.payment_status === 'paid' ||
+        session.payment_status === 'no_payment_required'
+      ) {
+        gift = await finalizePaidGift(env, gift, ctx, {
+          paymentIntentId:
+            typeof session.payment_intent === 'string' ? session.payment_intent : undefined,
+          amountPaidCents:
+            typeof session.amount_total === 'number' ? session.amount_total : undefined,
+        });
+      }
+    }
+  }
+
+  return jsonResponse(
+    {
+      status: gift.status,
+      code: gift.status === 'active' || gift.status === 'redeemed' ? gift.code : undefined,
+      buyerName: gift.buyerName,
+      recipientName: gift.recipientName,
+      recipientEmail: gift.recipientEmail,
+      deliveryMethod: gift.deliveryMethod,
+      personalMessage: gift.personalMessage,
+      recipientEmailSent: Boolean(gift.recipientEmailSent),
+      redeemUrl:
+        gift.status === 'active' || gift.status === 'redeemed'
+          ? `${env.ALLOWED_ORIGIN}/?gift=${encodeURIComponent(gift.code)}#book`
+          : undefined,
+    },
+    request,
+    env,
+  );
+}
+
+async function handleValidateGiftCode(request: Request, env: RuntimeEnv): Promise<Response> {
+  const url = new URL(request.url);
+  const rawCode = url.searchParams.get('code')?.trim() ?? '';
+  if (!rawCode) {
+    return jsonResponse({ valid: false, error: 'Please enter a gift code.' }, request, env, 400);
+  }
+
+  const gift = await findGiftByCode(env, rawCode);
+  if (!gift || gift.status === 'pending_payment' || gift.status === 'cancelled' || gift.status === 'refunded') {
+    return jsonResponse(
+      {
+        valid: false,
+        error:
+          'We could not find an active gift certificate with that code. Double-check the characters or email hello@wakerobinbeauty.com.',
+      },
+      request,
+      env,
+      404,
+    );
+  }
+
+  if (gift.status === 'redeemed') {
+    return jsonResponse(
+      {
+        valid: false,
+        status: 'redeemed',
+        error:
+          'This gift certificate has already been redeemed. Need to reschedule your session? Email hello@wakerobinbeauty.com.',
+      },
+      request,
+      env,
+      409,
+    );
+  }
+
+  return jsonResponse(
+    {
+      valid: true,
+      code: gift.code,
+      buyerName: gift.buyerName,
+      recipientName: gift.recipientName,
+      recipientEmail: gift.recipientEmail,
+      personalMessage: gift.personalMessage,
+    },
+    request,
+    env,
+  );
+}
+
+async function handleRedeemGiftBooking(
+  request: Request,
+  env: RuntimeEnv,
+  ctx: ExecutionContext,
+): Promise<Response> {
+  const formData = await request.formData();
+  const rawGiftCode = String(formData.get('giftCode') ?? '').trim();
+  const name = String(formData.get('name') ?? '').trim();
+  const email = String(formData.get('email') ?? '').trim();
+  const phone = String(formData.get('phone') ?? '').trim();
+  const date = String(formData.get('date') ?? '').trim();
+  const time = String(formData.get('time') ?? '').trim();
+  const timezone = String(formData.get('timezone') ?? env.STUDIO_TIMEZONE).trim();
+  const naturalHairStatus = String(formData.get('naturalHairStatus') ?? '').trim();
+  const naturalHairDetail = String(formData.get('naturalHairDetail') ?? '').trim();
+  const notes = String(formData.get('notes') ?? '').trim();
+
+  if (!rawGiftCode) {
+    return jsonResponse({ error: 'Missing gift certificate code.' }, request, env, 400);
+  }
+  if (!name || !email || !phone || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) {
+    return jsonResponse(
+      { error: 'Please complete your name, email, phone, date, and time slot.' },
+      request,
+      env,
+      400,
+    );
+  }
+
+  const gift = await findGiftByCode(env, rawGiftCode);
+  if (!gift || gift.status !== 'active') {
+    const msg =
+      gift?.status === 'redeemed'
+        ? 'This gift certificate has already been redeemed.'
+        : 'This gift certificate code is invalid or no longer active.';
+    return jsonResponse({ error: msg }, request, env, gift?.status === 'redeemed' ? 409 : 404);
+  }
+
+  // Concurrency guard to prevent double redemption
+  const redeemGuardKey = `redeeming-gift:${gift.code}`;
+  if (await env.BOOKING_KV.get(redeemGuardKey)) {
+    return jsonResponse(
+      { error: 'This gift certificate is currently being redeemed. Please wait a moment.' },
+      request,
+      env,
+      409,
+    );
+  }
+  await env.BOOKING_KV.put(redeemGuardKey, '1', { expirationTtl: 120 });
+
+  const uploadedHeadshots: StoredHeadshotMeta[] = [];
+  const lockKey = slotLockKey(date, time);
+  let slotLocked = false;
+
+  try {
+    const existingLock = await env.BOOKING_KV.get(lockKey);
+    if (existingLock) {
+      await env.BOOKING_KV.delete(redeemGuardKey);
+      return jsonResponse(
+        { error: 'That time slot was just reserved. Please pick another open time on the calendar.' },
+        request,
+        env,
+        409,
+      );
+    }
+
+    const files: File[] = [];
+    for (const field of ['headshot_1', 'headshot_2', 'headshot_3']) {
+      const entry = formData.get(field);
+      if (!(entry instanceof File) || entry.size === 0) {
+        await env.BOOKING_KV.delete(redeemGuardKey);
+        return jsonResponse(
+          { error: 'All 3 headshot photos are required to complete your booking.' },
+          request,
+          env,
+          400,
+        );
+      }
+      if (entry.size > MAX_PHOTO_BYTES) {
+        await env.BOOKING_KV.delete(redeemGuardKey);
+        return jsonResponse(
+          { error: `"${entry.name}" exceeds the 15 MB per-photo limit.` },
+          request,
+          env,
+          400,
+        );
+      }
+      files.push(entry);
+    }
+
+    const bookingId = crypto.randomUUID();
+    await env.BOOKING_KV.put(lockKey, bookingId);
+    slotLocked = true;
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const safeExt = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const key = `bookings/${bookingId}/headshot-${i + 1}-${crypto.randomUUID()}.${safeExt || 'jpg'}`;
+      const contentType = file.type || 'image/jpeg';
+
+      await env.HEADSHOTS_BUCKET.put(key, file.stream(), {
+        httpMetadata: { contentType },
+        customMetadata: {
+          bookingId,
+          slotIndex: String(i + 1),
+          originalFilename: file.name,
+        },
+      });
+
+      uploadedHeadshots.push({
+        key,
+        filename: file.name,
+        contentType,
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const updatedGift: GiftCertificateRecord = {
+      ...gift,
+      status: 'redeemed',
+      updatedAt: nowIso,
+      redeemedAt: nowIso,
+      redeemedBookingId: bookingId,
+      redeemedByName: name,
+      redeemedByEmail: email,
+    };
+    await saveGiftCertificateRecord(env, updatedGift);
+
+    const draftBooking: BookingRecord = {
+      id: bookingId,
+      createdAt: nowIso,
+      date,
+      time,
+      timezone,
+      clientName: name,
+      clientEmail: email,
+      clientPhone: phone,
+      naturalHairStatus: naturalHairStatus || undefined,
+      naturalHairDetail: naturalHairDetail || undefined,
+      notes,
+      amountCents: 0,
+      status: 'pending_payment',
+      giftCode: gift.code,
+      giftedByName: gift.buyerName,
+      smsSent: false,
+      emailSent: false,
+      headshots: uploadedHeadshots,
+    };
+
+    const finalized = await finalizePaidBooking(env, draftBooking, ctx, { amountPaidCents: 0 });
+    await env.BOOKING_KV.delete(redeemGuardKey);
+
+    console.log(
+      JSON.stringify({
+        message: 'gift_redeemed_for_booking',
+        giftId: gift.id,
+        code: gift.code,
+        bookingId: finalized.id,
+      }),
+    );
+
+    return jsonResponse(
+      {
+        ok: true,
+        booking: {
+          id: finalized.id,
+          date: finalized.date,
+          time: finalized.time,
+          timezone: finalized.timezone,
+          clientName: finalized.clientName,
+          videoRoomUrl: finalized.videoRoomUrl,
+          giftCode: finalized.giftCode,
+          giftedByName: finalized.giftedByName,
+        },
+      },
+      request,
+      env,
+      201,
+    );
+  } catch (err) {
+    await env.BOOKING_KV.delete(redeemGuardKey).catch(() => undefined);
+    if (slotLocked) {
+      await env.BOOKING_KV.delete(lockKey).catch(() => undefined);
+    }
+    await Promise.all(
+      uploadedHeadshots.map((h) => env.HEADSHOTS_BUCKET.delete(h.key).catch(() => undefined)),
+    );
+    throw err;
+  }
+}
+
+async function handleAdminCreateComplimentaryGift(
+  request: Request,
+  env: RuntimeEnv,
+): Promise<Response> {
+  let body: {
+    buyerName?: string;
+    buyerEmail?: string;
+    recipientName?: string;
+    recipientEmail?: string;
+    deliveryMethod?: GiftDeliveryMethod;
+    personalMessage?: string;
+  };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return jsonResponse({ error: 'Invalid JSON request body.' }, request, env, 400);
+  }
+
+  const buyerName = String(body.buyerName ?? 'Chiara Hamilton (Wakerobin Beauty)').trim().slice(0, 120);
+  const buyerEmail = String(body.buyerEmail ?? '').trim().slice(0, 180);
+  const recipientName = String(body.recipientName ?? '').trim().slice(0, 120);
+  const recipientEmail = String(body.recipientEmail ?? '').trim().slice(0, 180);
+  const deliveryMethod: GiftDeliveryMethod =
+    body.deliveryMethod === 'email_recipient' && recipientEmail ? 'email_recipient' : 'buyer_only';
+  const personalMessage = String(body.personalMessage ?? '').trim().slice(0, 600);
+
+  if (!recipientName) {
+    return jsonResponse({ error: 'Please enter the recipient’s name.' }, request, env, 400);
+  }
+  const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (recipientEmail && !emailRe.test(recipientEmail)) {
+    return jsonResponse({ error: 'Please enter a valid recipient email address.' }, request, env, 400);
+  }
+
+  const nowIso = new Date().toISOString();
+  const gift: GiftCertificateRecord = {
+    id: crypto.randomUUID(),
+    code: generateGiftCode(),
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    status: 'active',
+    amountCents: 0,
+    stripeAmountPaidCents: 0,
+    isComplimentary: true,
+    buyerName,
+    buyerEmail,
+    recipientName,
+    recipientEmail: recipientEmail || undefined,
+    deliveryMethod,
+    personalMessage: personalMessage || undefined,
+    buyerEmailSent: false,
+    recipientEmailSent: false,
+  };
+
+  if (deliveryMethod === 'email_recipient' && recipientEmail) {
+    const { recipientSent } = await sendGiftEmails(env, gift, {
+      sendBuyer: false,
+      sendRecipient: true,
+      sendHost: false,
+    });
+    gift.recipientEmailSent = recipientSent;
+  }
+
+  await saveGiftCertificateRecord(env, gift);
+  console.log(
+    JSON.stringify({
+      message: 'complimentary_gift_created',
+      giftId: gift.id,
+      code: gift.code,
+      recipientEmailSent: gift.recipientEmailSent,
+    }),
+  );
+
+  return jsonResponse({ ok: true, gift }, request, env, 201);
+}
+
+async function handleAdminResendGiftEmail(
+  request: Request,
+  env: RuntimeEnv,
+  giftId: string,
+): Promise<Response> {
+  const gift = await env.BOOKING_KV.get<GiftCertificateRecord>(`gift:${giftId}`, 'json');
+  if (!gift) {
+    return jsonResponse({ error: 'Gift certificate not found.' }, request, env, 404);
+  }
+  if (gift.status !== 'active') {
+    return jsonResponse({ error: 'Only active gift certificates can be emailed.' }, request, env, 400);
+  }
+
+  let target: 'recipient' | 'buyer' = gift.recipientEmail ? 'recipient' : 'buyer';
+  if (request.headers.get('Content-Type')?.includes('application/json')) {
+    try {
+      const body = (await request.json()) as { target?: 'recipient' | 'buyer' };
+      if (body.target === 'buyer' || body.target === 'recipient') target = body.target;
+    } catch {
+      // Optional body
+    }
+  }
+
+  if (target === 'recipient' && !gift.recipientEmail) {
+    return jsonResponse({ error: 'No recipient email address is saved on this gift.' }, request, env, 400);
+  }
+  if (target === 'buyer' && !gift.buyerEmail) {
+    return jsonResponse({ error: 'No buyer email address is saved on this gift.' }, request, env, 400);
+  }
+
+  const { buyerSent, recipientSent } = await sendGiftEmails(env, gift, {
+    sendBuyer: target === 'buyer',
+    sendRecipient: target === 'recipient',
+    sendHost: false,
+  });
+
+  const updated: GiftCertificateRecord = {
+    ...gift,
+    updatedAt: new Date().toISOString(),
+    buyerEmailSent: buyerSent || gift.buyerEmailSent,
+    recipientEmailSent: recipientSent || gift.recipientEmailSent,
+  };
+  await saveGiftCertificateRecord(env, updated);
+
+  return jsonResponse(
+    { ok: true, gift: updated, sent: target === 'recipient' ? recipientSent : buyerSent },
+    request,
+    env,
+  );
+}
+
+async function handleAdminRefundGift(
+  request: Request,
+  env: RuntimeEnv,
+  giftId: string,
+): Promise<Response> {
+  const gift = await env.BOOKING_KV.get<GiftCertificateRecord>(`gift:${giftId}`, 'json');
+  if (!gift) {
+    return jsonResponse({ error: 'Gift certificate not found.' }, request, env, 404);
+  }
+  if (gift.status === 'redeemed') {
+    return jsonResponse(
+      { error: 'This gift has already been redeemed for a booked session.' },
+      request,
+      env,
+      400,
+    );
+  }
+  if (gift.status === 'refunded' || gift.status === 'cancelled') {
+    return jsonResponse({ ok: true, gift, refunded: false }, request, env);
+  }
+
+  let wantsStripeRefund = !gift.isComplimentary && Boolean(gift.stripePaymentIntentId || gift.stripeSessionId);
+  if (request.headers.get('Content-Type')?.includes('application/json')) {
+    try {
+      const body = (await request.json()) as { refundStripe?: boolean };
+      if (typeof body.refundStripe === 'boolean') wantsStripeRefund = body.refundStripe;
+    } catch {
+      // Optional body
+    }
+  }
+
+  let refundId: string | undefined;
+  let refunded = false;
+
+  if (wantsStripeRefund && env.STRIPE_SECRET_KEY) {
+    let paymentIntentId = gift.stripePaymentIntentId;
+    let amountPaidCents = gift.stripeAmountPaidCents;
+
+    if ((!paymentIntentId || amountPaidCents === undefined) && gift.stripeSessionId) {
+      const sessionRes = await fetch(
+        `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(gift.stripeSessionId)}`,
+        { headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}` } },
+      );
+      if (sessionRes.ok) {
+        const session = (await sessionRes.json()) as {
+          payment_intent?: string | { id?: string } | null;
+          amount_total?: number | null;
+        };
+        paymentIntentId =
+          typeof session.payment_intent === 'string'
+            ? session.payment_intent
+            : session.payment_intent?.id;
+        if (typeof session.amount_total === 'number') amountPaidCents = session.amount_total;
+      }
+    }
+
+    if (paymentIntentId && amountPaidCents !== 0) {
+      const params = new URLSearchParams({
+        payment_intent: paymentIntentId,
+        reason: 'requested_by_customer',
+        'metadata[gift_id]': gift.id,
+        'metadata[gift_code]': gift.code,
+      });
+      const refundRes = await fetch('https://api.stripe.com/v1/refunds', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Idempotency-Key': `wakerobin-gift-refund-${gift.id}`,
+        },
+        body: params.toString(),
+      });
+      const rawText = await refundRes.text().catch(() => '');
+      let parsed: { id?: string; error?: { code?: string; message?: string } } = {};
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        // Non-JSON
+      }
+      if (!refundRes.ok && parsed.error?.code !== 'charge_already_refunded') {
+        return jsonResponse(
+          { error: parsed.error?.message || `Stripe refund failed (HTTP ${refundRes.status}).` },
+          request,
+          env,
+          502,
+        );
+      }
+      refundId = parsed.id;
+      refunded = true;
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const updated: GiftCertificateRecord = {
+    ...gift,
+    status: refunded ? 'refunded' : 'cancelled',
+    updatedAt: nowIso,
+    refundedAt: refunded ? nowIso : undefined,
+    refundId,
+  };
+  await saveGiftCertificateRecord(env, updated);
+
+  console.log(
+    JSON.stringify({
+      message: refunded ? 'gift_refunded_and_voided' : 'gift_voided',
+      giftId: gift.id,
+      code: gift.code,
+      refundId,
+    }),
+  );
+
+  return jsonResponse({ ok: true, gift: updated, refunded, refundId }, request, env);
+}
+
+async function handleAdminDeleteGift(
+  request: Request,
+  env: RuntimeEnv,
+  giftId: string,
+): Promise<Response> {
+  const gift = await env.BOOKING_KV.get<GiftCertificateRecord>(`gift:${giftId}`, 'json');
+  if (!gift) {
+    return jsonResponse({ error: 'Gift certificate not found.' }, request, env, 404);
+  }
+  await env.BOOKING_KV.delete(`gift:${giftId}`);
+  await env.BOOKING_KV.delete(`gift-code:${normalizeGiftCode(gift.code)}`);
+  if (gift.stripeSessionId) {
+    await env.BOOKING_KV.delete(`gift-stripe-session:${gift.stripeSessionId}`);
+  }
+  const existingIds = (await env.BOOKING_KV.get<string[]>(GIFTS_INDEX_KEY, 'json')) ?? [];
+  await env.BOOKING_KV.put(
+    GIFTS_INDEX_KEY,
+    JSON.stringify(existingIds.filter((id) => id !== giftId)),
+  );
+  console.log(JSON.stringify({ message: 'gift_deleted', giftId, code: gift.code }));
+  return jsonResponse({ ok: true, id: giftId }, request, env);
+}
+
 export default {
   async fetch(request: Request, env: RuntimeEnv, ctx: ExecutionContext): Promise<Response> {
     if (request.method === 'OPTIONS') {
@@ -3895,6 +5074,23 @@ export default {
 
       if (request.method === 'GET' && pathname === '/api/bookings/calendar.ics') {
         return await handleDownloadCalendarIcs(request, env);
+      }
+
+      // Public Gift a Session endpoints (Stripe checkout, verify, code lookup, and $0 redemption)
+      if (request.method === 'POST' && pathname === '/api/gifts/checkout') {
+        return await handleCreateGiftCheckout(request, env);
+      }
+
+      if (request.method === 'GET' && pathname === '/api/gifts/verify') {
+        return await handleVerifyGiftCheckout(request, env, ctx);
+      }
+
+      if (request.method === 'GET' && pathname === '/api/gifts/validate') {
+        return await handleValidateGiftCode(request, env);
+      }
+
+      if (request.method === 'POST' && pathname === '/api/gifts/redeem') {
+        return await handleRedeemGiftBooking(request, env, ctx);
       }
 
       if (request.method === 'POST' && pathname === '/api/webhooks/stripe') {
@@ -3951,6 +5147,43 @@ export default {
         if (request.method === 'GET' && pathname === '/api/admin/bookings') {
           const bookings = await listBookings(env);
           return jsonResponse({ bookings }, request, env);
+        }
+
+        // Gift Certificates management in Wakerobin Studio
+        if (request.method === 'GET' && pathname === '/api/admin/gifts') {
+          const gifts = await listGiftCertificates(env);
+          return jsonResponse({ gifts }, request, env);
+        }
+
+        if (request.method === 'POST' && pathname === '/api/admin/gifts/complimentary') {
+          return await handleAdminCreateComplimentaryGift(request, env);
+        }
+
+        if (
+          request.method === 'POST' &&
+          pathname.startsWith('/api/admin/gifts/') &&
+          pathname.endsWith('/resend')
+        ) {
+          const giftId = decodeURIComponent(
+            pathname.slice('/api/admin/gifts/'.length, -'/resend'.length),
+          ).trim();
+          return await handleAdminResendGiftEmail(request, env, giftId);
+        }
+
+        if (
+          request.method === 'POST' &&
+          pathname.startsWith('/api/admin/gifts/') &&
+          pathname.endsWith('/refund')
+        ) {
+          const giftId = decodeURIComponent(
+            pathname.slice('/api/admin/gifts/'.length, -'/refund'.length),
+          ).trim();
+          return await handleAdminRefundGift(request, env, giftId);
+        }
+
+        if (request.method === 'DELETE' && pathname.startsWith('/api/admin/gifts/')) {
+          const giftId = decodeURIComponent(pathname.slice('/api/admin/gifts/'.length)).trim();
+          return await handleAdminDeleteGift(request, env, giftId);
         }
 
         // Manual Clients (profiles + manually uploaded photos Chiara is actively typing)

@@ -2,10 +2,14 @@ import {
   DEFAULT_AVAILABILITY,
   type AvailabilityConfig,
   type BookingRecord,
+  type GiftCertificateRecord,
+  type GiftDeliveryMethod,
   type NaturalHairStatus,
   type PublicAvailabilityResponse,
   type ReservedSlot,
   type StoredHeadshotMeta,
+  type ValidatedGiftInfo,
+  type VerifiedGiftPurchase,
 } from '@/data/booking';
 import type {
   ClientPhotoSlot,
@@ -18,6 +22,7 @@ const LOCAL_AVAILABILITY_KEY = 'wakerobin:availability:v1';
 const LOCAL_BOOKINGS_KEY = 'wakerobin:bookings:v1';
 const LOCAL_MANUAL_CLIENTS_KEY = 'wakerobin:manual-clients:v1';
 const LOCAL_PUBLISHED_PROFILES_KEY = 'wakerobin:published-profiles:v1';
+const LOCAL_GIFTS_KEY = 'wakerobin:gifts:v1';
 const LOCAL_IDB_NAME = 'wakerobin-studio-local';
 const LOCAL_IDB_STORE = 'manualClients';
 
@@ -1344,4 +1349,434 @@ export async function fetchPublishedClientProfile(
     throw new Error('This Personal Color Profile link is unavailable or was removed.');
   }
   return found;
+}
+
+// ============================================================================
+// GIFT A COLOR ANALYSIS SESSION (Checkout, Verify, Validate, Redeem & Studio)
+// ============================================================================
+
+function readLocalGifts(): GiftCertificateRecord[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_GIFTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as GiftCertificateRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalGifts(gifts: GiftCertificateRecord[]) {
+  try {
+    localStorage.setItem(LOCAL_GIFTS_KEY, JSON.stringify(gifts));
+  } catch {
+    // Ignore localStorage quota limits in preview mode
+  }
+}
+
+function generateLocalGiftCode(): string {
+  const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < 8; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return `WRG-${out.slice(0, 4)}-${out.slice(4, 8)}`;
+}
+
+export interface CreateGiftCheckoutInput {
+  buyerName: string;
+  buyerEmail: string;
+  recipientName: string;
+  recipientEmail?: string;
+  deliveryMethod: GiftDeliveryMethod;
+  personalMessage?: string;
+}
+
+export interface CreateGiftCheckoutResult {
+  mode: 'live' | 'preview';
+  checkoutUrl?: string;
+  gift?: GiftCertificateRecord;
+}
+
+export async function createGiftCheckout(
+  input: CreateGiftCheckoutInput,
+): Promise<CreateGiftCheckoutResult> {
+  if (BOOKING_API_BASE) {
+    const res = await fetch(`${BOOKING_API_BASE}/api/gifts/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...input,
+        returnOrigin: window.location.origin,
+      }),
+    });
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'Could not start Stripe checkout for your gift.');
+    }
+    const data = (await res.json()) as { checkoutUrl: string };
+    return { mode: 'live', checkoutUrl: data.checkoutUrl };
+  }
+
+  // Local preview mode fallback
+  const nowIso = new Date().toISOString();
+  const gift: GiftCertificateRecord = {
+    id: `gift-${Date.now()}`,
+    code: generateLocalGiftCode(),
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    status: 'active',
+    amountCents: 10000,
+    stripeAmountPaidCents: 10000,
+    buyerName: input.buyerName.trim(),
+    buyerEmail: input.buyerEmail.trim(),
+    recipientName: input.recipientName.trim(),
+    recipientEmail: input.recipientEmail?.trim() || undefined,
+    deliveryMethod: input.deliveryMethod,
+    personalMessage: input.personalMessage?.trim() || undefined,
+    buyerEmailSent: false,
+    recipientEmailSent: false,
+  };
+  writeLocalGifts([gift, ...readLocalGifts()]);
+  return { mode: 'preview', gift };
+}
+
+export async function verifyGiftCheckoutSession(sessionId: string): Promise<VerifiedGiftPurchase> {
+  if (BOOKING_API_BASE) {
+    const res = await fetch(
+      `${BOOKING_API_BASE}/api/gifts/verify?session_id=${encodeURIComponent(sessionId)}`,
+    );
+    if (!res.ok) {
+      return { status: 'unknown' };
+    }
+    return (await res.json()) as VerifiedGiftPurchase;
+  }
+
+  const found = readLocalGifts().find((g) => g.id === sessionId || g.code === sessionId);
+  if (!found) return { status: 'unknown' };
+  return {
+    status: found.status,
+    code: found.code,
+    buyerName: found.buyerName,
+    recipientName: found.recipientName,
+    recipientEmail: found.recipientEmail,
+    deliveryMethod: found.deliveryMethod,
+    personalMessage: found.personalMessage,
+    recipientEmailSent: false,
+    redeemUrl: `${window.location.origin}/?gift=${encodeURIComponent(found.code)}#book`,
+  };
+}
+
+export async function validateGiftCode(code: string): Promise<ValidatedGiftInfo> {
+  const cleaned = code.trim();
+  if (!cleaned) {
+    throw new Error('Please enter your gift code.');
+  }
+
+  if (BOOKING_API_BASE) {
+    const res = await fetch(
+      `${BOOKING_API_BASE}/api/gifts/validate?code=${encodeURIComponent(cleaned)}`,
+    );
+    const data = (await res.json().catch(() => ({}))) as Partial<ValidatedGiftInfo> & {
+      error?: string;
+    };
+    if (!res.ok || !data.valid || !data.code) {
+      throw new Error(data.error || 'That gift code is not valid or has already been redeemed.');
+    }
+    return data as ValidatedGiftInfo;
+  }
+
+  const normalized = cleaned.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const found = readLocalGifts().find(
+    (g) => g.code.toUpperCase().replace(/[^A-Z0-9]/g, '') === normalized,
+  );
+  if (!found || found.status !== 'active') {
+    throw new Error(
+      found?.status === 'redeemed'
+        ? 'This gift certificate has already been redeemed.'
+        : 'We could not find an active gift certificate with that code.',
+    );
+  }
+  return {
+    valid: true,
+    code: found.code,
+    buyerName: found.buyerName,
+    recipientName: found.recipientName,
+    recipientEmail: found.recipientEmail,
+    personalMessage: found.personalMessage,
+  };
+}
+
+export interface RedeemGiftBookingInput {
+  giftCode: string;
+  name: string;
+  email: string;
+  phone: string;
+  date: string;
+  time: string;
+  timezone: string;
+  naturalHairStatus?: NaturalHairStatus;
+  naturalHairDetail?: string;
+  notes: string;
+  headshots: [File, File, File];
+}
+
+export interface RedeemGiftBookingResult {
+  mode: 'live' | 'preview';
+  booking: {
+    id: string;
+    date: string;
+    time: string;
+    timezone: string;
+    clientName: string;
+    videoRoomUrl?: string;
+    giftCode?: string;
+    giftedByName?: string;
+  };
+}
+
+export async function redeemGiftForBooking(
+  input: RedeemGiftBookingInput,
+): Promise<RedeemGiftBookingResult> {
+  if (BOOKING_API_BASE) {
+    const formData = new FormData();
+    formData.append('giftCode', input.giftCode.trim());
+    formData.append('name', input.name.trim());
+    formData.append('email', input.email.trim());
+    formData.append('phone', input.phone.trim());
+    formData.append('date', input.date);
+    formData.append('time', input.time);
+    formData.append('timezone', input.timezone);
+    if (input.naturalHairStatus) formData.append('naturalHairStatus', input.naturalHairStatus);
+    if (input.naturalHairDetail?.trim()) {
+      formData.append('naturalHairDetail', input.naturalHairDetail.trim());
+    }
+    formData.append('notes', input.notes.trim());
+    formData.append('headshot_1', input.headshots[0], input.headshots[0].name);
+    formData.append('headshot_2', input.headshots[1], input.headshots[1].name);
+    formData.append('headshot_3', input.headshots[2], input.headshots[2].name);
+
+    const res = await fetch(`${BOOKING_API_BASE}/api/gifts/redeem`, {
+      method: 'POST',
+      body: formData,
+    });
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'Could not redeem your gift certificate right now.');
+    }
+    const data = (await res.json()) as { booking: RedeemGiftBookingResult['booking'] };
+    return { mode: 'live', booking: data.booking };
+  }
+
+  // Local preview mode fallback
+  const gifts = readLocalGifts();
+  const norm = input.giftCode.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const idx = gifts.findIndex((g) => g.code.toUpperCase().replace(/[^A-Z0-9]/g, '') === norm);
+  if (idx === -1 || gifts[idx].status !== 'active') {
+    throw new Error('This gift certificate is invalid or has already been redeemed.');
+  }
+  const gift = gifts[idx];
+  const bookingId = `gift-book-${Date.now()}`;
+  const previews = await Promise.all(
+    input.headshots.map((f) => createCompactPreviewDataUrl(f)),
+  );
+  const newBooking: BookingRecord = {
+    id: bookingId,
+    createdAt: new Date().toISOString(),
+    date: input.date,
+    time: input.time,
+    timezone: input.timezone,
+    clientName: input.name.trim(),
+    clientEmail: input.email.trim(),
+    clientPhone: input.phone.trim(),
+    naturalHairStatus: input.naturalHairStatus,
+    naturalHairDetail: input.naturalHairDetail?.trim() || undefined,
+    notes: input.notes.trim(),
+    amountCents: 0,
+    status: 'paid',
+    stripeAmountPaidCents: 0,
+    giftCode: gift.code,
+    giftedByName: gift.buyerName,
+    headshots: input.headshots.map((f, i) => ({
+      key: `local-${bookingId}-${i + 1}`,
+      filename: f.name,
+      contentType: f.type || 'image/jpeg',
+      previewUrl: previews[i],
+    })),
+  };
+  writeLocalBookings([newBooking, ...readLocalBookings()]);
+  gifts[idx] = {
+    ...gift,
+    status: 'redeemed',
+    updatedAt: new Date().toISOString(),
+    redeemedAt: new Date().toISOString(),
+    redeemedBookingId: bookingId,
+    redeemedByName: input.name.trim(),
+    redeemedByEmail: input.email.trim(),
+  };
+  writeLocalGifts(gifts);
+  return {
+    mode: 'preview',
+    booking: {
+      id: bookingId,
+      date: input.date,
+      time: input.time,
+      timezone: input.timezone,
+      clientName: input.name.trim(),
+      giftCode: gift.code,
+      giftedByName: gift.buyerName,
+    },
+  };
+}
+
+export async function fetchAdminGifts(
+  studioPasscode: string,
+): Promise<{ gifts: GiftCertificateRecord[]; mode: 'live' | 'preview' }> {
+  if (BOOKING_API_BASE) {
+    const res = await fetch(`${BOOKING_API_BASE}/api/admin/gifts`, {
+      headers: { 'X-Studio-Passcode': studioPasscode },
+    });
+    if (!res.ok) throw new Error('Could not load gift certificates');
+    const data = (await res.json()) as { gifts: GiftCertificateRecord[] };
+    return { gifts: data.gifts, mode: 'live' };
+  }
+  return { gifts: readLocalGifts(), mode: 'preview' };
+}
+
+export async function createAdminComplimentaryGift(
+  input: {
+    buyerName: string;
+    recipientName: string;
+    recipientEmail?: string;
+    deliveryMethod: GiftDeliveryMethod;
+    personalMessage?: string;
+  },
+  studioPasscode: string,
+): Promise<{ gift: GiftCertificateRecord; mode: 'live' | 'preview' }> {
+  if (BOOKING_API_BASE) {
+    const res = await fetch(`${BOOKING_API_BASE}/api/admin/gifts/complimentary`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Studio-Passcode': studioPasscode,
+      },
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'Could not issue complimentary gift certificate');
+    }
+    const data = (await res.json()) as { gift: GiftCertificateRecord };
+    return { gift: data.gift, mode: 'live' };
+  }
+
+  const nowIso = new Date().toISOString();
+  const gift: GiftCertificateRecord = {
+    id: `comp-${Date.now()}`,
+    code: generateLocalGiftCode(),
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    status: 'active',
+    amountCents: 0,
+    stripeAmountPaidCents: 0,
+    isComplimentary: true,
+    buyerName: input.buyerName.trim() || 'Chiara Hamilton (Wakerobin Beauty)',
+    buyerEmail: '',
+    recipientName: input.recipientName.trim(),
+    recipientEmail: input.recipientEmail?.trim() || undefined,
+    deliveryMethod: input.deliveryMethod,
+    personalMessage: input.personalMessage?.trim() || undefined,
+  };
+  writeLocalGifts([gift, ...readLocalGifts()]);
+  return { gift, mode: 'preview' };
+}
+
+export async function resendAdminGiftEmail(
+  giftId: string,
+  target: 'recipient' | 'buyer',
+  studioPasscode: string,
+): Promise<{ gift: GiftCertificateRecord; sent: boolean; mode: 'live' | 'preview' }> {
+  if (BOOKING_API_BASE) {
+    const res = await fetch(
+      `${BOOKING_API_BASE}/api/admin/gifts/${encodeURIComponent(giftId)}/resend`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Studio-Passcode': studioPasscode,
+        },
+        body: JSON.stringify({ target }),
+      },
+    );
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'Could not resend gift email');
+    }
+    const data = (await res.json()) as { gift: GiftCertificateRecord; sent: boolean };
+    return { gift: data.gift, sent: data.sent, mode: 'live' };
+  }
+  const found = readLocalGifts().find((g) => g.id === giftId);
+  if (!found) throw new Error('Gift not found');
+  return { gift: found, sent: false, mode: 'preview' };
+}
+
+export async function refundAdminGift(
+  giftId: string,
+  refundStripe: boolean,
+  studioPasscode: string,
+): Promise<{ gift: GiftCertificateRecord; refunded: boolean; mode: 'live' | 'preview' }> {
+  if (BOOKING_API_BASE) {
+    const res = await fetch(
+      `${BOOKING_API_BASE}/api/admin/gifts/${encodeURIComponent(giftId)}/refund`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Studio-Passcode': studioPasscode,
+        },
+        body: JSON.stringify({ refundStripe }),
+      },
+    );
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'Could not refund or void gift certificate');
+    }
+    const data = (await res.json()) as { gift: GiftCertificateRecord; refunded: boolean };
+    return { gift: data.gift, refunded: data.refunded, mode: 'live' };
+  }
+
+  const gifts = readLocalGifts();
+  const idx = gifts.findIndex((g) => g.id === giftId);
+  if (idx === -1) throw new Error('Gift not found');
+  const updated: GiftCertificateRecord = {
+    ...gifts[idx],
+    status: refundStripe ? 'refunded' : 'cancelled',
+    updatedAt: new Date().toISOString(),
+  };
+  gifts[idx] = updated;
+  writeLocalGifts(gifts);
+  return { gift: updated, refunded: refundStripe, mode: 'preview' };
+}
+
+export async function deleteAdminGift(
+  giftId: string,
+  studioPasscode: string,
+): Promise<{ mode: 'live' | 'preview' }> {
+  if (BOOKING_API_BASE) {
+    const res = await fetch(
+      `${BOOKING_API_BASE}/api/admin/gifts/${encodeURIComponent(giftId)}`,
+      {
+        method: 'DELETE',
+        headers: { 'X-Studio-Passcode': studioPasscode },
+      },
+    );
+    if (!res.ok && res.status !== 404) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'Could not delete gift certificate');
+    }
+    return { mode: 'live' };
+  }
+
+  writeLocalGifts(readLocalGifts().filter((g) => g.id !== giftId));
+  return { mode: 'preview' };
 }

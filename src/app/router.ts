@@ -72,7 +72,11 @@ export function useRouter() {
       if (hashPart) {
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
-            document.getElementById(hashPart)?.scrollIntoView({ behavior: 'smooth' });
+            const targetId = hashPart === 'gift' ? 'book' : hashPart;
+            document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth' });
+            if (hashPart === 'gift') {
+              window.dispatchEvent(new CustomEvent('wakerobin:open-gift-tab'));
+            }
           });
         });
       } else {
@@ -80,7 +84,11 @@ export function useRouter() {
       }
     } else if (hashPart) {
       window.history.replaceState(null, '', `${normalizedTarget}${targetSearch}#${hashPart}`);
-      document.getElementById(hashPart)?.scrollIntoView({ behavior: 'smooth' });
+      const targetId = hashPart === 'gift' ? 'book' : hashPart;
+      document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth' });
+      if (hashPart === 'gift') {
+        window.dispatchEvent(new CustomEvent('wakerobin:open-gift-tab'));
+      }
     } else {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }

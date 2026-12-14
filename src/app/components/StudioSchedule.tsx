@@ -12,6 +12,7 @@ import {
   Clock,
   Copy,
   ExternalLink,
+  Gift,
   Link2,
   Mail,
   MessageSquare,
@@ -49,19 +50,26 @@ import {
   getTimezoneShortLabel,
   type AvailabilityConfig,
   type BookingRecord,
+  type GiftCertificateRecord,
+  type GiftDeliveryMethod,
   type NaturalHairStatus,
   type WeekdayIndex,
 } from '@/data/booking';
 import {
   buildClientProfileShareUrl,
   cancelAdminManualClientCall,
+  createAdminComplimentaryGift,
   deleteAdminBooking,
+  deleteAdminGift,
   fetchAdminBookings,
+  fetchAdminGifts,
   fetchAdminPhotoBlobUrl,
   fetchPublicAvailability,
   isLiveBookingApiEnabled,
+  refundAdminGift,
   requestClientBetterPhotos,
   rescheduleAdminBooking,
+  resendAdminGiftEmail,
   saveAdminAvailability,
   scheduleAdminManualClientCall,
 } from '@/app/utils/bookingApi';
@@ -155,7 +163,22 @@ export function StudioSchedule({
 }: StudioScheduleProps) {
   const [config, setConfig] = useState<AvailabilityConfig>(DEFAULT_AVAILABILITY);
   const [bookings, setBookings] = useState<BookingRecord[]>([]);
+  const [gifts, setGifts] = useState<GiftCertificateRecord[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Gift certificate Studio management state
+  const [showIssueGift, setShowIssueGift] = useState(false);
+  const [compBuyerName, setCompBuyerName] = useState('Chiara Hamilton');
+  const [compRecipientName, setCompRecipientName] = useState('');
+  const [compRecipientEmail, setCompRecipientEmail] = useState('');
+  const [compEmailRecipient, setCompEmailRecipient] = useState(true);
+  const [compPersonalMessage, setCompPersonalMessage] = useState('');
+  const [issuingGift, setIssuingGift] = useState(false);
+  const [resendingGiftKey, setResendingGiftKey] = useState<string | null>(null);
+  const [confirmRefundGiftId, setConfirmRefundGiftId] = useState<string | null>(null);
+  const [refundingGiftId, setRefundingGiftId] = useState<string | null>(null);
+  const [confirmDeleteGiftId, setConfirmDeleteGiftId] = useState<string | null>(null);
+  const [deletingGiftId, setDeletingGiftId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [loadingPhotoId, setLoadingPhotoId] = useState<string | null>(null);
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
@@ -396,12 +419,14 @@ export function StudioSchedule({
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [availRes, bookingsRes] = await Promise.all([
+      const [availRes, bookingsRes, giftsRes] = await Promise.all([
         fetchPublicAvailability(),
         fetchAdminBookings(studioPasscode),
+        fetchAdminGifts(studioPasscode).catch(() => ({ gifts: [] as GiftCertificateRecord[] })),
       ]);
       setConfig(availRes.config);
       setBookings(bookingsRes.bookings);
+      setGifts(giftsRes.gifts);
 
       // Resolve inline previews immediately
       const map: Record<string, string> = {};
@@ -417,6 +442,113 @@ export function StudioSchedule({
       setLoading(false);
     }
   }, [studioPasscode, onToast]);
+
+  const activeGiftCount = useMemo(
+    () => gifts.filter((g) => g.status === 'active').length,
+    [gifts],
+  );
+
+  const resetComplimentaryGiftForm = () => {
+    setCompBuyerName('Chiara Hamilton');
+    setCompRecipientName('');
+    setCompRecipientEmail('');
+    setCompEmailRecipient(true);
+    setCompPersonalMessage('');
+    setShowIssueGift(false);
+  };
+
+  const handleIssueComplimentaryGift = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const recipientName = compRecipientName.trim();
+    if (!recipientName) {
+      onToast('Enter the recipient’s name first');
+      return;
+    }
+    const recipientEmail = compRecipientEmail.trim();
+    if (recipientEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
+      onToast('Enter a valid recipient email or leave email blank');
+      return;
+    }
+    const deliveryMethod: GiftDeliveryMethod =
+      recipientEmail && compEmailRecipient ? 'email_recipient' : 'buyer_only';
+
+    setIssuingGift(true);
+    try {
+      const res = await createAdminComplimentaryGift(
+        {
+          buyerName: compBuyerName.trim() || 'Chiara Hamilton',
+          recipientName,
+          recipientEmail: recipientEmail || undefined,
+          deliveryMethod,
+          personalMessage: compPersonalMessage.trim() || undefined,
+        },
+        studioPasscode,
+      );
+      setGifts((prev) => [res.gift, ...prev.filter((g) => g.id !== res.gift.id)]);
+      resetComplimentaryGiftForm();
+      onToast(
+        res.gift.recipientEmailSent
+          ? `Issued gift ${res.gift.code} for ${res.gift.recipientName} & emailed invitation`
+          : `Issued complimentary gift ${res.gift.code} for ${res.gift.recipientName} — copy link anytime`,
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not issue complimentary gift');
+    } finally {
+      setIssuingGift(false);
+    }
+  };
+
+  const handleResendGift = async (gift: GiftCertificateRecord, target: 'recipient' | 'buyer') => {
+    const busyKey = `${gift.id}:${target}`;
+    setResendingGiftKey(busyKey);
+    try {
+      const res = await resendAdminGiftEmail(gift.id, target, studioPasscode);
+      setGifts((prev) => prev.map((item) => (item.id === gift.id ? res.gift : item)));
+      onToast(
+        res.sent
+          ? target === 'recipient'
+            ? `Resent gift invitation (${gift.code}) to ${gift.recipientEmail}`
+            : `Resent buyer receipt & certificate copy to ${gift.buyerEmail}`
+          : 'Preview mode — email delivery activates on live Worker',
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not resend gift email');
+    } finally {
+      setResendingGiftKey(null);
+    }
+  };
+
+  const handleRefundOrVoidGift = async (gift: GiftCertificateRecord, refundStripe: boolean) => {
+    setRefundingGiftId(gift.id);
+    try {
+      const res = await refundAdminGift(gift.id, refundStripe, studioPasscode);
+      setGifts((prev) => prev.map((item) => (item.id === gift.id ? res.gift : item)));
+      setConfirmRefundGiftId(null);
+      onToast(
+        res.refunded
+          ? `Refunded ${gift.code} via Stripe & voided gift certificate`
+          : `Voided gift certificate ${gift.code}`,
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not refund or void gift certificate');
+    } finally {
+      setRefundingGiftId(null);
+    }
+  };
+
+  const handleDeleteGift = async (gift: GiftCertificateRecord) => {
+    setDeletingGiftId(gift.id);
+    try {
+      await deleteAdminGift(gift.id, studioPasscode);
+      setGifts((prev) => prev.filter((item) => item.id !== gift.id));
+      setConfirmDeleteGiftId(null);
+      onToast(`Removed gift certificate ${gift.code}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not delete gift certificate');
+    } finally {
+      setDeletingGiftId(null);
+    }
+  };
 
   useEffect(() => {
     void loadAll();
@@ -725,7 +857,7 @@ export function StudioSchedule({
           </div>
           <p className="text-xs text-foreground/70 mt-1">
             {liveMode
-              ? `${manualClients.length} manual ${manualClients.length === 1 ? 'client' : 'clients'} · ${bookings.length} booked ${bookings.length === 1 ? 'session' : 'sessions'} · Synced with Cloudflare KV & private R2.`
+              ? `${manualClients.length} manual ${manualClients.length === 1 ? 'client' : 'clients'} · ${bookings.length} booked ${bookings.length === 1 ? 'session' : 'sessions'} · ${activeGiftCount} active ${activeGiftCount === 1 ? 'gift' : 'gifts'} · Synced with Cloudflare KV & private R2.`
               : 'Preview Mode: edits immediately update this browser (IndexedDB & local calendar).'}
           </p>
         </div>
@@ -1582,20 +1714,28 @@ export function StudioSchedule({
                         <h3 className="text-xl font-semibold text-foreground display-text">
                           {b.clientName}
                         </h3>
-                        <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider ${
-                            b.status === 'paid'
-                              ? 'bg-[#006D77]/12 text-[#006D77]'
-                              : 'bg-[#B45309]/12 text-[#B45309]'
-                          }`}
-                        >
-                          <Check aria-hidden="true" className="w-3 h-3" />
-                          {b.status === 'paid'
-                            ? b.stripeAmountPaidCents === 0
-                              ? 'Paid ($0 Promo)'
-                              : `Paid $${((b.stripeAmountPaidCents ?? b.amountCents) / 100).toFixed(0)}`
-                            : 'Pending'}
-                        </span>
+                        {b.giftCode ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-[#B45309]/12 text-[#B45309]">
+                            <Gift aria-hidden="true" className="w-3 h-3" />
+                            Gift ({b.giftCode}
+                            {b.giftedByName ? ` · from ${b.giftedByName}` : ''})
+                          </span>
+                        ) : (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider ${
+                              b.status === 'paid'
+                                ? 'bg-[#006D77]/12 text-[#006D77]'
+                                : 'bg-[#B45309]/12 text-[#B45309]'
+                            }`}
+                          >
+                            <Check aria-hidden="true" className="w-3 h-3" />
+                            {b.status === 'paid'
+                              ? b.stripeAmountPaidCents === 0
+                                ? 'Paid ($0 Promo)'
+                                : `Paid $${((b.stripeAmountPaidCents ?? b.amountCents) / 100).toFixed(0)}`
+                              : 'Pending'}
+                          </span>
+                        )}
                         {b.rescheduledAt && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#8B1538]/10 text-[#8B1538] text-[10px] font-semibold">
                             <CalendarClock aria-hidden="true" className="w-3 h-3" />
@@ -2166,9 +2306,11 @@ export function StudioSchedule({
                             </span>
                           </div>
                           <p className="text-[11px] text-foreground/70 mt-1.5 leading-relaxed">
-                            {b.stripeAmountPaidCents === 0
-                              ? 'Booked with a 100%-off promo code ($0 charged) — no Stripe refund needed.'
-                              : `Refunds $${((b.stripeAmountPaidCents ?? b.amountCents) / 100).toFixed(0)} automatically via Stripe, closes the Daily room, deletes R2 photos, and reopens the slot.`}
+                            {b.giftCode
+                              ? `Booked with Gift Certificate ${b.giftCode} — cancel without refund here, or manage refunds under Gift Certificates below.`
+                              : b.stripeAmountPaidCents === 0
+                                ? 'Booked with a 100%-off promo code ($0 charged) — no Stripe refund needed.'
+                                : `Refunds $${((b.stripeAmountPaidCents ?? b.amountCents) / 100).toFixed(0)} automatically via Stripe, closes the Daily room, deletes R2 photos, and reopens the slot.`}
                           </p>
                         </button>
 
@@ -2290,6 +2432,430 @@ export function StudioSchedule({
                           </div>
                         );
                       })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Gift Certificates Management */}
+      <section
+        id="gift-certificates-section"
+        className="rounded-2xl bg-white border border-foreground/10 p-6 space-y-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-foreground/10">
+          <div>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#B45309]">
+              <Gift aria-hidden="true" className="w-3.5 h-3.5" />
+              Gift Certificates ({gifts.length})
+              {activeGiftCount > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-[#006D77]/12 text-[#006D77] text-[10px] font-semibold">
+                  {activeGiftCount} Active
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-foreground/65 mt-0.5">
+              Track purchased &amp; complimentary gift sessions, copy 1-click redemption links,
+              resend invitations, or refund unredeemed gifts.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => (showIssueGift ? resetComplimentaryGiftForm() : setShowIssueGift(true))}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold uppercase tracking-wider transition-colors ${
+              showIssueGift
+                ? 'border border-foreground/15 bg-[#FFFBF5] text-foreground/75 hover:text-foreground'
+                : 'bg-[#2E1A1F] text-[#FFFBF5] hover:bg-[#42252C]'
+            }`}
+          >
+            {showIssueGift ? (
+              <>
+                <X aria-hidden="true" className="w-3.5 h-3.5" />
+                Close Form
+              </>
+            ) : (
+              <>
+                <Plus aria-hidden="true" className="w-3.5 h-3.5" />
+                Issue Complimentary Gift
+              </>
+            )}
+          </button>
+        </div>
+
+        {/* Inline Complimentary Gift Form */}
+        {showIssueGift && (
+          <form
+            onSubmit={(e) => void handleIssueComplimentaryGift(e)}
+            className="rounded-2xl border border-[#B45309]/25 bg-[#FFFBF5] p-5 space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-foreground/10">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#B45309]">
+                <Gift aria-hidden="true" className="w-3.5 h-3.5" />
+                Issue Complimentary Gift Certificate
+              </span>
+              <span className="text-[11px] text-foreground/60">
+                $0 · Generates a unique WRG code immediately
+              </span>
+            </div>
+
+            <div className="grid sm:grid-cols-3 gap-3.5">
+              <div>
+                <label
+                  htmlFor="comp-gift-buyer"
+                  className="block text-[11px] font-semibold uppercase tracking-wider text-foreground/75 mb-1.5"
+                >
+                  From / Gifted By *
+                </label>
+                <input
+                  id="comp-gift-buyer"
+                  type="text"
+                  required
+                  value={compBuyerName}
+                  onChange={(e) => setCompBuyerName(e.target.value)}
+                  placeholder="Chiara Hamilton"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-foreground/15 text-sm text-foreground placeholder:text-foreground/45 focus:border-[#8B1538] outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="comp-gift-recipient"
+                  className="block text-[11px] font-semibold uppercase tracking-wider text-foreground/75 mb-1.5"
+                >
+                  Recipient Name *
+                </label>
+                <input
+                  id="comp-gift-recipient"
+                  type="text"
+                  required
+                  value={compRecipientName}
+                  onChange={(e) => setCompRecipientName(e.target.value)}
+                  placeholder="e.g. Hannah Brooks"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-foreground/15 text-sm text-foreground placeholder:text-foreground/45 focus:border-[#8B1538] outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="comp-gift-email"
+                  className="block text-[11px] font-semibold uppercase tracking-wider text-foreground/75 mb-1.5"
+                >
+                  Recipient Email (Optional)
+                </label>
+                <input
+                  id="comp-gift-email"
+                  type="email"
+                  value={compRecipientEmail}
+                  onChange={(e) => setCompRecipientEmail(e.target.value)}
+                  placeholder="Leave blank to copy link yourself"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-foreground/15 text-sm text-foreground placeholder:text-foreground/45 focus:border-[#8B1538] outline-none"
+                />
+              </div>
+            </div>
+
+            {compRecipientEmail.trim() && (
+              <label className="inline-flex items-center gap-2 text-xs text-foreground/80 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={compEmailRecipient}
+                  onChange={(e) => setCompEmailRecipient(e.target.checked)}
+                  className="rounded border-foreground/25 accent-[#8B1538]"
+                />
+                Email luxury Wakerobin Beauty gift invitation to {compRecipientEmail.trim()} (no
+                price shown)
+              </label>
+            )}
+
+            <div>
+              <label
+                htmlFor="comp-gift-message"
+                className="block text-[11px] font-semibold uppercase tracking-wider text-foreground/75 mb-1.5"
+              >
+                Personal Message (Optional)
+              </label>
+              <input
+                id="comp-gift-message"
+                type="text"
+                maxLength={600}
+                value={compPersonalMessage}
+                onChange={(e) => setCompPersonalMessage(e.target.value)}
+                placeholder="e.g. So excited to discover your season together!"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-foreground/15 text-sm text-foreground placeholder:text-foreground/45 focus:border-[#8B1538] outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-foreground/10">
+              <button
+                type="button"
+                disabled={issuingGift}
+                onClick={resetComplimentaryGiftForm}
+                className="px-4 py-2 rounded-xl border border-foreground/15 bg-white text-xs font-medium text-foreground/75 hover:text-foreground"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={issuingGift || !compRecipientName.trim()}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white text-xs font-semibold uppercase tracking-wider shadow-sm transition-all disabled:opacity-55"
+              >
+                <Gift aria-hidden="true" className="w-3.5 h-3.5" />
+                {issuingGift ? 'Issuing Gift...' : 'Issue Gift Certificate'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Gift Certificates List */}
+        {gifts.length === 0 ? (
+          <div className="rounded-xl bg-[#FFFBF5] border border-dashed border-foreground/15 p-8 text-center">
+            <Gift aria-hidden="true" className="w-7 h-7 text-foreground/35 mx-auto mb-2" />
+            <div className="text-sm font-medium text-foreground">No gift certificates yet</div>
+            <p className="text-xs text-foreground/65 mt-1 max-w-md mx-auto">
+              Gifts purchased from <strong>Book Now → Gift a Session</strong> and complimentary
+              gifts issued above will appear here.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {gifts.map((g) => {
+              const redeemUrl = `${window.location.origin}/?gift=${encodeURIComponent(g.code)}#book`;
+              const isPaidStripe =
+                !g.isComplimentary &&
+                (g.stripeAmountPaidCents ?? g.amountCents) > 0 &&
+                Boolean(g.stripePaymentIntentId || g.stripeSessionId);
+              const isConfirmingRefund = confirmRefundGiftId === g.id;
+              const isConfirmingDelete = confirmDeleteGiftId === g.id;
+              const canDelete =
+                g.isComplimentary ||
+                g.status === 'cancelled' ||
+                g.status === 'refunded' ||
+                g.status === 'pending_payment';
+
+              return (
+                <div
+                  key={g.id}
+                  className="rounded-2xl border border-foreground/12 bg-[#FFFBF5] p-4 sm:p-5 space-y-3"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-sm font-bold tracking-wider text-[#8B1538]">
+                          {g.code}
+                        </span>
+                        <span
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider ${
+                            g.status === 'active'
+                              ? 'bg-[#006D77]/12 text-[#006D77]'
+                              : g.status === 'redeemed'
+                                ? 'bg-[#8B1538]/12 text-[#8B1538]'
+                                : g.status === 'pending_payment'
+                                  ? 'bg-[#B45309]/12 text-[#B45309]'
+                                  : 'bg-foreground/10 text-foreground/60'
+                          }`}
+                        >
+                          {g.status === 'active'
+                            ? 'Active'
+                            : g.status === 'redeemed'
+                              ? 'Redeemed'
+                              : g.status === 'refunded'
+                                ? 'Refunded'
+                                : g.status === 'cancelled'
+                                  ? 'Voided'
+                                  : 'Pending Checkout'}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-white border border-foreground/10 text-[10px] font-medium text-foreground/70">
+                          {g.isComplimentary
+                            ? 'Complimentary'
+                            : g.stripeAmountPaidCents === 0
+                              ? 'Paid ($0 Promo)'
+                              : `Paid $${((g.stripeAmountPaidCents ?? g.amountCents) / 100).toFixed(0)}`}
+                        </span>
+                        {g.createdAt && (
+                          <span className="text-[11px] text-foreground/55">
+                            Issued {formatShortUpdated(g.createdAt)}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="text-sm text-foreground">
+                        <strong>To:</strong> {g.recipientName}
+                        {g.recipientEmail && (
+                          <span className="text-xs text-foreground/65"> ({g.recipientEmail})</span>
+                        )}{' '}
+                        <span className="text-foreground/35 mx-1">·</span>{' '}
+                        <strong>From:</strong> {g.buyerName}
+                        {g.buyerEmail && (
+                          <span className="text-xs text-foreground/65"> ({g.buyerEmail})</span>
+                        )}
+                      </div>
+
+                      {g.personalMessage && (
+                        <p className="text-xs italic text-foreground/70 line-clamp-2">
+                          &ldquo;{g.personalMessage}&rdquo;
+                        </p>
+                      )}
+
+                      {g.status === 'redeemed' && (
+                        <div className="text-xs text-[#8B1538] font-medium">
+                          Redeemed by {g.redeemedByName || g.recipientName}
+                          {g.redeemedAt ? ` on ${formatShortUpdated(g.redeemedAt)}` : ''}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Actions */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {g.status === 'active' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(redeemUrl).then(() => {
+                                onToast(`Copied 1-click gift link for ${g.recipientName}`);
+                              });
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#006D77] hover:bg-[#005860] text-white text-[11px] font-semibold uppercase tracking-wider transition-colors"
+                          >
+                            <Link2 aria-hidden="true" className="w-3 h-3" />
+                            Copy Gift Link
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(g.code).then(() => {
+                                onToast(`Copied gift code ${g.code}`);
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-foreground/15 bg-white text-[11px] font-medium text-foreground/80 hover:border-[#8B1538]"
+                          >
+                            <Copy aria-hidden="true" className="w-3 h-3" />
+                            Code
+                          </button>
+
+                          {g.recipientEmail && (
+                            <button
+                              type="button"
+                              disabled={resendingGiftKey === `${g.id}:recipient`}
+                              onClick={() => void handleResendGift(g, 'recipient')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-foreground/15 bg-white text-[11px] font-medium text-foreground/80 hover:border-[#8B1538] disabled:opacity-50"
+                            >
+                              <Mail aria-hidden="true" className="w-3 h-3" />
+                              {resendingGiftKey === `${g.id}:recipient`
+                                ? 'Sending...'
+                                : 'Resend to Recipient'}
+                            </button>
+                          )}
+
+                          {g.buyerEmail && (
+                            <button
+                              type="button"
+                              disabled={resendingGiftKey === `${g.id}:buyer`}
+                              onClick={() => void handleResendGift(g, 'buyer')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-foreground/15 bg-white text-[11px] font-medium text-foreground/80 hover:border-[#8B1538] disabled:opacity-50"
+                            >
+                              <Send aria-hidden="true" className="w-3 h-3" />
+                              {resendingGiftKey === `${g.id}:buyer`
+                                ? 'Sending...'
+                                : 'Resend to Buyer'}
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteGiftId(null);
+                              setConfirmRefundGiftId(isConfirmingRefund ? null : g.id);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-foreground/15 bg-white text-[11px] font-medium text-foreground/70 hover:border-[#C83E4D] hover:text-[#C83E4D]"
+                          >
+                            <RotateCcw aria-hidden="true" className="w-3 h-3" />
+                            {isPaidStripe ? 'Refund / Void' : 'Void'}
+                          </button>
+                        </>
+                      )}
+
+                      {canDelete && !isConfirmingDelete && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmRefundGiftId(null);
+                            setConfirmDeleteGiftId(g.id);
+                          }}
+                          title="Delete gift certificate record"
+                          className="p-2 rounded-xl border border-foreground/12 bg-white text-foreground/55 hover:border-[#C83E4D] hover:text-[#C83E4D] transition-colors"
+                        >
+                          <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Inline 2-step Refund / Void confirmation */}
+                  {isConfirmingRefund && (
+                    <div className="rounded-xl bg-white border border-[#C83E4D]/30 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                      <p className="text-xs text-foreground/80">
+                        {isPaidStripe
+                          ? `Refund $${((g.stripeAmountPaidCents ?? g.amountCents) / 100).toFixed(0)} via Stripe and void code ${g.code}, or void without touching Stripe?`
+                          : `Void gift code ${g.code} so it can no longer be redeemed?`}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={refundingGiftId === g.id}
+                          onClick={() => setConfirmRefundGiftId(null)}
+                          className="px-3 py-1.5 rounded-lg border border-foreground/15 bg-white text-[11px] font-medium text-foreground/75"
+                        >
+                          Cancel
+                        </button>
+                        {isPaidStripe && (
+                          <button
+                            type="button"
+                            disabled={refundingGiftId === g.id}
+                            onClick={() => void handleRefundOrVoidGift(g, true)}
+                            className="px-3 py-1.5 rounded-lg bg-[#C83E4D] hover:bg-[#A82E3C] text-white text-[11px] font-semibold"
+                          >
+                            {refundingGiftId === g.id ? 'Refunding...' : 'Refund via Stripe & Void'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={refundingGiftId === g.id}
+                          onClick={() => void handleRefundOrVoidGift(g, false)}
+                          className="px-3 py-1.5 rounded-lg bg-[#2E1A1F] hover:bg-[#42252C] text-white text-[11px] font-semibold"
+                        >
+                          {refundingGiftId === g.id ? 'Voiding...' : 'Void Code Only'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Inline 2-step Delete confirmation */}
+                  {isConfirmingDelete && (
+                    <div className="rounded-xl bg-white border border-[#C83E4D]/30 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                      <p className="text-xs text-foreground/80">
+                        Permanently delete gift certificate <strong>{g.code}</strong> ({g.recipientName})?
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={deletingGiftId === g.id}
+                          onClick={() => setConfirmDeleteGiftId(null)}
+                          className="px-3 py-1.5 rounded-lg border border-foreground/15 bg-white text-[11px] font-medium text-foreground/75"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingGiftId === g.id}
+                          onClick={() => void handleDeleteGift(g)}
+                          className="px-3 py-1.5 rounded-lg bg-[#C83E4D] hover:bg-[#A82E3C] text-white text-[11px] font-semibold"
+                        >
+                          {deletingGiftId === g.id ? 'Deleting...' : 'Confirm Delete'}
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>

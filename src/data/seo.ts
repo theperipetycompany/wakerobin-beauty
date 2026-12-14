@@ -45,6 +45,11 @@ export const HOMEPAGE_FAQS: FaqItem[] = [
       'Every Personal Color Analysis includes your bespoke digital Personal Color Profile prepared under your name — featuring your exact season placement, sampled Personal Color DNA, Power 5 signature shades, full seasonal palette of neutrals and accents, shades to avoid, jewelry metal guidance, curated Clean / Non-Toxic or standard makeup product recommendations, and a pocket Phone Swatch Card sized for your camera roll while shopping.',
   },
   {
+    question: 'Can I purchase a Personal Color Analysis as a gift?',
+    answer:
+      'Yes! Select "Gift a Session" in the booking section below to purchase a pre-paid 1-hour Personal Color Analysis gift certificate ($100) that never expires. You can include a personal note and choose to either email a gift invitation directly to your recipient (with zero pricing shown) or receive a printable gift certificate PDF and share link to present in person. Recipients simply click their link to pick any open time on Chiara’s calendar and upload their photos with nothing due at checkout.',
+  },
+  {
     question: 'What is your rescheduling and cancellation policy?',
     answer:
       'You can reschedule for free or request a full $100 refund anytime up to 24 hours before your scheduled appointment by emailing hello@wakerobinbeauty.com. Because Chiara privately analyzes your photos and prepares custom color demos ahead of our call, cancellations within 24 hours are non-refundable (one-time reschedules may still be accommodated when possible).',
