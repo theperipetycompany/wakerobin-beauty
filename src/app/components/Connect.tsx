@@ -1497,7 +1497,7 @@ export function Connect() {
                   <div className="rounded-3xl bg-[#FFFBF5] border-2 border-[#C9A96E]/55 p-3 shadow-md">
                     <div className="rounded-2xl border border-[#8B1538]/20 bg-gradient-to-br from-[#FFFBF5] via-[#FFF8F2] to-[#FFFDF9] px-6 py-7 sm:px-10 sm:py-9 text-center space-y-4">
                       <div className="flex justify-center">
-                        <WakerobinLogo className="h-9 sm:h-10 w-auto text-[#8B1538]" />
+                        <WakerobinLogo className="w-40 sm:w-48 h-auto text-[#8B1538]" />
                       </div>
                       <div className="text-[11px] font-semibold uppercase tracking-[0.26em] text-[#B45309]">
                         Gift Certificate
