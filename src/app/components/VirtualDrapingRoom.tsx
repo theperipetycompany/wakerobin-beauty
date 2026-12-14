@@ -983,7 +983,7 @@ export function VirtualDrapingRoom({
             Upload 1–3 Photos
             <input
               type="file"
-              accept="image/*"
+              accept="image/*,.heic,.heif"
               multiple
               onChange={onUploadPhotos}
               className="hidden"
@@ -1547,7 +1547,7 @@ export function VirtualDrapingRoom({
               {photos.length < 3 ? 'Add Photo' : 'Replace Photos'}
               <input
                 type="file"
-                accept="image/*"
+                accept="image/*,.heic,.heif"
                 multiple
                 onChange={onUploadPhotos}
                 className="hidden"
@@ -1592,7 +1592,7 @@ export function VirtualDrapingRoom({
                   Add Photo
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/*,.heic,.heif"
                     multiple
                     onChange={onUploadPhotos}
                     className="hidden"
@@ -1668,7 +1668,7 @@ export function VirtualDrapingRoom({
               Add / Upload Photos
               <input
                 type="file"
-                accept="image/*"
+                accept="image/*,.heic,.heif"
                 multiple
                 onChange={onUploadPhotos}
                 className="hidden"

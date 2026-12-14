@@ -1,4 +1,9 @@
 import {
+  convertHeicBlobToJpegBlob,
+  isHeicFile,
+  normalizePhotoFile,
+} from '@/app/utils/normalizePhotoFile';
+import {
   DEFAULT_AVAILABILITY,
   type AvailabilityConfig,
   type BookingRecord,
@@ -299,7 +304,11 @@ export async function fetchAdminPhotoBlobUrl(
     },
   );
   if (!res.ok) return null;
-  const blob = await res.blob();
+  let blob = await res.blob();
+  if (isHeicFile(blob, photo.filename)) {
+    const converted = await convertHeicBlobToJpegBlob(blob);
+    if (converted) blob = converted;
+  }
   return URL.createObjectURL(blob);
 }
 
@@ -327,6 +336,9 @@ export async function createBookingCheckout(
 ): Promise<CreateCheckoutResult> {
   if (BOOKING_API_BASE) {
     const payload = new FormData();
+    const normalizedHeadshots = await Promise.all(
+      input.headshots.map((file) => normalizePhotoFile(file)),
+    );
     payload.append('name', input.name);
     payload.append('email', input.email);
     payload.append('phone', input.phone);
@@ -337,7 +349,7 @@ export async function createBookingCheckout(
     payload.append('naturalHairDetail', input.naturalHairDetail);
     payload.append('notes', input.notes);
     payload.append('returnOrigin', window.location.origin);
-    input.headshots.forEach((file, idx) => {
+    normalizedHeadshots.forEach((file, idx) => {
       payload.append(`headshot_${idx + 1}`, file, file.name);
     });
 
@@ -545,9 +557,10 @@ export async function submitRequestedPhotos(
   const payload = new FormData();
   payload.append('token', token);
   for (const slot of [1, 2, 3] as const) {
-    const file = filesBySlot[slot];
-    if (file) {
-      payload.append(`headshot_${slot}`, file, file.name);
+    const rawFile = filesBySlot[slot];
+    if (rawFile) {
+      const normalized = await normalizePhotoFile(rawFile);
+      payload.append(`headshot_${slot}`, normalized, normalized.name);
     }
   }
 
@@ -665,8 +678,9 @@ async function removeLocalManualClient(clientId: string): Promise<void> {
   }
 }
 
-/** Gently resize very large (>3MB) headshots to max 2048px JPEG so uploads stay fast yet razor-sharp for 8× DNA zoom. */
-async function prepareManualPhotoForUpload(file: File): Promise<File> {
+/** Convert HEIC/HEIF to sRGB JPEG and gently resize very large (>3MB) headshots to max 2048px JPEG so uploads stay fast, universal, and razor-sharp for 8× DNA zoom. */
+async function prepareManualPhotoForUpload(rawFile: File): Promise<File> {
+  const file = await normalizePhotoFile(rawFile, { maxSide: 2048, quality: 0.92 });
   if (file.size <= 3 * 1024 * 1024) return file;
   return new Promise((resolve) => {
     const objectUrl = URL.createObjectURL(file);
@@ -772,7 +786,11 @@ export async function fetchAdminManualPhotoBlobUrl(
     },
   );
   if (!res.ok) return null;
-  const blob = await res.blob();
+  let blob = await res.blob();
+  if (isHeicFile(blob, photo.filename)) {
+    const converted = await convertHeicBlobToJpegBlob(blob);
+    if (converted) blob = converted;
+  }
   return URL.createObjectURL(blob);
 }
 
@@ -1551,10 +1569,15 @@ export async function redeemGiftForBooking(
     if (input.naturalHairDetail?.trim()) {
       formData.append('naturalHairDetail', input.naturalHairDetail.trim());
     }
+    const [gh1, gh2, gh3] = await Promise.all([
+      normalizePhotoFile(input.headshots[0]),
+      normalizePhotoFile(input.headshots[1]),
+      normalizePhotoFile(input.headshots[2]),
+    ]);
     formData.append('notes', input.notes.trim());
-    formData.append('headshot_1', input.headshots[0], input.headshots[0].name);
-    formData.append('headshot_2', input.headshots[1], input.headshots[1].name);
-    formData.append('headshot_3', input.headshots[2], input.headshots[2].name);
+    formData.append('headshot_1', gh1, gh1.name);
+    formData.append('headshot_2', gh2, gh2.name);
+    formData.append('headshot_3', gh3, gh3.name);
 
     const res = await fetch(`${BOOKING_API_BASE}/api/gifts/redeem`, {
       method: 'POST',

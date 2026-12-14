@@ -56,6 +56,11 @@ import {
   type WeekdayIndex,
 } from '@/data/booking';
 import {
+  isHeicFile,
+  isSupportedImageUpload,
+  normalizePhotoFiles,
+} from '@/app/utils/normalizePhotoFile';
+import {
   buildClientProfileShareUrl,
   cancelAdminManualClientCall,
   createAdminComplimentaryGift,
@@ -338,9 +343,22 @@ export function StudioSchedule({
     setShowAddManual(false);
   };
 
-  const handleAddManualFormFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const incoming = Array.from(e.target.files ?? []).filter((f) => f.type.startsWith('image/'));
+  const handleAddManualFormFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const rawIncoming = Array.from(e.target.files ?? []).filter(isSupportedImageUpload);
+    e.target.value = '';
+    if (rawIncoming.length === 0) return;
+
+    if (rawIncoming.some((f) => isHeicFile(f, f.name))) {
+      onToast('Converting iPhone HEIC photo to JPEG…');
+    }
+
+    const incoming = await normalizePhotoFiles(rawIncoming, {
+      maxSide: 2048,
+      quality: 0.92,
+      onError: (err) => onToast(err.message),
+    });
     if (incoming.length === 0) return;
+
     setNewManualFiles((prev) => {
       const remaining = Math.max(0, 3 - prev.length);
       const picked = incoming.slice(0, remaining).map((file) => {
@@ -350,7 +368,6 @@ export function StudioSchedule({
       });
       return [...prev, ...picked];
     });
-    e.target.value = '';
   };
 
   const handleRemoveManualFormFile = (idx: number) => {
@@ -1046,9 +1063,9 @@ export function StudioSchedule({
                     {newManualFiles.length === 0 ? 'Upload 1–3 Photos' : 'Add Another Photo'}
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/*,.heic,.heif"
                       multiple
-                      onChange={handleAddManualFormFiles}
+                      onChange={(e) => void handleAddManualFormFiles(e)}
                       className="hidden"
                     />
                   </label>
@@ -1092,9 +1109,9 @@ export function StudioSchedule({
                   </span>
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/*,.heic,.heif"
                     multiple
-                    onChange={handleAddManualFormFiles}
+                    onChange={(e) => void handleAddManualFormFiles(e)}
                     className="hidden"
                   />
                 </label>

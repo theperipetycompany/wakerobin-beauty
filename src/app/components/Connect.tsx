@@ -45,6 +45,10 @@ import {
   sendContactInquiry,
   validateGiftCode,
 } from '@/app/utils/bookingApi';
+import {
+  isSupportedImageUpload,
+  normalizePhotoFile,
+} from '@/app/utils/normalizePhotoFile';
 import { BookingCalendar } from '@/app/components/BookingCalendar';
 import { WakerobinLogo } from '@/app/components/WakerobinLogo';
 
@@ -321,23 +325,34 @@ export function Connect() {
     const currentSlots = [...headshotsRef.current];
 
     for (let i = 0; i < fileArr.length; i++) {
-      const file = fileArr[i];
-      const isHeic = /\.(heic|heif)$/i.test(file.name);
-      if (!file.type.startsWith('image/') && !isHeic) {
+      const rawFile = fileArr[i];
+      if (!isSupportedImageUpload(rawFile)) {
         setFormError(
-          `"${file.name}" is not a supported image file. Please upload JPG, PNG, WebP, or HEIC photos.`,
+          `"${rawFile.name}" is not a supported image file. Please upload JPG, PNG, WebP, or HEIC photos.`,
         );
         continue;
       }
-      if (file.size > MAX_HEADSHOT_BYTES) {
+      if (rawFile.size > MAX_HEADSHOT_BYTES) {
         setFormError(
-          `"${file.name}" exceeds 15 MB. Please upload a smaller high-resolution photo.`,
+          `"${rawFile.name}" exceeds 15 MB. Please upload a smaller high-resolution photo.`,
         );
         continue;
       }
 
       const targetSlot = i === 0 ? startSlot : currentSlots.findIndex((s) => s === null);
       if (targetSlot === -1) break;
+
+      let file: File;
+      try {
+        file = await normalizePhotoFile(rawFile, { maxSide: 2400, quality: 0.92 });
+      } catch (err) {
+        setFormError(
+          err instanceof Error
+            ? err.message
+            : `Could not convert "${rawFile.name}". Please upload a JPG or PNG photo.`,
+        );
+        continue;
+      }
 
       const previewUrl = URL.createObjectURL(file);
       const dims = await readImageDimensions(previewUrl);

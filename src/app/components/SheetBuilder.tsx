@@ -77,6 +77,11 @@ import {
   type CreateManualClientFormInput,
 } from '@/app/components/StudioSchedule';
 import {
+  isHeicFile,
+  isSupportedImageUpload,
+  normalizePhotoFiles,
+} from '@/app/utils/normalizePhotoFile';
+import {
   buildClientProfileShareUrl,
   deleteAdminManualClient,
   fetchAdminManualClients,
@@ -940,8 +945,20 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
     };
   }, []);
 
-  const handleUploadPhotos = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []).filter((f) => f.type.startsWith('image/'));
+  const handleUploadPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const rawFiles = Array.from(e.target.files ?? []).filter(isSupportedImageUpload);
+    e.target.value = '';
+    if (rawFiles.length === 0) return;
+
+    if (rawFiles.some((f) => isHeicFile(f, f.name))) {
+      showToast('Converting iPhone HEIC photo to JPEG…');
+    }
+
+    const files = await normalizePhotoFiles(rawFiles, {
+      maxSide: 2048,
+      quality: 0.92,
+      onError: (err) => showToast(err.message),
+    });
     if (files.length === 0) return;
 
     setClientPhotos((prev) => {
@@ -986,7 +1003,6 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
       setCoverPhotoIndex(0);
     }
     setHasUnsavedChanges(true);
-    e.target.value = '';
   };
 
   const handleRemovePhoto = (idxToRemove: number) => {
@@ -2003,7 +2019,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                       {clientPhotos.length === 0 ? 'Upload Headshot' : 'Add Photo'}
                       <input
                         type="file"
-                        accept="image/*"
+                        accept="image/*,.heic,.heif"
                         multiple
                         onChange={handleUploadPhotos}
                         className="hidden"
@@ -2348,7 +2364,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                   {clientPhotos.length > 0 ? 'Add / Upload Photos' : 'Upload 1–3 Photos'}
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/*,.heic,.heif"
                     multiple
                     onChange={handleUploadPhotos}
                     className="hidden"

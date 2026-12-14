@@ -20,6 +20,10 @@ import {
   getTimezoneShortLabel,
 } from '@/data/booking';
 import {
+  isSupportedImageUpload,
+  normalizePhotoFile,
+} from '@/app/utils/normalizePhotoFile';
+import {
   fetchPhotoRequestDetails,
   submitRequestedPhotos,
   type PhotoRequestDetails,
@@ -119,17 +123,28 @@ export function PhotoUploadRequestPage({ token, onDismiss }: PhotoUploadRequestP
     };
   }, []);
 
-  const assignFileToSlot = async (slot: 1 | 2 | 3, file: File) => {
+  const assignFileToSlot = async (slot: 1 | 2 | 3, rawFile: File) => {
     setFormError(null);
-    const isHeic = /\.(heic|heif)$/i.test(file.name);
-    if (!file.type.startsWith('image/') && !isHeic) {
+    if (!isSupportedImageUpload(rawFile)) {
       setFormError(
-        `"${file.name}" is not a supported image file. Please upload a JPG, PNG, WebP, or HEIC photo.`,
+        `"${rawFile.name}" is not a supported image file. Please upload a JPG, PNG, WebP, or HEIC photo.`,
       );
       return;
     }
-    if (file.size > MAX_HEADSHOT_BYTES) {
-      setFormError(`"${file.name}" exceeds 15 MB. Please upload a smaller high-resolution photo.`);
+    if (rawFile.size > MAX_HEADSHOT_BYTES) {
+      setFormError(`"${rawFile.name}" exceeds 15 MB. Please upload a smaller high-resolution photo.`);
+      return;
+    }
+
+    let file: File;
+    try {
+      file = await normalizePhotoFile(rawFile, { maxSide: 2400, quality: 0.92 });
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : `Could not convert "${rawFile.name}". Please upload a JPG or PNG photo.`,
+      );
       return;
     }
 
