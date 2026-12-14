@@ -52,6 +52,129 @@ export interface ClosetNoteRow {
 
 export type LeanMode = 'pure' | 'sister' | 'balanced';
 
+export type SkinUndertoneId = 'cool' | 'cool-neutral' | 'neutral' | 'warm-neutral' | 'warm';
+export type SurfaceCastId = 'even' | 'redness' | 'tan-glow' | 'olive';
+
+export const SKIN_UNDERTONE_OPTIONS: ReadonlyArray<{
+  id: SkinUndertoneId;
+  label: string;
+  dotHex: string;
+  short: string;
+}> = [
+  { id: 'cool', label: 'Cool', dotHex: '#B89FC0', short: 'Blue / Rosy Base' },
+  { id: 'cool-neutral', label: 'Cool-Neutral', dotHex: '#C7B0C4', short: 'Cool-Leaning Neutral' },
+  { id: 'neutral', label: 'Neutral', dotHex: '#D6BEAC', short: 'Balanced Base' },
+  { id: 'warm-neutral', label: 'Warm-Neutral', dotHex: '#DFBE99', short: 'Warm-Leaning Neutral' },
+  { id: 'warm', label: 'Warm', dotHex: '#E8B872', short: 'Golden / Peach Base' },
+];
+
+export const SURFACE_CAST_OPTIONS: ReadonlyArray<{
+  id: SurfaceCastId;
+  label: string;
+  dotHex: string;
+  short: string;
+}> = [
+  { id: 'even', label: 'Even Surface', dotHex: '#E4D0C2', short: 'Minimal Surface Shift' },
+  { id: 'redness', label: 'Rosy / Redness', dotHex: '#E39AA2', short: 'Surface Pinkness or Flushing' },
+  { id: 'tan-glow', label: 'Golden / Tan', dotHex: '#C98A49', short: 'Sun-Kissed Surface Warmth' },
+  { id: 'olive', label: 'Olive Cast', dotHex: '#A7AA7F', short: 'Muted Greenish-Gold Cast' },
+];
+
+export function getDefaultSkinUndertoneForSeason(seasonSlug: string): SkinUndertoneId {
+  const type = getColorTypeBySlug(seasonSlug);
+  if (!type) return 'neutral';
+  const temp = type.dimensions.temperature;
+  if (temp <= 15) return 'cool';
+  if (temp < 50) return 'cool-neutral';
+  if (temp >= 85) return 'warm';
+  return 'warm-neutral';
+}
+
+export function buildUndertoneCastStatement(
+  undertone: SkinUndertoneId,
+  cast: SurfaceCastId,
+): string {
+  const map: Record<SkinUndertoneId, Record<SurfaceCastId, string>> = {
+    cool: {
+      even: 'Your skin carries a true cool (blue-rosy) undertone with an even surface cast — cool blue-based colors and silver echo your natural clarity effortlessly.',
+      redness:
+        'Your skin carries a true cool undertone with a rosy surface cast — cool, blue-based shades and silver calm surface flushing and keep your complexion looking even and luminous.',
+      'tan-glow':
+        'Your skin carries a true cool undertone beneath a golden surface tan — even when sun-kissed warmth sits on top, your permanent undertone remains cool, so blue-based hues and silver still flatter you most.',
+      olive:
+        'Your skin carries a true cool undertone beneath a muted olive surface cast — olive overtone can mask coolness at first glance, yet cool blue-based tones and silver clear away sallowness immediately.',
+    },
+    'cool-neutral': {
+      even: 'Your skin carries a cool-neutral undertone with an even surface cast — cool-leaning hues and silver harmonize effortlessly while allowing gentle neutral balance.',
+      redness:
+        'Your skin carries a cool-neutral undertone with a rosy surface cast — cool, balanced shades and silver soothe surface pinkness without looking stark.',
+      'tan-glow':
+        'Your skin carries a cool-neutral undertone beneath a golden surface tan — surface warmth may make you look slightly warmer in summer, yet cool-leaning colors and silver remain your most flattering base.',
+      olive:
+        'Your skin carries a cool-neutral undertone beneath a soft olive surface cast — olive overtone can disguise a cool base, so cool-leaning shades and silver keep your skin bright and clear.',
+    },
+    neutral: {
+      even: 'Your skin carries a balanced neutral undertone with an even surface cast — harmonious mid-temperature colors flatter you best without swinging too icy or overly orange.',
+      redness:
+        'Your skin carries a balanced neutral undertone with a rosy surface cast — surface redness can make skin appear cooler than it is, so calm, balanced shades even out your complexion cleanly.',
+      'tan-glow':
+        'Your skin carries a balanced neutral undertone beneath a golden surface tan — sun-kissed warmth sits on the surface while your balanced base shines in colors clear of extreme iciness or heavy orange.',
+      olive:
+        'Your skin carries a balanced neutral undertone beneath a soft olive surface cast — balanced, harmonious shades bring out your natural glow without emphasizing greenish-yellow shadows.',
+    },
+    'warm-neutral': {
+      even: 'Your skin carries a warm-neutral undertone with an even surface cast — sunlit warm-leaning colors and soft gold bring out your natural radiance effortlessly.',
+      redness:
+        'Your skin carries a warm-neutral undertone beneath a rosy surface cast — surface pinkness can easily look cool at first glance, yet gentle warmth and gold actually calm the redness and brighten your skin.',
+      'tan-glow':
+        'Your skin carries a warm-neutral undertone with a golden surface cast — surface warmth reinforces your natural golden base, making warm-leaning hues and soft gold glow seamlessly.',
+      olive:
+        'Your skin carries a warm-neutral undertone with a soft olive surface cast — warm earthy greens, golden neutrals, and soft gold harmonize with your olive cast and bring instant vibrancy.',
+    },
+    warm: {
+      even: 'Your skin carries a true warm (golden-peach) undertone with an even surface cast — warm yellow-based colors and polished gold illuminate your complexion effortlessly.',
+      redness:
+        'Your skin carries a true warm undertone beneath a rosy surface cast — surface flushing often tricks warm skin into looking cool, yet warm peach, golden hues, and yellow gold calm the redness immediately.',
+      'tan-glow':
+        'Your skin carries a true warm undertone with a golden sun-kissed surface cast — warm surface radiance amplifies your golden base, making rich warm hues and yellow gold look luminous.',
+      olive:
+        'Your skin carries a true warm undertone with a golden-olive surface cast — warm earthy greens, spiced neutrals, and rich gold bring your complexion to life while cool greys dull it.',
+    },
+  };
+  return map[undertone][cast];
+}
+
+export function resolveUndertoneCast(data: Pick<
+  PersonalizedSheetData,
+  'seasonSlug' | 'skinUndertone' | 'surfaceCast' | 'undertoneCastNote'
+>): {
+  undertoneId: SkinUndertoneId;
+  castId: SurfaceCastId;
+  undertoneLabel: string;
+  undertoneDotHex: string;
+  castLabel: string;
+  castDotHex: string;
+  statement: string;
+} {
+  const undertoneId = data.skinUndertone ?? getDefaultSkinUndertoneForSeason(data.seasonSlug);
+  const castId = data.surfaceCast ?? 'even';
+  const undertoneOpt =
+    SKIN_UNDERTONE_OPTIONS.find((o) => o.id === undertoneId) ?? SKIN_UNDERTONE_OPTIONS[2];
+  const castOpt = SURFACE_CAST_OPTIONS.find((o) => o.id === castId) ?? SURFACE_CAST_OPTIONS[0];
+  const statement =
+    data.undertoneCastNote?.trim() || buildUndertoneCastStatement(undertoneId, castId);
+
+  return {
+    undertoneId,
+    castId,
+    undertoneLabel: undertoneOpt.label,
+    undertoneDotHex: undertoneOpt.dotHex,
+    castLabel: castOpt.label,
+    castDotHex: castOpt.dotHex,
+    statement,
+  };
+}
+
 export interface ClosetPresetOption {
   id: string;
   chipLabel: string;
@@ -286,6 +409,9 @@ export interface PersonalizedSheetData {
   wheelNote: string;
   contrastLevel: string;
   contrastNote: string;
+  skinUndertone?: SkinUndertoneId;
+  surfaceCast?: SurfaceCastId;
+  undertoneCastNote?: string;
   colorDna: DnaSwatch[];
   powerFive: PowerSwatch[];
   anchorNeutrals: AnchorNeutral[];
@@ -581,6 +707,8 @@ export function createDefaultSheetForSeason(
 
   const now = new Date();
   const monthYear = now.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const defaultUndertone = getDefaultSkinUndertoneForSeason(type.slug);
+  const defaultCast: SurfaceCastId = 'even';
 
   return {
     id: `draft-${Date.now()}`,
@@ -592,6 +720,9 @@ export function createDefaultSheetForSeason(
     wheelNote: `Your coloring sits squarely in ${type.name} (Primary: ${type.primaryTrait}, Secondary: ${type.secondaryTrait}) with a harmonious flow toward ${sister.name}. You can selectively borrow ${sister.name} tones while staying anchored in your core palette.`,
     contrastLevel: contrast.level,
     contrastNote: contrast.note,
+    skinUndertone: defaultUndertone,
+    surfaceCast: defaultCast,
+    undertoneCastNote: buildUndertoneCastStatement(defaultUndertone, defaultCast),
     colorDna: [
       { feature: 'Skin Undertone', label: isWarm ? 'Warm Neutral Skin' : 'Cool Neutral Skin', hex: isWarm ? '#E7C8B3' : '#E8CFCB' },
       { feature: 'Natural Hair', label: `${type.family} Hair Tone`, hex: type.palette.darkNeutrals[0].hex },
@@ -641,6 +772,10 @@ export const SAMPLE_CLIENT_SHEET: PersonalizedSheetData = {
   contrastLevel: 'Medium-Low Contrast',
   contrastNote:
     'Your features blend smoothly without stark dark-to-light jumps. Tonal dressing (pairing mid-tones with soft lights) looks effortlessly elevated on you, whereas high-contrast jet black + optic white feels abrupt.',
+  skinUndertone: 'cool',
+  surfaceCast: 'redness',
+  undertoneCastNote:
+    'Your skin carries a true cool (blue-rosy) undertone with a light rosy surface cast — cool, blue-based shades like Wedgewood Blue and Dusty Rose calm surface flushing and keep your complexion looking even and luminous.',
   colorDna: [
     { feature: 'Skin Undertone', label: 'Cool Rosy Porcelain', hex: '#E8CFCB' },
     { feature: 'Natural Hair', label: 'Cool Ash Brown', hex: '#6F635D' },

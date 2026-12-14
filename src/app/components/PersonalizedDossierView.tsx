@@ -6,7 +6,10 @@ import {
   ensureFoundationInMakeupProducts,
   type MakeupBrandTier,
 } from '@/data/makeupProducts';
-import type { PersonalizedSheetData } from '@/data/sheetDefaults';
+import {
+  resolveUndertoneCast,
+  type PersonalizedSheetData,
+} from '@/data/sheetDefaults';
 import { WakerobinLogo } from '@/app/components/WakerobinLogo';
 
 function getReadableTextOnHex(hex: string): string {
@@ -50,6 +53,7 @@ export function PersonalizedDossier({
     data.makeupProducts,
   );
   const hasMakeupProducts = makeupTier !== 'none' && makeupProducts.length > 0;
+  const undertoneCast = resolveUndertoneCast(data);
 
   return (
     <article className="dossier-printable rounded-2xl sm:rounded-3xl overflow-hidden print:overflow-visible bg-[#FFFBF5] border border-foreground/12 shadow-2xl print:shadow-none print:border-0 print:rounded-none print:bg-white">
@@ -239,13 +243,45 @@ export function PersonalizedDossier({
               )}
             </div>
 
-            <div className="rounded-2xl print:rounded-xl border border-foreground/10 bg-white p-5 sm:p-6 print:p-4">
-              <div className="text-[11px] print:text-[10px] font-semibold uppercase tracking-[0.18em] text-[#8B1538] mb-2 print:mb-1.5">
-                Personal Contrast: {data.contrastLevel}
+            <div className="rounded-2xl print:rounded-xl border border-foreground/10 bg-white p-5 sm:p-6 print:p-4 flex flex-col justify-between">
+              <div>
+                <div className="text-[11px] print:text-[10px] font-semibold uppercase tracking-[0.18em] text-[#8B1538] mb-2 print:mb-1.5">
+                  Personal Contrast: {data.contrastLevel}
+                </div>
+                <p className="text-sm print:text-xs text-foreground/85 leading-relaxed">
+                  {data.contrastNote}
+                </p>
               </div>
-              <p className="text-sm print:text-xs text-foreground/85 leading-relaxed">
-                {data.contrastNote}
-              </p>
+
+              <div className="mt-4 pt-3.5 print:mt-2.5 print:pt-2 border-t border-foreground/8 space-y-2 print:space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2 print:gap-1.5">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#FFFBF5] border border-foreground/10 text-[11px] print:text-[10px] text-foreground/85">
+                    <span
+                      aria-hidden="true"
+                      className="w-2.5 h-2.5 rounded-full border border-black/10 shrink-0"
+                      style={{ backgroundColor: undertoneCast.undertoneDotHex }}
+                    />
+                    <span className="text-foreground/60">Undertone:</span>{' '}
+                    <strong className="font-semibold text-foreground">
+                      {undertoneCast.undertoneLabel}
+                    </strong>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#FFFBF5] border border-foreground/10 text-[11px] print:text-[10px] text-foreground/85">
+                    <span
+                      aria-hidden="true"
+                      className="w-2.5 h-2.5 rounded-full border border-black/10 shrink-0"
+                      style={{ backgroundColor: undertoneCast.castDotHex }}
+                    />
+                    <span className="text-foreground/60">Surface Cast:</span>{' '}
+                    <strong className="font-semibold text-foreground">
+                      {undertoneCast.castLabel}
+                    </strong>
+                  </span>
+                </div>
+                <p className="text-sm print:text-xs text-foreground/85 leading-relaxed">
+                  {undertoneCast.statement}
+                </p>
+              </div>
             </div>
           </div>
         </section>

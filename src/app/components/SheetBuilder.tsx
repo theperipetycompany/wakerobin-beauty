@@ -41,15 +41,22 @@ import {
   CONTRAST_OPTIONS,
   NEUTRAL_DNA_PLACEHOLDER_HEX,
   SAMPLE_CLIENT_SHEET,
+  SKIN_UNDERTONE_OPTIONS,
+  SURFACE_CAST_OPTIONS,
+  buildUndertoneCastStatement,
   buildWheelCopy,
   createDefaultSheetForSeason,
   createManualClientId,
   createUntypedSheet,
+  getDefaultSkinUndertoneForSeason,
   hasUnpublishedProfileChanges,
+  resolveUndertoneCast,
   type ClientPhotoSlot,
   type LeanMode,
   type ManualClientRecord,
   type PersonalizedSheetData,
+  type SkinUndertoneId,
+  type SurfaceCastId,
 } from '@/data/sheetDefaults';
 import {
   MAKEUP_TRACKS,
@@ -767,6 +774,8 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
     // If Chiara already starred Power 5 drapes during untyped analysis, preserve those picks
     const preservedPowerFive =
       !sheet.seasonSlug && sheet.powerFive.length > 0 ? sheet.powerFive : fresh.powerFive;
+    const nextUndertone = getDefaultSkinUndertoneForSeason(newSlug);
+    const nextCast: SurfaceCastId = sheet.surfaceCast ?? 'even';
 
     updateSheet({
       ...fresh,
@@ -779,6 +788,9 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
       clientNotes: sheet.clientNotes,
       chiaraNote: sheet.chiaraNote || fresh.chiaraNote,
       leanMode,
+      skinUndertone: nextUndertone,
+      surfaceCast: nextCast,
+      undertoneCastNote: buildUndertoneCastStatement(nextUndertone, nextCast),
       makeupBrandTier: targetTier,
       makeupProducts: getDefaultMakeupProducts(newSlug, targetTier),
       subPlacement: wheelCopy.subPlacement,
@@ -874,6 +886,31 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
       contrastLevel: level,
       contrastNote: CONTRAST_DESCRIPTIONS[level],
     }));
+  };
+
+  const handleSelectSkinUndertone = (undertone: SkinUndertoneId) => {
+    updateSheet((prev) => {
+      const cast: SurfaceCastId = prev.surfaceCast ?? 'even';
+      return {
+        ...prev,
+        skinUndertone: undertone,
+        surfaceCast: cast,
+        undertoneCastNote: buildUndertoneCastStatement(undertone, cast),
+      };
+    });
+  };
+
+  const handleSelectSurfaceCast = (cast: SurfaceCastId) => {
+    updateSheet((prev) => {
+      const undertone: SkinUndertoneId =
+        prev.skinUndertone ?? getDefaultSkinUndertoneForSeason(prev.seasonSlug);
+      return {
+        ...prev,
+        skinUndertone: undertone,
+        surfaceCast: cast,
+        undertoneCastNote: buildUndertoneCastStatement(undertone, cast),
+      };
+    });
   };
 
   const handleToggleClosetPreset = (presetId: string) => {
@@ -2155,6 +2192,143 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                   </div>
                 </div>
               )}
+
+              {season && (() => {
+                const resolvedUc = resolveUndertoneCast(sheet);
+                return (
+                  <div className="pt-4 border-t border-foreground/10 space-y-4">
+                    <div className="grid md:grid-cols-2 gap-4">
+                      <div>
+                        <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-foreground/70 mb-2">
+                          Client Skin Undertone
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {SKIN_UNDERTONE_OPTIONS.map((opt) => {
+                            const active = resolvedUc.undertoneId === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => handleSelectSkinUndertone(opt.id)}
+                                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border transition-all ${
+                                  active
+                                    ? 'border-[#8B1538] bg-[#8B1538] text-white shadow-xs'
+                                    : 'border-foreground/15 bg-[#FFFBF5] text-foreground/80 hover:border-foreground/35'
+                                }`}
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className={`w-2.5 h-2.5 rounded-full shrink-0 border ${
+                                    active ? 'border-white/50' : 'border-black/15'
+                                  }`}
+                                  style={{ backgroundColor: opt.dotHex }}
+                                />
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-foreground/70 mb-2">
+                          Surface Cast (Overtone)
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {SURFACE_CAST_OPTIONS.map((opt) => {
+                            const active = resolvedUc.castId === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => handleSelectSurfaceCast(opt.id)}
+                                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border transition-all ${
+                                  active
+                                    ? 'border-[#2E1A1F] bg-[#2E1A1F] text-[#FFFBF5] shadow-xs'
+                                    : 'border-foreground/15 bg-[#FFFBF5] text-foreground/80 hover:border-foreground/35'
+                                }`}
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className={`w-2.5 h-2.5 rounded-full shrink-0 border ${
+                                    active ? 'border-white/50' : 'border-black/15'
+                                  }`}
+                                  style={{ backgroundColor: opt.dotHex }}
+                                />
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                        <label
+                          htmlFor="undertone-cast-statement"
+                          className="text-[11px] font-semibold uppercase tracking-[0.16em] text-foreground/70"
+                        >
+                          Undertone &amp; Surface Cast Statement
+                        </label>
+                        <div className="flex items-center gap-2.5">
+                          <span className="text-[11px] text-foreground/55">
+                            Shown in Personal Contrast · click pills above or edit freely
+                          </span>
+                          {sheet.undertoneCastNote !== undefined &&
+                            sheet.undertoneCastNote.trim() !==
+                              buildUndertoneCastStatement(
+                                resolvedUc.undertoneId,
+                                resolvedUc.castId,
+                              ) && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateSheet((prev) => ({
+                                    ...prev,
+                                    skinUndertone: resolvedUc.undertoneId,
+                                    surfaceCast: resolvedUc.castId,
+                                    undertoneCastNote: buildUndertoneCastStatement(
+                                      resolvedUc.undertoneId,
+                                      resolvedUc.castId,
+                                    ),
+                                  }))
+                                }
+                                className="text-[11px] font-medium text-[#8B1538] hover:underline"
+                              >
+                                Reset default
+                              </button>
+                            )}
+                        </div>
+                      </div>
+                      <textarea
+                        id="undertone-cast-statement"
+                        rows={2}
+                        value={
+                          sheet.undertoneCastNote !== undefined
+                            ? sheet.undertoneCastNote
+                            : resolvedUc.statement
+                        }
+                        onChange={(e) =>
+                          updateSheet((prev) => ({
+                            ...prev,
+                            skinUndertone: resolvedUc.undertoneId,
+                            surfaceCast: resolvedUc.castId,
+                            undertoneCastNote: e.target.value,
+                          }))
+                        }
+                        placeholder={buildUndertoneCastStatement(
+                          resolvedUc.undertoneId,
+                          resolvedUc.castId,
+                        )}
+                        className={inputClass}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
             </section>
 
             {/* CARD 2: Tap-to-Sample Personal Color DNA (works across all 3 photos, even before typing!) */}
