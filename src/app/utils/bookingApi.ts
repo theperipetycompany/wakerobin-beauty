@@ -325,10 +325,55 @@ export interface CreateCheckoutInput {
   headshots: [File, File, File];
 }
 
+export async function verifyStudioPasscode(passcode: string): Promise<{ ok: true }> {
+  const trimmed = passcode.trim();
+  if (!trimmed) {
+    throw new Error('Please enter your studio passcode.');
+  }
+
+  if (BOOKING_API_BASE) {
+    const res = await fetch(`${BOOKING_API_BASE}/api/admin/auth/verify`, {
+      method: 'POST',
+      headers: { 'X-Studio-Passcode': trimmed },
+    });
+    if (res.status === 429) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(
+        errData.error || 'Too many failed passcode attempts. Please wait 15 minutes and try again.',
+      );
+    }
+    if (!res.ok) {
+      throw new Error('Incorrect passcode. Please try again.');
+    }
+    return { ok: true };
+  }
+
+  // Local offline preview mode (only when VITE_BOOKING_API_URL is unset)
+  return { ok: true };
+}
+
+export async function releaseCancelledCheckoutHold(token: string): Promise<boolean> {
+  const cleaned = token.trim();
+  if (!cleaned || !BOOKING_API_BASE) return false;
+  try {
+    const res = await fetch(`${BOOKING_API_BASE}/api/bookings/cancel-hold`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: cleaned }),
+    });
+    if (!res.ok) return false;
+    const data = (await res.json().catch(() => ({}))) as { released?: boolean };
+    return Boolean(data.released);
+  } catch {
+    return false;
+  }
+}
+
 export interface CreateCheckoutResult {
   mode: 'live' | 'preview';
   checkoutUrl?: string;
-  booking: BookingRecord;
+  bookingId?: string;
+  booking?: BookingRecord;
 }
 
 export async function createBookingCheckout(
@@ -363,8 +408,17 @@ export async function createBookingCheckout(
       throw new Error(errData.error || 'Could not start Stripe checkout. Please try again.');
     }
 
-    const data = (await res.json()) as { checkoutUrl: string; booking: BookingRecord };
-    return { mode: 'live', checkoutUrl: data.checkoutUrl, booking: data.booking };
+    const data = (await res.json()) as {
+      checkoutUrl: string;
+      bookingId?: string;
+      booking?: BookingRecord;
+    };
+    return {
+      mode: 'live',
+      checkoutUrl: data.checkoutUrl,
+      bookingId: data.bookingId,
+      booking: data.booking,
+    };
   }
 
   // Local preview mode: store compact thumbnail previews in localStorage so Chiara can test

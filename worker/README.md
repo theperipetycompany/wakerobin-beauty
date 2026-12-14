@@ -37,7 +37,7 @@ npx wrangler secret put TWILIO_AUTH_TOKEN
 npx wrangler secret put TWILIO_FROM_NUMBER
 npx wrangler secret put CHIARA_PHONE_NUMBER
 ```
-*(Phone numbers use E.164 format, e.g. `+15551234567`. Keep `STUDIO_PASSCODE` matched to `/studio` — if you set a custom one instead of `wakerobin2026`, also add `VITE_STUDIO_PASSCODE` in GitHub Repo Settings → Secrets → Actions.)*
+*(Phone numbers use E.164 format, e.g. `+15551234567`. `STUDIO_PASSCODE` is verified strictly server-side by the Worker — never put it in frontend code or `VITE_*` build env vars.)*
 
 ### 2. Connect Stripe Webhook
 In **Stripe Dashboard → Developers → Webhooks → Add endpoint**:

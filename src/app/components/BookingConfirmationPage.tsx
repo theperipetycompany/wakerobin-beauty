@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
+  AlertCircle,
   ArrowLeft,
   Calendar,
   CalendarPlus,
@@ -118,6 +119,48 @@ export function BookingConfirmationPage({ sessionId, onDismiss }: BookingConfirm
               Finalizing your Stripe checkout and preparing your private browser video room and
               calendar invite. This only takes a second.
             </p>
+          </motion.div>
+        ) : booking?.status !== 'paid' ? (
+          <motion.div
+            role="status"
+            aria-live="polite"
+            initial={{ opacity: 0, scale: 0.97, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            transition={{ duration: 0.35 }}
+            className="rounded-3xl bg-white border border-foreground/12 shadow-xl text-center p-10 sm:p-14 space-y-5"
+          >
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-[#C83E4D]/12 text-[#C83E4D] flex items-center justify-center">
+              <AlertCircle aria-hidden="true" className="w-7 h-7" />
+            </div>
+            <h1 className="text-3xl sm:text-4xl text-foreground" style={{ fontWeight: 500 }}>
+              {booking?.status === 'pending_payment'
+                ? 'Payment Still Processing'
+                : 'Unable to Confirm Reservation'}
+            </h1>
+            <p className="text-sm sm:text-base text-foreground/75 max-w-md mx-auto leading-relaxed">
+              {booking?.status === 'pending_payment'
+                ? 'Your Stripe payment is still finalizing. Once complete, your confirmation email, private video room link, and calendar invite will arrive automatically.'
+                : 'We could not find a confirmed payment for this link. If your card was charged, check your email inbox or write to '}
+              {booking?.status !== 'pending_payment' && (
+                <a
+                  href="mailto:hello@wakerobinbeauty.com"
+                  className="text-[#8B1538] font-medium underline underline-offset-2"
+                >
+                  hello@wakerobinbeauty.com
+                </a>
+              )}
+              {booking?.status !== 'pending_payment' && ' and Chiara will help right away.'}
+            </p>
+            <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => onDismiss('/#book')}
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#2E1A1F] text-[#FFFBF5] text-xs font-semibold uppercase tracking-wider hover:bg-[#42252C] transition-colors"
+              >
+                <ArrowLeft aria-hidden="true" className="w-3.5 h-3.5" />
+                Return to Booking
+              </button>
+            </div>
           </motion.div>
         ) : (
           <motion.div

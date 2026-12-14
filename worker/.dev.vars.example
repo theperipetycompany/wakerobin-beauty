@@ -3,7 +3,7 @@
 
 STRIPE_SECRET_KEY=sk_test_replace_me
 STRIPE_WEBHOOK_SECRET=whsec_replace_me
-STUDIO_PASSCODE=wakerobin2026
+STUDIO_PASSCODE=replace-with-strong-studio-passcode
 TWILIO_ACCOUNT_SID=ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 TWILIO_AUTH_TOKEN=replace_me
 TWILIO_FROM_NUMBER=+15550001111

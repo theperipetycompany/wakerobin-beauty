@@ -249,9 +249,31 @@ export function getTimezoneShortLabel(ianaTz: string): string {
   }
 }
 
+function getDateKeyInTimezone(date: Date, timeZone: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date);
+    const map: Record<string, string> = {};
+    for (const p of parts) {
+      if (p.type !== 'literal') map[p.type] = p.value;
+    }
+    if (map.year && map.month && map.day) {
+      return `${map.year}-${map.month}-${map.day}`;
+    }
+  } catch {
+    // Fallback to local date formatting
+  }
+  return formatDateKey(date);
+}
+
 /**
  * Returns the open bookable 'HH:MM' time slots for a given 'YYYY-MM-DD' date key,
- * respecting Chiara's weekly schedule, blocked dates, booking window, minimum notice,
+ * respecting Chiara's weekly schedule, blocked dates, booking window, minimum notice
+ * (evaluated in Chiara's exact studio timezone, not the visitor's browser timezone),
  * and already reserved/paid slots.
  */
 export function getAvailableSlotsForDate(
@@ -265,14 +287,24 @@ export function getAvailableSlotsForDate(
 
   if (config.blockedDates.includes(dateKey)) return [];
 
-  const targetDate = new Date(y, m - 1, d);
-  const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const maxDate = new Date(todayMidnight);
-  maxDate.setDate(maxDate.getDate() + config.bookingWindowDays);
+  const targetUtcNoon = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+  if (
+    targetUtcNoon.getUTCFullYear() !== y ||
+    targetUtcNoon.getUTCMonth() !== m - 1 ||
+    targetUtcNoon.getUTCDate() !== d
+  ) {
+    return [];
+  }
 
-  if (targetDate < todayMidnight || targetDate > maxDate) return [];
+  const studioTodayKey = getDateKeyInTimezone(now, config.timezone);
+  const [ty, tm, td] = studioTodayKey.split('-').map(Number);
+  const studioTodayNoon = new Date(Date.UTC(ty, tm - 1, td, 12, 0, 0));
+  const maxUtcNoon = new Date(studioTodayNoon);
+  maxUtcNoon.setUTCDate(maxUtcNoon.getUTCDate() + config.bookingWindowDays);
 
-  const weekday = targetDate.getDay() as WeekdayIndex;
+  if (targetUtcNoon < studioTodayNoon || targetUtcNoon > maxUtcNoon) return [];
+
+  const weekday = targetUtcNoon.getUTCDay() as WeekdayIndex;
   const configured = config.weeklySlots[weekday] ?? [];
   if (configured.length === 0) return [];
 
@@ -284,9 +316,8 @@ export function getAvailableSlotsForDate(
 
   return configured.filter((time24) => {
     if (takenSet.has(time24)) return false;
-    const [hh, mm] = time24.split(':').map(Number);
-    const slotApproxLocal = new Date(y, m - 1, d, hh, mm);
-    return slotApproxLocal.getTime() >= minAllowedMs;
+    const slotUtc = zonedWallTimeToUtc(dateKey, time24, config.timezone);
+    return slotUtc.getTime() >= minAllowedMs;
   });
 }
 

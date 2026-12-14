@@ -89,6 +89,7 @@ import {
   publishClientProfile,
   revokePublishedClientProfile,
   saveAdminManualClient,
+  verifyStudioPasscode,
 } from '@/app/utils/bookingApi';
 import { downloadPhoneSwatchCardPng } from '@/app/utils/exportPhoneCard';
 import { WakerobinLogo } from '@/app/components/WakerobinLogo';
@@ -99,9 +100,8 @@ import {
 } from '@/data/booking';
 
 const DRAFTS_STORAGE_KEY = 'wakerobin:studio-drafts:v1';
-const AUTH_SESSION_KEY = 'wakerobin:studio-unlocked';
-const STUDIO_PASSCODE =
-  (import.meta.env.VITE_STUDIO_PASSCODE as string | undefined)?.trim() || 'wakerobin2026';
+const LEGACY_AUTH_SESSION_KEY = 'wakerobin:studio-unlocked';
+const PASSCODE_SESSION_KEY = 'wakerobin:studio-passcode:v1';
 
 type EditorTab = 'schedule' | 'wheel' | 'drape' | 'build' | 'dossier' | 'phone';
 
@@ -153,11 +153,18 @@ interface SheetBuilderProps {
 }
 
 export function SheetBuilder({ navigate }: SheetBuilderProps) {
-  const [unlocked, setUnlocked] = useState<boolean>(
-    () => sessionStorage.getItem(AUTH_SESSION_KEY) === '1',
-  );
+  const [sessionPasscode, setSessionPasscode] = useState<string>(() => {
+    try {
+      sessionStorage.removeItem(LEGACY_AUTH_SESSION_KEY);
+      return sessionStorage.getItem(PASSCODE_SESSION_KEY)?.trim() ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const unlocked = sessionPasscode.length > 0;
   const [passInput, setPassInput] = useState('');
-  const [passError, setPassError] = useState(false);
+  const [passError, setPassError] = useState<string | null>(null);
+  const [unlocking, setUnlocking] = useState(false);
 
   const [drafts, setDrafts] = useState<PersonalizedSheetData[]>(() => loadSavedDrafts());
   const [manualClients, setManualClients] = useState<ManualClientRecord[]>([]);
@@ -189,7 +196,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   const cachedR2UrlsRef = useRef<Map<string, string>>(new Map());
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
 
-  const activePasscode = passInput.trim() || STUDIO_PASSCODE;
+  const activePasscode = sessionPasscode;
   const activePhoto = clientPhotos[activePhotoIndex] ?? clientPhotos[0] ?? null;
   const photoUrl = activePhoto?.url ?? null;
   const coverPhotoUrl =
@@ -1170,14 +1177,30 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
     }
   };
 
-  const handleUnlock = (e: React.FormEvent) => {
+  const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (passInput.trim() === STUDIO_PASSCODE) {
-      sessionStorage.setItem(AUTH_SESSION_KEY, '1');
-      setUnlocked(true);
-      setPassError(false);
-    } else {
-      setPassError(true);
+    const candidate = passInput.trim();
+    if (!candidate) {
+      setPassError('Please enter your studio passcode.');
+      return;
+    }
+    setUnlocking(true);
+    setPassError(null);
+    try {
+      await verifyStudioPasscode(candidate);
+      try {
+        sessionStorage.setItem(PASSCODE_SESSION_KEY, candidate);
+      } catch {
+        // Ignore private browsing sessionStorage restrictions
+      }
+      setSessionPasscode(candidate);
+      setPassInput('');
+    } catch (err) {
+      setPassError(
+        err instanceof Error ? err.message : 'Incorrect passcode. Please try again.',
+      );
+    } finally {
+      setUnlocking(false);
     }
   };
 
@@ -1212,22 +1235,26 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
               type="password"
               autoFocus
               required
+              disabled={unlocking}
               value={passInput}
               onChange={(e) => {
                 setPassInput(e.target.value);
-                setPassError(false);
+                setPassError(null);
               }}
               placeholder="Enter studio passcode"
-              className="w-full px-5 py-3.5 rounded-xl bg-[#FFFBF5] border-2 border-foreground/15 text-foreground placeholder:text-foreground/50 focus:border-[#8B1538] outline-none"
+              className="w-full px-5 py-3.5 rounded-xl bg-[#FFFBF5] border-2 border-foreground/15 text-foreground placeholder:text-foreground/50 focus:border-[#8B1538] outline-none disabled:opacity-60"
             />
             {passError && (
-              <p className="text-xs text-[#C83E4D]">Incorrect passcode. Please try again.</p>
+              <p role="alert" className="text-xs text-[#C83E4D]">
+                {passError}
+              </p>
             )}
             <button
               type="submit"
-              className="w-full py-3.5 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white text-sm font-semibold tracking-wider uppercase shadow-lg transition-all"
+              disabled={unlocking || !passInput.trim()}
+              className="w-full py-3.5 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 disabled:opacity-60 text-white text-sm font-semibold tracking-wider uppercase shadow-lg transition-all"
             >
-              Unlock Studio
+              {unlocking ? 'Verifying…' : 'Unlock Studio'}
             </button>
           </form>
 
@@ -1371,9 +1398,15 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
               <button
                 type="button"
                 onClick={() => {
-                  sessionStorage.removeItem(AUTH_SESSION_KEY);
-                  setUnlocked(false);
+                  try {
+                    sessionStorage.removeItem(PASSCODE_SESSION_KEY);
+                    sessionStorage.removeItem(LEGACY_AUTH_SESSION_KEY);
+                  } catch {
+                    // Ignore
+                  }
+                  setSessionPasscode('');
                   setPassInput('');
+                  setPassError(null);
                 }}
                 title="Lock Studio"
                 className="p-2 rounded-xl border border-foreground/15 text-foreground/65 hover:text-foreground"

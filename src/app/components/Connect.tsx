@@ -42,6 +42,7 @@ import {
   fetchPublicAvailability,
   isLiveBookingApiEnabled,
   redeemGiftForBooking,
+  releaseCancelledCheckoutHold,
   sendContactInquiry,
   validateGiftCode,
 } from '@/app/utils/bookingApi';
@@ -271,11 +272,17 @@ export function Connect() {
     const params = new URLSearchParams(window.location.search);
 
     if (params.get('booking') === 'cancelled') {
+      const holdToken = params.get('hold')?.trim();
       setCheckoutBanner(
         'Your Stripe payment was cancelled — your selected time slot has been released. You can pick another time whenever you are ready.',
       );
       const cleanUrl = `${window.location.pathname}${window.location.hash}`;
       window.history.replaceState(null, '', cleanUrl);
+      if (holdToken) {
+        void releaseCancelledCheckoutHold(holdToken).then(() => {
+          void refreshAvailability();
+        });
+      }
       return;
     }
 
@@ -296,7 +303,7 @@ export function Connect() {
       setGiftCodeInput(urlGiftCode);
       void applyGiftCode(urlGiftCode, true);
     }
-  }, [applyGiftCode]);
+  }, [applyGiftCode, refreshAvailability]);
 
   useEffect(() => {
     return () => {
@@ -542,15 +549,17 @@ export function Connect() {
       }
 
       // Preview mode completed locally — show verified confirmation card & lock slot
-      setConfirmedBooking({
-        id: result.booking.id,
-        date: result.booking.date,
-        time: result.booking.time,
-        timezone: result.booking.timezone,
-        clientName: result.booking.clientName,
-        videoRoomUrl: result.booking.videoRoomUrl,
-        mode: 'preview',
-      });
+      if (result.booking) {
+        setConfirmedBooking({
+          id: result.booking.id,
+          date: result.booking.date,
+          time: result.booking.time,
+          timezone: result.booking.timezone,
+          clientName: result.booking.clientName,
+          videoRoomUrl: result.booking.videoRoomUrl,
+          mode: 'preview',
+        });
+      }
       setSubmittedType('booking');
       setBookingData({
         name: '',

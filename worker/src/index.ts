@@ -176,7 +176,8 @@ const MAX_PUBLISHED_PROFILES = 1000;
 const MAX_GIFTS = 1000;
 const MAX_MANUAL_PHOTOS = 3;
 const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
-const SLOT_HOLD_SECONDS = 20 * 60; // 20-minute Stripe checkout reservation hold
+const SLOT_HOLD_SECONDS = 35 * 60; // 35-minute KV hold (strictly longer than 30-min Stripe Checkout expiry)
+const STRIPE_CHECKOUT_EXPIRY_SECONDS = 30 * 60;
 
 const DEFAULT_AVAILABILITY: AvailabilityConfig = {
   timezone: 'America/New_York',
@@ -241,6 +242,135 @@ async function isAuthorizedStudio(request: Request, env: RuntimeEnv): Promise<bo
   return timingSafeStringEqual(provided, expected);
 }
 
+/** Exact-origin allowlist for Stripe success_url / cancel_url redirects (prevents open redirect). */
+function resolveSafeReturnOrigin(raw: string, env: RuntimeEnv): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return env.ALLOWED_ORIGIN;
+  try {
+    const parsed = new URL(trimmed);
+    const allowed = new Set(
+      [env.ALLOWED_ORIGIN, 'http://localhost:5173', 'http://127.0.0.1:5173'].filter(Boolean),
+    );
+    if (parsed.origin === trimmed && !parsed.username && !parsed.password && allowed.has(parsed.origin)) {
+      return parsed.origin;
+    }
+  } catch {
+    // Fall back to configured origin
+  }
+  return env.ALLOWED_ORIGIN;
+}
+
+/** Lightweight per-IP KV rate limiter for public & auth endpoints. */
+async function checkIpRateLimit(
+  request: Request,
+  env: RuntimeEnv,
+  bucket: string,
+  maxRequests: number,
+  windowSeconds: number,
+): Promise<{ allowed: boolean; count: number }> {
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const key = `rl:${bucket}:${ip}`;
+  const current = parseInt((await env.BOOKING_KV.get(key)) || '0', 10);
+  if (current >= maxRequests) {
+    return { allowed: false, count: current };
+  }
+  await env.BOOKING_KV.put(key, String(current + 1), {
+    expirationTtl: Math.max(60, windowSeconds),
+  });
+  return { allowed: true, count: current + 1 };
+}
+
+function isSupportedImageFile(file: File): boolean {
+  if (file.type && file.type.startsWith('image/')) return true;
+  return /\.(heic|heif|jpe?g|png|webp|avif)$/i.test(file.name);
+}
+
+/** Validate a YYYY-MM-DD + HH:MM booking request against Chiara's real AvailabilityConfig. */
+async function validateBookableSlot(
+  env: RuntimeEnv,
+  dateStr: string,
+  timeStr: string,
+): Promise<{ ok: true; timezone: string } | { ok: false; error: string }> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || !/^\d{2}:\d{2}$/.test(timeStr)) {
+    return { ok: false, error: 'Please select a valid date and time slot.' };
+  }
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const [hh, mm] = timeStr.split(':').map(Number);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return { ok: false, error: 'Please select a valid time slot.' };
+  }
+  const utcDateCheck = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+  if (
+    utcDateCheck.getUTCFullYear() !== y ||
+    utcDateCheck.getUTCMonth() !== m - 1 ||
+    utcDateCheck.getUTCDate() !== d
+  ) {
+    return { ok: false, error: 'Please select a valid calendar date.' };
+  }
+
+  const config = await getAvailability(env);
+  if (config.blockedDates.includes(dateStr)) {
+    return {
+      ok: false,
+      error: 'That date is no longer available on Chiara’s calendar. Please choose another day.',
+    };
+  }
+
+  const weekday = utcDateCheck.getUTCDay() as WeekdayIndex;
+  const openSlots = config.weeklySlots[weekday] ?? [];
+  if (!openSlots.includes(timeStr)) {
+    return {
+      ok: false,
+      error: 'That time slot is not open on Chiara’s schedule. Please pick an available time.',
+    };
+  }
+
+  const startUtc = zonedWallTimeToUtc(dateStr, timeStr, config.timezone);
+  const nowMs = Date.now();
+  const minAllowedMs = nowMs + config.minNoticeHours * 60 * 60 * 1000;
+  const maxAllowedMs = nowMs + (config.bookingWindowDays + 1) * 24 * 60 * 60 * 1000;
+
+  if (startUtc.getTime() < minAllowedMs) {
+    return {
+      ok: false,
+      error: `Sessions require at least ${config.minNoticeHours} hours advance notice. Please choose a later slot.`,
+    };
+  }
+  if (startUtc.getTime() > maxAllowedMs) {
+    return {
+      ok: false,
+      error: `Bookings are open up to ${config.bookingWindowDays} days ahead. Please choose an earlier date.`,
+    };
+  }
+
+  return { ok: true, timezone: config.timezone };
+}
+
+/** Delete an unpaid/expired pending booking from KV, R2, and index, releasing its slot only if still owned. */
+async function purgePendingBooking(env: RuntimeEnv, booking: BookingRecord): Promise<void> {
+  const lockKey = slotLockKey(booking.date, booking.time);
+  const lockOwner = await env.BOOKING_KV.get(lockKey);
+
+  await Promise.all([
+    lockOwner === booking.id ? env.BOOKING_KV.delete(lockKey) : Promise.resolve(),
+    ...(booking.headshots ?? []).map((h) =>
+      env.HEADSHOTS_BUCKET.delete(h.key).catch(() => undefined),
+    ),
+    env.BOOKING_KV.delete(`booking:${booking.id}`),
+    booking.stripeSessionId
+      ? env.BOOKING_KV.delete(`stripe-session:${booking.stripeSessionId}`)
+      : Promise.resolve(),
+  ]);
+
+  const existingIds = (await env.BOOKING_KV.get<string[]>(BOOKINGS_INDEX_KEY, 'json')) ?? [];
+  if (existingIds.includes(booking.id)) {
+    await env.BOOKING_KV.put(
+      BOOKINGS_INDEX_KEY,
+      JSON.stringify(existingIds.filter((id) => id !== booking.id)),
+    );
+  }
+}
+
 async function getAvailability(env: RuntimeEnv): Promise<AvailabilityConfig> {
   const raw = await env.BOOKING_KV.get<AvailabilityConfig>(AVAILABILITY_KEY, 'json');
   if (!raw) return DEFAULT_AVAILABILITY;
@@ -255,13 +385,20 @@ async function getAvailability(env: RuntimeEnv): Promise<AvailabilityConfig> {
   };
 }
 
-async function listBookings(env: RuntimeEnv): Promise<BookingRecord[]> {
+async function listBookings(
+  env: RuntimeEnv,
+  opts: { includePending?: boolean } = {},
+): Promise<BookingRecord[]> {
   const ids = (await env.BOOKING_KV.get<string[]>(BOOKINGS_INDEX_KEY, 'json')) ?? [];
   const records = await Promise.all(
     ids.map((id) => env.BOOKING_KV.get<BookingRecord>(`booking:${id}`, 'json')),
   );
   return records
-    .filter((b): b is BookingRecord => b !== null)
+    .filter((b): b is BookingRecord => {
+      if (!b || b.status === 'cancelled') return false;
+      if (!opts.includePending && b.status !== 'paid') return false;
+      return true;
+    })
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
@@ -2156,14 +2293,20 @@ async function sendConfirmationEmails(env: RuntimeEnv, booking: BookingRecord): 
   const startUtc = zonedWallTimeToUtc(booking.date, booking.time, booking.timezone);
   const readableDate = formatReadableDate(booking.date);
   const readableTime = `${formatTime12(booking.time)} ${getTimezoneShort(booking.timezone, startUtc)}`;
-  const amountText = `$${(booking.amountCents / 100).toFixed(0)}`;
+  const paidCents = booking.stripeAmountPaidCents ?? booking.amountCents;
+  const amountText =
+    paidCents === 0
+      ? '$0 (Promo)'
+      : `$${(paidCents / 100).toFixed(2).replace(/\.00$/, '')}`;
   const firstName = booking.clientName.split(/\s+/)[0] || booking.clientName;
   const isGiftBooking = Boolean(booking.giftCode);
 
   const clientIcs = buildBookingIcs(booking, 'client');
   const clientIntroHtml = isGiftBooking
     ? `Hi ${escapeHtml(firstName)}, your gifted 1-hour Personal Color Analysis${booking.giftedByName ? ` from <strong>${escapeHtml(booking.giftedByName)}</strong>` : ''} with Chiara is confirmed, and your 3 daylight headshots have been received.`
-    : `Hi ${escapeHtml(firstName)}, thank you for booking your 1-hour Personal Color Analysis with Chiara. Your ${amountText} payment and 3 daylight headshots have been received.`;
+    : paidCents === 0
+      ? `Hi ${escapeHtml(firstName)}, thank you for booking your 1-hour Personal Color Analysis with Chiara. Your complimentary promo reservation and 3 daylight headshots have been received.`
+      : `Hi ${escapeHtml(firstName)}, thank you for booking your 1-hour Personal Color Analysis with Chiara. Your ${amountText} payment and 3 daylight headshots have been received.`;
   const clientPolicyHtml = isGiftBooking
     ? `<strong>24-Hour Policy:</strong> Free rescheduling anytime up to 24 hours before your session.<br/>Need to reschedule? Reply directly to this email or write to <a href="mailto:${escapeHtml(replyTo)}" style="color:#8B1538;">${escapeHtml(replyTo)}</a>.`
     : `<strong>24-Hour Policy:</strong> Free rescheduling or full refund up to 24 hours before your session. Within 24 hours, appointments are non-refundable once pre-session analysis begins.<br/>Need to reschedule or cancel? Reply directly to this email or write to <a href="mailto:${escapeHtml(replyTo)}" style="color:#8B1538;">${escapeHtml(replyTo)}</a>.`;
@@ -2235,7 +2378,9 @@ async function sendConfirmationEmails(env: RuntimeEnv, booking: BookingRecord): 
       : `Your 1-hour Personal Color Analysis with Chiara Hamilton (Wakerobin Beauty) is confirmed!`,
     isGiftBooking
       ? 'Gift certificate redeemed · 3 daylight headshots received.'
-      : `Payment received: ${amountText} · 3 daylight headshots received.`,
+      : paidCents === 0
+        ? 'Complimentary promo booking · 3 daylight headshots received.'
+        : `Payment received: ${amountText} · 3 daylight headshots received.`,
     '',
     `Date & Time: ${readableDate} at ${readableTime}`,
     booking.videoRoomUrl
@@ -3474,9 +3619,15 @@ async function sendChiaraSms(env: RuntimeEnv, booking: BookingRecord): Promise<b
           : '';
 
   const hostLink = booking.videoHostUrl || booking.videoRoomUrl;
+  const paidCents = booking.stripeAmountPaidCents ?? booking.amountCents;
+  const smsHeader = booking.giftCode
+    ? `New Wakerobin Gift Color Analysis booked (${booking.giftCode})!`
+    : paidCents === 0
+      ? `New Wakerobin Color Analysis booked ($0 Promo)!`
+      : `New Wakerobin Color Analysis booked & paid ($${(paidCents / 100).toFixed(2).replace(/\.00$/, '')})!`;
 
   const bodyText = [
-    `New Wakerobin Color Analysis booked & paid ($${(booking.amountCents / 100).toFixed(0)})!`,
+    smsHeader,
     `Client: ${booking.clientName}`,
     `When: ${booking.date} at ${formatTime12(booking.time)} (${booking.timezone})`,
     `Phone: ${booking.clientPhone}`,
@@ -3527,7 +3678,7 @@ async function sendChiaraSms(env: RuntimeEnv, booking: BookingRecord): Promise<b
 async function handlePublicAvailability(request: Request, env: RuntimeEnv): Promise<Response> {
   const [config, bookings, manualClients] = await Promise.all([
     getAvailability(env),
-    listBookings(env),
+    listBookings(env, { includePending: true }),
     listManualClients(env),
   ]);
   const reservedSlots: Array<{ date: string; time: string }> = [];
@@ -3562,50 +3713,67 @@ async function handleCreateCheckout(request: Request, env: RuntimeEnv): Promise<
     );
   }
 
+  const rl = await checkIpRateLimit(request, env, 'booking-checkout', 8, 3600);
+  if (!rl.allowed) {
+    return jsonResponse(
+      { error: 'Too many booking attempts from this connection. Please try again shortly or email hello@wakerobinbeauty.com.' },
+      request,
+      env,
+      429,
+    );
+  }
+
   const formData = await request.formData();
-  const name = String(formData.get('name') ?? '').trim();
-  const email = String(formData.get('email') ?? '').trim();
-  const phone = String(formData.get('phone') ?? '').trim();
+  const name = String(formData.get('name') ?? '').trim().slice(0, 120);
+  const email = String(formData.get('email') ?? '').trim().slice(0, 180);
+  const phone = String(formData.get('phone') ?? '').trim().slice(0, 40);
   const date = String(formData.get('date') ?? '').trim();
   const time = String(formData.get('time') ?? '').trim();
-  const timezone = String(formData.get('timezone') ?? env.STUDIO_TIMEZONE).trim();
-  const naturalHairStatus = String(formData.get('naturalHairStatus') ?? '').trim();
-  const naturalHairDetail = String(formData.get('naturalHairDetail') ?? '').trim();
-  const notes = String(formData.get('notes') ?? '').trim();
-  const returnOriginRaw = String(formData.get('returnOrigin') ?? env.ALLOWED_ORIGIN).trim();
-  const returnOrigin =
-    returnOriginRaw === env.ALLOWED_ORIGIN || returnOriginRaw.startsWith('http://localhost:')
-      ? returnOriginRaw
-      : env.ALLOWED_ORIGIN;
+  const naturalHairStatus = String(formData.get('naturalHairStatus') ?? '').trim().slice(0, 40);
+  const naturalHairDetail = String(formData.get('naturalHairDetail') ?? '').trim().slice(0, 200);
+  const notes = String(formData.get('notes') ?? '').trim().slice(0, 2000);
+  const returnOrigin = resolveSafeReturnOrigin(
+    String(formData.get('returnOrigin') ?? env.ALLOWED_ORIGIN),
+    env,
+  );
 
-  if (!name || !email || !phone || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) {
+  if (
+    !name ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+    !phone ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+    !/^\d{2}:\d{2}$/.test(time)
+  ) {
     return jsonResponse(
-      { error: 'Please complete your name, email, phone, date, and time slot.' },
+      { error: 'Please complete your name, valid email, phone, date, and time slot.' },
       request,
       env,
       400,
     );
   }
 
-  // Ensure slot is not already paid or actively held
-  const lockKey = slotLockKey(date, time);
-  const existingLock = await env.BOOKING_KV.get(lockKey);
-  if (existingLock) {
-    return jsonResponse(
-      { error: 'That time slot was just reserved. Please pick another open time on the calendar.' },
-      request,
-      env,
-      409,
-    );
+  // Validate requested date/time server-side against Chiara's real schedule & timezone
+  const slotValidation = await validateBookableSlot(env, date, time);
+  if (!slotValidation.ok) {
+    return jsonResponse({ error: slotValidation.error }, request, env, 400);
   }
+  const timezone = slotValidation.timezone;
 
-  // Validate and stream all 3 high-resolution headshots directly into R2
+  // Validate all 3 high-resolution headshot files BEFORE acquiring slot lock or uploading to R2
   const files: File[] = [];
   for (const field of ['headshot_1', 'headshot_2', 'headshot_3']) {
     const entry = formData.get(field);
     if (!(entry instanceof File) || entry.size === 0) {
       return jsonResponse(
         { error: 'All 3 headshot photos are required before proceeding to payment.' },
+        request,
+        env,
+        400,
+      );
+    }
+    if (!isSupportedImageFile(entry)) {
+      return jsonResponse(
+        { error: `"${entry.name}" is not a supported image file (JPG, PNG, WebP, or HEIC).` },
         request,
         env,
         400,
@@ -3622,122 +3790,203 @@ async function handleCreateCheckout(request: Request, env: RuntimeEnv): Promise<
     files.push(entry);
   }
 
-  const bookingId = crypto.randomUUID();
-  const uploadedHeadshots: StoredHeadshotMeta[] = [];
-
-  for (let i = 0; i < files.length; i++) {
-    const file = files[i];
-    const safeExt = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
-    const key = `bookings/${bookingId}/headshot-${i + 1}-${crypto.randomUUID()}.${safeExt || 'jpg'}`;
-    const contentType = file.type || 'image/jpeg';
-
-    await env.HEADSHOTS_BUCKET.put(key, file.stream(), {
-      httpMetadata: { contentType },
-      customMetadata: {
-        bookingId,
-        slotIndex: String(i + 1),
-        originalFilename: file.name,
-      },
-    });
-
-    uploadedHeadshots.push({
-      key,
-      filename: file.name,
-      contentType,
-    });
-  }
-
-  // Reserve slot temporarily while client finishes Stripe checkout
-  await env.BOOKING_KV.put(lockKey, bookingId, { expirationTtl: SLOT_HOLD_SECONDS });
-
-  const amountCents = Number(env.CONSULTATION_PRICE_CENTS) || 10000;
-
-  // Create Stripe Checkout Session via REST API (cards + Apple Pay + Google Pay + promo codes)
-  const stripeParams = new URLSearchParams({
-    mode: 'payment',
-    allow_promotion_codes: 'true',
-    customer_email: email,
-    success_url: `${returnOrigin}/?booking=success&session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${returnOrigin}/?booking=cancelled#book`,
-    'line_items[0][quantity]': '1',
-    'line_items[0][price_data][currency]': 'usd',
-    'line_items[0][price_data][unit_amount]': String(amountCents),
-    'line_items[0][price_data][product_data][name]': 'Personal Color Analysis — Wakerobin Beauty',
-    'line_items[0][price_data][product_data][description]': `1-Hour Virtual Session (${date} at ${formatTime12(time)} ${timezone}) + Personal Color Profile`,
-    'metadata[booking_id]': bookingId,
-    'metadata[date]': date,
-    'metadata[time]': time,
-    'metadata[client_name]': name,
-    expires_at: String(Math.floor(Date.now() / 1000) + 30 * 60),
-  });
-
-  const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body: stripeParams.toString(),
-  });
-
-  if (!stripeRes.ok) {
-    // Release slot hold and delete uploaded R2 photos on Stripe error
-    await Promise.all([
-      env.BOOKING_KV.delete(lockKey),
-      ...uploadedHeadshots.map((h) => env.HEADSHOTS_BUCKET.delete(h.key).catch(() => undefined)),
-    ]);
-    const errBody = await stripeRes.text().catch(() => '');
-    console.error(
-      JSON.stringify({
-        message: 'stripe_checkout_creation_failed',
-        status: stripeRes.status,
-        error: errBody.slice(0, 400),
-      }),
-    );
+  // Ensure slot is not already paid or actively held, then lock BEFORE uploading to minimize race window
+  const lockKey = slotLockKey(date, time);
+  const existingLock = await env.BOOKING_KV.get(lockKey);
+  if (existingLock) {
     return jsonResponse(
-      { error: 'Unable to start Stripe checkout right now. Please try again shortly.' },
+      { error: 'That time slot was just reserved. Please pick another open time on the calendar.' },
       request,
       env,
-      502,
+      409,
     );
   }
 
-  const session = (await stripeRes.json()) as { id: string; url: string };
+  const bookingId = crypto.randomUUID();
+  const cancelToken = generateSecureToken();
+  await env.BOOKING_KV.put(lockKey, bookingId, { expirationTtl: SLOT_HOLD_SECONDS });
 
-  const booking: BookingRecord = {
-    id: bookingId,
-    createdAt: new Date().toISOString(),
-    date,
-    time,
-    timezone,
-    clientName: name,
-    clientEmail: email,
-    clientPhone: phone,
-    naturalHairStatus: naturalHairStatus || undefined,
-    naturalHairDetail: naturalHairDetail || undefined,
-    notes,
-    amountCents,
-    status: 'pending_payment',
-    stripeSessionId: session.id,
-    smsSent: false,
-    emailSent: false,
-    headshots: uploadedHeadshots,
-  };
+  const uploadedHeadshots: StoredHeadshotMeta[] = [];
 
-  await saveBookingRecord(env, booking);
-  await env.BOOKING_KV.put(`stripe-session:${session.id}`, bookingId, { expirationTtl: 86400 * 7 });
+  try {
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const safeExt = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const key = `bookings/${bookingId}/headshot-${i + 1}-${crypto.randomUUID()}.${safeExt || 'jpg'}`;
+      const contentType = file.type || 'image/jpeg';
 
-  console.log(
-    JSON.stringify({
-      message: 'checkout_session_created',
-      bookingId,
+      await env.HEADSHOTS_BUCKET.put(key, file.stream(), {
+        httpMetadata: { contentType },
+        customMetadata: {
+          bookingId,
+          slotIndex: String(i + 1),
+          originalFilename: file.name.slice(0, 120),
+        },
+      });
+
+      uploadedHeadshots.push({
+        key,
+        filename: file.name.slice(0, 120),
+        contentType,
+      });
+    }
+
+    const amountCents = Number(env.CONSULTATION_PRICE_CENTS) || 10000;
+
+    // Create Stripe Checkout Session via REST API (cards + Apple Pay + Google Pay + promo codes)
+    const stripeParams = new URLSearchParams({
+      mode: 'payment',
+      allow_promotion_codes: 'true',
+      customer_email: email,
+      success_url: `${returnOrigin}/?booking=success&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${returnOrigin}/?booking=cancelled&hold=${encodeURIComponent(cancelToken)}#book`,
+      'line_items[0][quantity]': '1',
+      'line_items[0][price_data][currency]': 'usd',
+      'line_items[0][price_data][unit_amount]': String(amountCents),
+      'line_items[0][price_data][product_data][name]': 'Personal Color Analysis — Wakerobin Beauty',
+      'line_items[0][price_data][product_data][description]': `1-Hour Virtual Session (${date} at ${formatTime12(time)} ${timezone}) + Personal Color Profile`,
+      'metadata[booking_id]': bookingId,
+      'metadata[date]': date,
+      'metadata[time]': time,
+      'metadata[client_name]': name,
+      expires_at: String(Math.floor(Date.now() / 1000) + STRIPE_CHECKOUT_EXPIRY_SECONDS),
+    });
+
+    const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: stripeParams.toString(),
+    });
+
+    if (!stripeRes.ok) {
+      const currentOwner = await env.BOOKING_KV.get(lockKey);
+      await Promise.all([
+        currentOwner === bookingId ? env.BOOKING_KV.delete(lockKey) : Promise.resolve(),
+        ...uploadedHeadshots.map((h) => env.HEADSHOTS_BUCKET.delete(h.key).catch(() => undefined)),
+      ]);
+      const errBody = await stripeRes.text().catch(() => '');
+      console.error(
+        JSON.stringify({
+          message: 'stripe_checkout_creation_failed',
+          status: stripeRes.status,
+          error: errBody.slice(0, 400),
+        }),
+      );
+      return jsonResponse(
+        { error: 'Unable to start Stripe checkout right now. Please try again shortly.' },
+        request,
+        env,
+        502,
+      );
+    }
+
+    const session = (await stripeRes.json()) as { id: string; url: string };
+
+    const booking: BookingRecord = {
+      id: bookingId,
+      createdAt: new Date().toISOString(),
       date,
       time,
-      photoCount: uploadedHeadshots.length,
+      timezone,
+      clientName: name,
+      clientEmail: email,
+      clientPhone: phone,
+      naturalHairStatus: naturalHairStatus || undefined,
+      naturalHairDetail: naturalHairDetail || undefined,
+      notes,
+      amountCents,
+      status: 'pending_payment',
+      stripeSessionId: session.id,
+      smsSent: false,
+      emailSent: false,
+      headshots: uploadedHeadshots,
+    };
+
+    await saveBookingRecord(env, booking);
+    await Promise.all([
+      env.BOOKING_KV.put(`stripe-session:${session.id}`, bookingId, { expirationTtl: 86400 * 7 }),
+      env.BOOKING_KV.put(
+        `cancel-hold:${cancelToken}`,
+        JSON.stringify({ bookingId, stripeSessionId: session.id }),
+        { expirationTtl: SLOT_HOLD_SECONDS },
+      ),
+    ]);
+
+    console.log(
+      JSON.stringify({
+        message: 'checkout_session_created',
+        bookingId,
+        date,
+        time,
+        photoCount: uploadedHeadshots.length,
+      }),
+    );
+
+    return jsonResponse({ checkoutUrl: session.url, bookingId }, request, env, 201);
+  } catch (err) {
+    const currentOwner = await env.BOOKING_KV.get(lockKey).catch(() => null);
+    await Promise.all([
+      currentOwner === bookingId ? env.BOOKING_KV.delete(lockKey).catch(() => undefined) : Promise.resolve(),
+      ...uploadedHeadshots.map((h) => env.HEADSHOTS_BUCKET.delete(h.key).catch(() => undefined)),
+    ]);
+    throw err;
+  }
+}
+
+/** Immediately release a pending checkout slot hold & expire the open Stripe session when client clicks Cancel. */
+async function handleCancelCheckoutHold(request: Request, env: RuntimeEnv): Promise<Response> {
+  let token = '';
+  try {
+    const body = (await request.json()) as { token?: string };
+    token = String(body.token ?? '').trim();
+  } catch {
+    return jsonResponse({ error: 'Invalid request body.' }, request, env, 400);
+  }
+  if (!token || token.length < 16) {
+    return jsonResponse({ ok: false }, request, env, 400);
+  }
+
+  const holdKey = `cancel-hold:${token}`;
+  const hold = await env.BOOKING_KV.get<{ bookingId: string; stripeSessionId?: string }>(
+    holdKey,
+    'json',
+  );
+  if (!hold) {
+    return jsonResponse({ ok: true, released: false }, request, env);
+  }
+
+  const booking = await env.BOOKING_KV.get<BookingRecord>(`booking:${hold.bookingId}`, 'json');
+  await env.BOOKING_KV.delete(holdKey);
+
+  if (!booking || booking.status !== 'pending_payment') {
+    return jsonResponse({ ok: true, released: false }, request, env);
+  }
+
+  // Expire the open Stripe Checkout Session first so it cannot be paid later
+  if (env.STRIPE_SECRET_KEY && hold.stripeSessionId) {
+    await fetch(
+      `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(hold.stripeSessionId)}/expire`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}` },
+      },
+    ).catch(() => undefined);
+  }
+
+  await purgePendingBooking(env, booking);
+  console.log(
+    JSON.stringify({
+      message: 'checkout_hold_released_by_client',
+      bookingId: booking.id,
+      date: booking.date,
+      time: booking.time,
     }),
   );
 
-  return jsonResponse({ checkoutUrl: session.url, booking }, request, env, 201);
+  return jsonResponse({ ok: true, released: true }, request, env);
 }
 
 /**
@@ -3784,8 +4033,22 @@ async function finalizePaidBooking(
     videoHostUrl: roomInfo?.hostUrl ?? booking.videoHostUrl,
   };
 
-  // Permanently lock the booked time slot and persist updated booking
-  await env.BOOKING_KV.put(slotLockKey(booking.date, booking.time), booking.id);
+  // Permanently lock the booked time slot (without silently overwriting another booking's lock)
+  const lockKey = slotLockKey(booking.date, booking.time);
+  const currentLockOwner = await env.BOOKING_KV.get(lockKey);
+  if (currentLockOwner && currentLockOwner !== booking.id) {
+    console.error(
+      JSON.stringify({
+        message: 'slot_double_booking_conflict',
+        bookingId: booking.id,
+        conflictingOwner: currentLockOwner,
+        date: booking.date,
+        time: booking.time,
+      }),
+    );
+  } else {
+    await env.BOOKING_KV.put(lockKey, booking.id);
+  }
   await saveBookingRecord(env, updated);
 
   // Dispatch Twilio SMS + Resend email asynchronously so Stripe/client get an instant response
@@ -3839,6 +4102,7 @@ async function handleStripeWebhook(
     data: {
       object: {
         id?: string;
+        payment_status?: string;
         payment_intent?: string | null;
         amount_total?: number | null;
         metadata?: { booking_id?: string; gift_id?: string; kind?: string };
@@ -3846,58 +4110,57 @@ async function handleStripeWebhook(
     };
   };
 
+  const sessionObj = event.data?.object;
+  const isCheckoutPaid =
+    (event.type === 'checkout.session.completed' &&
+      (sessionObj?.payment_status === 'paid' ||
+        sessionObj?.payment_status === 'no_payment_required')) ||
+    event.type === 'checkout.session.async_payment_succeeded';
+
   // Handle Gift Certificate Checkout webhooks
-  const giftId = event.data?.object?.metadata?.gift_id;
+  const giftId = sessionObj?.metadata?.gift_id;
   if (giftId) {
     const gift = await env.BOOKING_KV.get<GiftCertificateRecord>(`gift:${giftId}`, 'json');
     if (!gift) return new Response('OK', { status: 200 });
 
-    if (event.type === 'checkout.session.completed' && gift.status === 'pending_payment') {
+    if (isCheckoutPaid && gift.status === 'pending_payment') {
       await finalizePaidGift(env, gift, ctx, {
         paymentIntentId:
-          typeof event.data.object.payment_intent === 'string'
-            ? event.data.object.payment_intent
-            : undefined,
+          typeof sessionObj.payment_intent === 'string' ? sessionObj.payment_intent : undefined,
         amountPaidCents:
-          typeof event.data.object.amount_total === 'number'
-            ? event.data.object.amount_total
-            : undefined,
+          typeof sessionObj.amount_total === 'number' ? sessionObj.amount_total : undefined,
       });
     } else if (event.type === 'checkout.session.expired' && gift.status === 'pending_payment') {
+      await env.BOOKING_KV.delete(`gift:${gift.id}`);
+      await env.BOOKING_KV.delete(`gift-code:${normalizeGiftCode(gift.code)}`);
+      if (gift.stripeSessionId) {
+        await env.BOOKING_KV.delete(`gift-stripe-session:${gift.stripeSessionId}`);
+      }
+      const existingIds = (await env.BOOKING_KV.get<string[]>(GIFTS_INDEX_KEY, 'json')) ?? [];
       await env.BOOKING_KV.put(
-        `gift:${gift.id}`,
-        JSON.stringify({ ...gift, status: 'cancelled', updatedAt: new Date().toISOString() }),
+        GIFTS_INDEX_KEY,
+        JSON.stringify(existingIds.filter((id) => id !== gift.id)),
       );
-      console.log(JSON.stringify({ message: 'gift_checkout_expired', giftId }));
+      console.log(JSON.stringify({ message: 'gift_checkout_expired_and_purged', giftId }));
     }
     return new Response('OK', { status: 200 });
   }
 
-  const bookingId = event.data?.object?.metadata?.booking_id;
+  const bookingId = sessionObj?.metadata?.booking_id;
   if (!bookingId) return new Response('OK', { status: 200 });
 
   const booking = await env.BOOKING_KV.get<BookingRecord>(`booking:${bookingId}`, 'json');
   if (!booking) return new Response('OK', { status: 200 });
 
-  if (event.type === 'checkout.session.completed' && booking.status !== 'paid') {
+  if (isCheckoutPaid && booking.status === 'pending_payment') {
     await finalizePaidBooking(env, booking, ctx, {
       paymentIntentId:
-        typeof event.data.object.payment_intent === 'string'
-          ? event.data.object.payment_intent
-          : undefined,
+        typeof sessionObj.payment_intent === 'string' ? sessionObj.payment_intent : undefined,
       amountPaidCents:
-        typeof event.data.object.amount_total === 'number'
-          ? event.data.object.amount_total
-          : undefined,
+        typeof sessionObj.amount_total === 'number' ? sessionObj.amount_total : undefined,
     });
   } else if (event.type === 'checkout.session.expired' && booking.status === 'pending_payment') {
-    await Promise.all([
-      env.BOOKING_KV.delete(slotLockKey(booking.date, booking.time)),
-      ...(booking.headshots ?? []).map((h) =>
-        env.HEADSHOTS_BUCKET.delete(h.key).catch(() => undefined),
-      ),
-    ]);
-    await saveBookingRecord(env, { ...booking, status: 'cancelled', headshots: [] });
+    await purgePendingBooking(env, booking);
     console.log(JSON.stringify({ message: 'booking_hold_expired_and_photos_purged', bookingId }));
   }
 
@@ -4303,6 +4566,10 @@ async function finalizePaidGift(
         : gift.stripeAmountPaidCents,
   };
   await saveGiftCertificateRecord(env, updated);
+  // Keep buyer's "View Printable Gift Certificate" email link valid indefinitely once paid
+  if (updated.stripeSessionId) {
+    await env.BOOKING_KV.put(`gift-stripe-session:${updated.stripeSessionId}`, updated.id);
+  }
 
   ctx.waitUntil(
     sendGiftEmails(env, updated).then(async ({ buyerSent, recipientSent }) => {
@@ -4338,6 +4605,16 @@ async function handleCreateGiftCheckout(request: Request, env: RuntimeEnv): Prom
     );
   }
 
+  const rl = await checkIpRateLimit(request, env, 'gift-checkout', 10, 3600);
+  if (!rl.allowed) {
+    return jsonResponse(
+      { error: 'Too many gift checkout attempts. Please try again shortly or email hello@wakerobinbeauty.com.' },
+      request,
+      env,
+      429,
+    );
+  }
+
   let body: {
     buyerName?: string;
     buyerEmail?: string;
@@ -4361,11 +4638,10 @@ async function handleCreateGiftCheckout(request: Request, env: RuntimeEnv): Prom
     body.deliveryMethod === 'buyer_only' ? 'buyer_only' : 'email_recipient';
   const personalMessage = String(body.personalMessage ?? '').trim().slice(0, 600);
 
-  const returnOriginRaw = String(body.returnOrigin ?? env.ALLOWED_ORIGIN).trim();
-  const returnOrigin =
-    returnOriginRaw === env.ALLOWED_ORIGIN || returnOriginRaw.startsWith('http://localhost:')
-      ? returnOriginRaw
-      : env.ALLOWED_ORIGIN;
+  const returnOrigin = resolveSafeReturnOrigin(
+    String(body.returnOrigin ?? env.ALLOWED_ORIGIN),
+    env,
+  );
 
   const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   if (!buyerName || !emailRe.test(buyerEmail)) {
@@ -4546,6 +4822,19 @@ async function handleVerifyGiftCheckout(
 }
 
 async function handleValidateGiftCode(request: Request, env: RuntimeEnv): Promise<Response> {
+  const rl = await checkIpRateLimit(request, env, 'gift-validate', 25, 900);
+  if (!rl.allowed) {
+    return jsonResponse(
+      {
+        valid: false,
+        error: 'Too many gift code lookups. Please wait a few minutes and try again.',
+      },
+      request,
+      env,
+      429,
+    );
+  }
+
   const url = new URL(request.url);
   const rawCode = url.searchParams.get('code')?.trim() ?? '';
   if (!rawCode) {
@@ -4599,29 +4888,50 @@ async function handleRedeemGiftBooking(
   env: RuntimeEnv,
   ctx: ExecutionContext,
 ): Promise<Response> {
+  const rl = await checkIpRateLimit(request, env, 'gift-redeem', 6, 3600);
+  if (!rl.allowed) {
+    return jsonResponse(
+      { error: 'Too many gift redemption attempts. Please try again shortly or email hello@wakerobinbeauty.com.' },
+      request,
+      env,
+      429,
+    );
+  }
+
   const formData = await request.formData();
-  const rawGiftCode = String(formData.get('giftCode') ?? '').trim();
-  const name = String(formData.get('name') ?? '').trim();
-  const email = String(formData.get('email') ?? '').trim();
-  const phone = String(formData.get('phone') ?? '').trim();
+  const rawGiftCode = String(formData.get('giftCode') ?? '').trim().slice(0, 40);
+  const name = String(formData.get('name') ?? '').trim().slice(0, 120);
+  const email = String(formData.get('email') ?? '').trim().slice(0, 180);
+  const phone = String(formData.get('phone') ?? '').trim().slice(0, 40);
   const date = String(formData.get('date') ?? '').trim();
   const time = String(formData.get('time') ?? '').trim();
-  const timezone = String(formData.get('timezone') ?? env.STUDIO_TIMEZONE).trim();
-  const naturalHairStatus = String(formData.get('naturalHairStatus') ?? '').trim();
-  const naturalHairDetail = String(formData.get('naturalHairDetail') ?? '').trim();
-  const notes = String(formData.get('notes') ?? '').trim();
+  const naturalHairStatus = String(formData.get('naturalHairStatus') ?? '').trim().slice(0, 40);
+  const naturalHairDetail = String(formData.get('naturalHairDetail') ?? '').trim().slice(0, 200);
+  const notes = String(formData.get('notes') ?? '').trim().slice(0, 2000);
 
   if (!rawGiftCode) {
     return jsonResponse({ error: 'Missing gift certificate code.' }, request, env, 400);
   }
-  if (!name || !email || !phone || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) {
+  if (
+    !name ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+    !phone ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+    !/^\d{2}:\d{2}$/.test(time)
+  ) {
     return jsonResponse(
-      { error: 'Please complete your name, email, phone, date, and time slot.' },
+      { error: 'Please complete your name, valid email, phone, date, and time slot.' },
       request,
       env,
       400,
     );
   }
+
+  const slotValidation = await validateBookableSlot(env, date, time);
+  if (!slotValidation.ok) {
+    return jsonResponse({ error: slotValidation.error }, request, env, 400);
+  }
+  const timezone = slotValidation.timezone;
 
   const gift = await findGiftByCode(env, rawGiftCode);
   if (!gift || gift.status !== 'active') {
@@ -4647,6 +4957,7 @@ async function handleRedeemGiftBooking(
   const uploadedHeadshots: StoredHeadshotMeta[] = [];
   const lockKey = slotLockKey(date, time);
   let slotLocked = false;
+  let giftMarkedRedeemed = false;
 
   try {
     const existingLock = await env.BOOKING_KV.get(lockKey);
@@ -4667,6 +4978,15 @@ async function handleRedeemGiftBooking(
         await env.BOOKING_KV.delete(redeemGuardKey);
         return jsonResponse(
           { error: 'All 3 headshot photos are required to complete your booking.' },
+          request,
+          env,
+          400,
+        );
+      }
+      if (!isSupportedImageFile(entry)) {
+        await env.BOOKING_KV.delete(redeemGuardKey);
+        return jsonResponse(
+          { error: `"${entry.name}" is not a supported image file (JPG, PNG, WebP, or HEIC).` },
           request,
           env,
           400,
@@ -4699,13 +5019,13 @@ async function handleRedeemGiftBooking(
         customMetadata: {
           bookingId,
           slotIndex: String(i + 1),
-          originalFilename: file.name,
+          originalFilename: file.name.slice(0, 120),
         },
       });
 
       uploadedHeadshots.push({
         key,
-        filename: file.name,
+        filename: file.name.slice(0, 120),
         contentType,
       });
     }
@@ -4721,6 +5041,7 @@ async function handleRedeemGiftBooking(
       redeemedByEmail: email,
     };
     await saveGiftCertificateRecord(env, updatedGift);
+    giftMarkedRedeemed = true;
 
     const draftBooking: BookingRecord = {
       id: bookingId,
@@ -4775,6 +5096,9 @@ async function handleRedeemGiftBooking(
     );
   } catch (err) {
     await env.BOOKING_KV.delete(redeemGuardKey).catch(() => undefined);
+    if (giftMarkedRedeemed) {
+      await saveGiftCertificateRecord(env, gift).catch(() => undefined);
+    }
     if (slotLocked) {
       await env.BOOKING_KV.delete(lockKey).catch(() => undefined);
     }
@@ -4955,17 +5279,26 @@ async function handleAdminRefundGift(
         `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(gift.stripeSessionId)}`,
         { headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}` } },
       );
-      if (sessionRes.ok) {
-        const session = (await sessionRes.json()) as {
-          payment_intent?: string | { id?: string } | null;
-          amount_total?: number | null;
-        };
-        paymentIntentId =
-          typeof session.payment_intent === 'string'
-            ? session.payment_intent
-            : session.payment_intent?.id;
-        if (typeof session.amount_total === 'number') amountPaidCents = session.amount_total;
+      if (!sessionRes.ok) {
+        const errText = await sessionRes.text().catch(() => '');
+        return jsonResponse(
+          {
+            error: `Could not verify Stripe session before refund (HTTP ${sessionRes.status}). Gift was kept active: ${errText.slice(0, 140)}`,
+          },
+          request,
+          env,
+          502,
+        );
       }
+      const session = (await sessionRes.json()) as {
+        payment_intent?: string | { id?: string } | null;
+        amount_total?: number | null;
+      };
+      paymentIntentId =
+        typeof session.payment_intent === 'string'
+          ? session.payment_intent
+          : session.payment_intent?.id;
+      if (typeof session.amount_total === 'number') amountPaidCents = session.amount_total;
     }
 
     if (paymentIntentId && amountPaidCents !== 0) {
@@ -5013,6 +5346,36 @@ async function handleAdminRefundGift(
     refundId,
   };
   await saveGiftCertificateRecord(env, updated);
+
+  // Send buyer a refund receipt email when a paid gift certificate is refunded via Stripe
+  if (refunded && env.RESEND_API_KEY && gift.buyerEmail?.trim()) {
+    const fromAddress = env.EMAIL_FROM?.trim() || env.DEFAULT_EMAIL_FROM;
+    const replyTo = env.REPLY_TO_EMAIL || 'hello@wakerobinbeauty.com';
+    const refundCents = gift.stripeAmountPaidCents ?? gift.amountCents;
+    const refundText = `$${(refundCents / 100).toFixed(2).replace(/\.00$/, '')}`;
+    const buyerFirst = gift.buyerName.trim().split(/\s+/)[0] || gift.buyerName;
+    await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromAddress,
+        to: [gift.buyerEmail.trim()],
+        reply_to: replyTo,
+        subject: `Gift Certificate Refunded (${refundText}) — ${gift.code}`,
+        text: [
+          `Hi ${buyerFirst},`,
+          '',
+          `Your Wakerobin Beauty gift certificate (${gift.code} for ${gift.recipientName}) has been cancelled and a full refund of ${refundText} has been issued to your original payment method${refundId ? ` (Ref: ${refundId})` : ''}.`,
+          '',
+          'Depending on your card issuer, refunds typically appear within 5–10 business days.',
+          `Questions? Reply to ${replyTo}.`,
+        ].join('\n'),
+      }),
+    }).catch(() => undefined);
+  }
 
   console.log(
     JSON.stringify({
@@ -5066,6 +5429,10 @@ export default {
 
       if (request.method === 'POST' && pathname === '/api/bookings/checkout') {
         return await handleCreateCheckout(request, env);
+      }
+
+      if (request.method === 'POST' && pathname === '/api/bookings/cancel-hold') {
+        return await handleCancelCheckoutHold(request, env);
       }
 
       if (request.method === 'GET' && pathname === '/api/bookings/verify') {
@@ -5130,11 +5497,32 @@ export default {
         return await handleGetPublishedProfile(request, env, token);
       }
 
-      // Authenticated Private Studio endpoints
+      // Authenticated Private Studio endpoints (with per-IP brute-force protection on failed attempts)
       if (pathname.startsWith('/api/admin/')) {
+        const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+        const failKey = `rl:admin-auth-fail:${ip}`;
+        const failCount = parseInt((await env.BOOKING_KV.get(failKey)) || '0', 10);
+        if (failCount >= 10) {
+          return jsonResponse(
+            { error: 'Too many failed passcode attempts. Please wait 15 minutes and try again.' },
+            request,
+            env,
+            429,
+          );
+        }
+
         const authed = await isAuthorizedStudio(request, env);
         if (!authed) {
+          await env.BOOKING_KV.put(failKey, String(failCount + 1), { expirationTtl: 900 });
           return jsonResponse({ error: 'Unauthorized' }, request, env, 401);
+        }
+
+        if (failCount > 0) {
+          await env.BOOKING_KV.delete(failKey).catch(() => undefined);
+        }
+
+        if (request.method === 'POST' && pathname === '/api/admin/auth/verify') {
+          return jsonResponse({ ok: true }, request, env);
         }
 
         if (request.method === 'PUT' && pathname === '/api/admin/availability') {
