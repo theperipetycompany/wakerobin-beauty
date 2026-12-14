@@ -130,10 +130,11 @@ function renderSeoPage(templateHtml, seo, fallbackBodyHtml, { isPortraitOg = fal
   const jsonLdTag = `    <script id="wakerobin-jsonld" type="application/ld+json">${jsonLdString}</script>\n  </head>`;
   html = html.replace('</head>', jsonLdTag);
 
-  // Inject clean, crawlable semantic HTML inside #root (replaced automatically when React mounts)
+  // Keep #root empty for JS browsers (avoids flashing unstyled fallback text before React mounts)
+  // while providing clean, crawlable semantic HTML inside <noscript> for non-JS crawlers
   html = html.replace(
     '<div id="root"></div>',
-    `<div id="root">${fallbackBodyHtml}</div>`,
+    `<div id="root"></div>\n    <noscript>${fallbackBodyHtml}</noscript>`,
   );
 
   return html;
@@ -163,7 +164,7 @@ function buildHomeFallbackHtml({ COLOR_TYPES, HOMEPAGE_FAQS }) {
     <p>When you look in the mirror and see a vibrant, glowing, beautiful woman looking back at you, that's confidence! You're harmonizing. I'm honored to come into your life, even if only for an hour, to help you see the light you hold!</p>
   </section>
   <section id="consultation">
-    <h2>1-Hour Virtual Personal Color Analysis ($100)</h2>
+    <h2>1-Hour Virtual Personal Color Analysis</h2>
     <ol>
       <li>General Color Theory — Hue, value, and chroma and how they interact with skin.</li>
       <li>Your History with Color Theory — Exploring shades you gravitate toward and past styling wins.</li>
