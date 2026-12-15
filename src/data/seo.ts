@@ -20,6 +20,11 @@ export const HOMEPAGE_FAQS: FaqItem[] = [
       'When you book your 1-hour session ($100), you choose an open time on the calendar and upload three natural-light headshot photos. Before we meet, Chiara privately analyzes your photos across hue, value, and chroma to identify your season within the 12-type framework. During our live private browser video call (no app download required), Chiara walks you through color theory, side-by-side color demos using your photos, and tailored guidance for clothing, jewelry, and makeup.',
   },
   {
+    question: 'Who is a Personal Color Analysis designed for?',
+    answer:
+      'Chiara specializes exclusively in women’s personal color analysis. Every 1-hour session and bespoke Personal Color Profile is tailored around women’s wardrobe palettes, jewelry metals, hair tones, and curated makeup recommendations (lip, blush, eyeshadow, and foundation). Partners, friends, and family are always welcome to purchase a gift certificate for a woman in their life.',
+  },
+  {
     question: 'How accurate is online color analysis compared to in-person draping?',
     answer:
       'When evaluated from clear, unfiltered photos taken facing indirect natural daylight, virtual color analysis is remarkably accurate. Chiara studies all three submitted angles on a calibrated neutral mid-grey background before running side-by-side color and metallic comparisons — eliminating distracting room reflections and allowing you to see the exact visual effect next to your face during our call.',

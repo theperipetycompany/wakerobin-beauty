@@ -118,8 +118,8 @@ export function Consultation({ navigate }: ConsultationProps) {
             className="text-xl md:text-2xl italic text-[#FFFBF5]/80 max-w-2xl mx-auto"
             style={{ fontWeight: 300, fontFamily: 'Cormorant Garamond, serif' }}
           >
-            A focused, collaborative hour dedicated entirely to discovering your seasonal color type
-            and translating it into everyday confidence.
+            A focused, collaborative hour tailored to women’s styling — dedicated to discovering
+            your seasonal color type and translating it into everyday confidence.
           </p>
         </motion.div>
 
