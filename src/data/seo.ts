@@ -22,7 +22,7 @@ export const HOMEPAGE_FAQS: FaqItem[] = [
   {
     question: 'Who is a Personal Color Analysis designed for?',
     answer:
-      'Chiara specializes exclusively in women’s personal color analysis. Every 1-hour session and bespoke Personal Color Profile is tailored around women’s wardrobe palettes, jewelry metals, hair tones, and curated makeup recommendations (lip, blush, eyeshadow, and foundation). Partners, friends, and family are always welcome to purchase a gift certificate for a woman in their life.',
+      'Chiara specializes in women’s personal color analysis. Every 1-hour session and bespoke Personal Color Profile is tailored around wardrobe palettes, jewelry metals, hair tones, and curated makeup recommendations (lip, blush, eyeshadow, and foundation). Partners, friends, and family are always welcome to purchase a gift certificate for someone in their life.',
   },
   {
     question: 'How accurate is online color analysis compared to in-person draping?',
