@@ -496,9 +496,9 @@ export const COLOR_TYPES: ColorTypeData[] = [
         note: 'Translucent fair cool skin and pale icy blonde hair harmonized with powdery lavender knitwear and luminous white pearls.',
       },
       {
-        name: 'Seafoam Mist & Luminous Silver',
+        name: 'Seafoam Mist & Cool Ash',
         image: '/models/light-summer-3.webp',
-        note: 'Airy natural silver-white curls and soft cool grey-hazel eyes refreshed by pale seafoam cotton, cool rose-petal lips, and delicate sterling silver hoops.',
+        note: 'Light cool ash-taupe hair, fair rosy-porcelain skin, and soft grey-brown eyes refreshed by pale seafoam knitwear, sheer petal-pink lips, and tiny silver studs.',
       },
     ],
   },
@@ -687,9 +687,9 @@ export const COLOR_TYPES: ColorTypeData[] = [
         note: 'Blended ash-brown hair and muted grey-blue eyes paired with smoky eucalyptus knitwear, soft mauve lips, and frosted pearls.',
       },
       {
-        name: 'Dusty Mauve & Smoky Hazel',
+        name: 'Dusty Mauve & Cool Slate',
         image: '/models/soft-summer-2.webp',
-        note: 'Muted cool ash-brown hair, misty grey-hazel eyes, and cool-neutral skin echoed by smoky dusty-mauve cashmere, muted rosewood lips, and brushed pewter hoops.',
+        note: 'Muted cool ash-brown hair, misty grey-blue eyes, and cool-olive skin echoed by dusty heather-mauve cashmere, sheer rose lips, and brushed silver hoops.',
       },
       {
         name: 'Chambray Slate & Cool Taupe',
