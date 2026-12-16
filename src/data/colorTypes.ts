@@ -193,9 +193,9 @@ export const COLOR_TYPES: ColorTypeData[] = [
         note: 'Golden-blonde hair, clear light blue eyes, and low-contrast peach skin illuminated by warm ivory knitwear and delicate gold hoops.',
       },
       {
-        name: 'Soft Camel & Apricot',
+        name: 'Soft Apricot & Honey Brown',
         image: '/models/light-spring-2.webp',
-        note: 'Strawberry-blonde hair and light warm complexion harmonized with pale camel cashmere, sheer apricot lip, and fine yellow gold.',
+        note: 'Sunlit honey-brown hair, clear warm amber eyes, and luminous peachy-ivory skin harmonized with soft apricot knitwear, sheer coral-peach lip, and fine yellow gold hoops.',
       },
       {
         name: 'Light Aqua & Champagne',
@@ -291,9 +291,9 @@ export const COLOR_TYPES: ColorTypeData[] = [
         note: 'Golden-copper hair and warm green eyes brought to life by soft coral knitwear, peachy-nude lips, and sculpted yellow gold.',
       },
       {
-        name: 'Clear Turquoise & Amber',
+        name: 'Clear Turquoise & Golden Amber',
         image: '/models/true-spring-2.webp',
-        note: 'Sun-kissed golden skin and warm amber eyes glowing against clear turquoise cotton, warm peach gloss, and polished gold hoops.',
+        note: 'Warm golden-caramel skin, honey-amber hair, and bright warm brown eyes glowing against clear turquoise cotton, sheer peach gloss, and polished gold hoops.',
       },
       {
         name: 'Golden Camel & Sunlit Blonde',
@@ -496,9 +496,9 @@ export const COLOR_TYPES: ColorTypeData[] = [
         note: 'Translucent fair cool skin and pale icy blonde hair harmonized with powdery lavender knitwear and luminous white pearls.',
       },
       {
-        name: 'Seafoam Mist & Ice Blonde',
+        name: 'Seafoam Mist & Luminous Silver',
         image: '/models/light-summer-3.webp',
-        note: 'Airy platinum-ash hair and clear cool grey-blue eyes refreshed by pale seafoam cotton, cool rose lips, and delicate silver hoops.',
+        note: 'Airy natural silver-white curls and soft cool grey-hazel eyes refreshed by pale seafoam cotton, cool rose-petal lips, and delicate sterling silver hoops.',
       },
     ],
   },
@@ -687,9 +687,9 @@ export const COLOR_TYPES: ColorTypeData[] = [
         note: 'Blended ash-brown hair and muted grey-blue eyes paired with smoky eucalyptus knitwear, soft mauve lips, and frosted pearls.',
       },
       {
-        name: 'Dusty Mauve & Misty Blue',
+        name: 'Dusty Mauve & Smoky Hazel',
         image: '/models/soft-summer-2.webp',
-        note: 'Low-chroma ash-taupe hair and cool blue-grey eyes echoed by dusty cocoa-mauve cashmere and a muted antique-rose lip.',
+        note: 'Muted cool ash-brown hair, misty grey-hazel eyes, and cool-neutral skin echoed by smoky dusty-mauve cashmere, muted rosewood lips, and brushed pewter hoops.',
       },
       {
         name: 'Chambray Slate & Cool Taupe',
@@ -794,9 +794,9 @@ export const COLOR_TYPES: ColorTypeData[] = [
         note: 'Soft warm-brown hair and blended hazel-green eyes enveloped in oatmeal-camel cashmere, muted terracotta rose, and brushed gold hoops.',
       },
       {
-        name: 'Dusty Terracotta & Golden Ash',
+        name: 'Dusty Terracotta & Warm Chestnut',
         image: '/models/soft-autumn-3.webp',
-        note: 'Muted golden-ash hair and soft sage-hazel eyes warmed by dusty terracotta linen, spiced rose lips, and matte gold studs.',
+        note: 'Soft chestnut-caramel hair, misty hazel-amber eyes, and velvety warm-neutral skin warmed by dusty terracotta linen, muted spiced-rose lips, and brushed bronze studs.',
       },
     ],
   },
