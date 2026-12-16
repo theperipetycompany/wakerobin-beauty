@@ -990,9 +990,9 @@ export const COLOR_TYPES: ColorTypeData[] = [
         note: 'Deep espresso hair and warm bronze-olive skin harmonized with burnt cognac linen, deep spiced-berry lips, and antique bronze studs.',
       },
       {
-        name: 'Dark Petrol Teal & Warm Olive',
+        name: 'Dark Petrol Teal & Warm Ivory',
         image: '/models/dark-autumn-3.webp',
-        note: 'Deep dark-brown hair and warm-neutral olive skin elevated by velvety dark petrol-teal knitwear, warm terracotta lips, and burnished gold.',
+        note: 'Deep espresso-brown hair, rich warm brown eyes, and light warm-olive skin elevated by velvety dark petrol-teal knitwear, warm terracotta lips, and burnished gold.',
       },
     ],
   },
