@@ -5,6 +5,7 @@ const footerLinks = [
   { label: 'Home', href: '/#home', hoverColor: 'hover:text-[#FF6B6B]' },
   { label: 'About Me', href: '/#about', hoverColor: 'hover:text-[#FFB84D]' },
   { label: 'The Types', href: '/types', hoverColor: 'hover:text-[#2EC4B6]' },
+  { label: 'Sample Profile', href: '/sample-sheet', hoverColor: 'hover:text-[#F4A261]' },
   { label: 'Book Now', href: '/#book', hoverColor: 'hover:text-[#FF8FB3]' },
 ];
 

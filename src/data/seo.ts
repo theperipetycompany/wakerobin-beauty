@@ -4,9 +4,9 @@ export const SITE_ORIGIN = 'https://wakerobinbeauty.com';
 export const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/og-image.jpg`;
 
 export const HOMEPAGE_TITLE =
-  'Virtual Personal Color Analysis | Wakerobin Beauty — Chiara Hamilton';
+  'Virtual Personal Color Analysis | Wakerobin Beauty';
 export const HOMEPAGE_DESCRIPTION =
-  'Discover your 12-season color palette with Chiara Hamilton. 1-hour virtual Personal Color Analysis with photo-based color demos, styling guidance, and a custom Color Profile.';
+  'Discover your 12-season palette with Chiara Hamilton. 1-hour virtual Personal Color Analysis with live color demos and a custom Color Profile.';
 
 export interface FaqItem {
   question: string;
@@ -153,7 +153,12 @@ export function getHomeSeo(): RouteSeoMeta {
           name: 'Wakerobin Beauty',
           url: `${SITE_ORIGIN}/`,
           email: 'hello@wakerobinbeauty.com',
-          logo: `${SITE_ORIGIN}/favicon.svg`,
+          logo: {
+            '@type': 'ImageObject',
+            url: `${SITE_ORIGIN}/logo-schema.png`,
+            width: 512,
+            height: 512,
+          },
           image: DEFAULT_OG_IMAGE,
           founder: { '@id': PERSON_ID },
         },
@@ -205,9 +210,9 @@ export function getHomeSeo(): RouteSeoMeta {
 export function getTypesIndexSeo(): RouteSeoMeta {
   const canonicalUrl = `${SITE_ORIGIN}/types`;
   return {
-    title: 'The 12 Seasonal Color Types & Palettes | Wakerobin Beauty',
+    title: '12 Seasonal Color Types & Palettes | Wakerobin Beauty',
     description:
-      'Explore all 12 seasonal color analysis types across Spring, Summer, Autumn, and Winter — compare undertones, contrast levels, visual examples, and signature palettes.',
+      'Explore all 12 seasonal color types across Spring, Summer, Autumn, and Winter — compare undertones, contrast, visual examples, and signature palettes.',
     canonicalUrl,
     ogImage: DEFAULT_OG_IMAGE,
     ogImageAlt: 'The 12 Seasonal Color Types — Spring, Summer, Autumn, and Winter Palettes',
@@ -248,10 +253,14 @@ export function getColorTypeSeo(slug: string): RouteSeoMeta {
   const canonicalUrl = `${SITE_ORIGIN}/types/${type.slug}`;
   const ogImage = `${SITE_ORIGIN}${type.celebrities[0].image}`;
   const faqs = buildColorTypeFaqs(type, sister);
+  const sigPreview = type.palette.signatureColors
+    .slice(0, 2)
+    .map((c) => c.name.toLowerCase())
+    .join(' and ');
 
   return {
-    title: `${type.name} Color Palette & Guide (12-Season Analysis) | Wakerobin Beauty`,
-    description: `${type.name} (${type.primaryTrait} & ${type.secondaryTrait}): ${type.summary} Preview signature hues, visual examples, and ${type.name} vs. ${type.sisterSeason.name} harmony.`,
+    title: `${type.name} Color Palette & Guide | Wakerobin Beauty`,
+    description: `${type.name} (${type.primaryTrait} & ${type.secondaryTrait}) palette: best shades like ${sigPreview}, metals, examples, and ${type.name} vs. ${type.sisterSeason.name}.`,
     canonicalUrl,
     ogImage,
     ogImageAlt: `${type.name} color palette and natural harmony example — Wakerobin Beauty`,
@@ -285,9 +294,9 @@ export function getColorTypeSeo(slug: string): RouteSeoMeta {
 export function getSampleSheetSeo(): RouteSeoMeta {
   const canonicalUrl = `${SITE_ORIGIN}/sample-sheet`;
   return {
-    title: 'Sample Personal Color Profile & Phone Swatch Card | Wakerobin Beauty',
+    title: 'Sample Personal Color Profile | Wakerobin Beauty',
     description:
-      'Preview the custom Personal Color Profile and 9:16 Pocket Phone Swatch Card included with every 1-hour virtual Personal Color Analysis by Chiara Hamilton.',
+      'Preview the custom Personal Color Profile and 9:16 Phone Swatch Card included with every 1-hour virtual Personal Color Analysis by Chiara Hamilton.',
     canonicalUrl,
     ogImage: DEFAULT_OG_IMAGE,
     ogImageAlt: 'Sample Personal Color Profile and Phone Swatch Card — Wakerobin Beauty',
