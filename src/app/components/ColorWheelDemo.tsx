@@ -2,8 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Compass,
-  Eye,
-  EyeOff,
   Layers,
   Maximize2,
   Minimize2,
@@ -212,16 +210,7 @@ function describeAnnularWedge(
   ].join(' ');
 }
 
-interface ColorWheelDemoProps {
-  clientName: string;
-  /** Empty string when untyped — never pre-selects a season for the client */
-  assignedSeasonSlug: string;
-}
-
-export function ColorWheelDemo({
-  clientName,
-  assignedSeasonSlug,
-}: ColorWheelDemoProps) {
+export function ColorWheelDemo() {
   const [theoryTab, setTheoryTab] = useState<TheoryTab>('undertone');
   const [presentationMode, setPresentationMode] = useState(false);
 
@@ -229,9 +218,8 @@ export function ColorWheelDemo({
   const [undertoneId, setUndertoneId] = useState<UndertoneId>('warm');
   const [surfaceCastId, setSurfaceCastId] = useState<SurfaceCastId>('redness');
 
-  // Tab 2: 12-Season Flow Wheel state (never pre-reveals client's type automatically)
+  // Tab 2: 12-Season Flow Wheel state (purely educational — never pre-selects a season)
   const [inspectSeasonSlug, setInspectSeasonSlug] = useState<string | null>(null);
-  const [revealClientType, setRevealClientType] = useState<boolean>(false);
 
   useEffect(() => {
     if (!presentationMode) return;
@@ -241,12 +229,6 @@ export function ColorWheelDemo({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [presentationMode]);
-
-  useEffect(() => {
-    if (!assignedSeasonSlug) {
-      setRevealClientType(false);
-    }
-  }, [assignedSeasonSlug]);
 
   // Undertone + Overtone (Surface Cast) computed blended appearance
   const activeUndertone =
@@ -271,11 +253,8 @@ export function ColorWheelDemo({
     [],
   );
 
-  const assignedSeason = assignedSeasonSlug ? getColorTypeBySlug(assignedSeasonSlug) ?? null : null;
-  const displayedSeasonSlug =
-    inspectSeasonSlug ?? (revealClientType && assignedSeason ? assignedSeason.slug : null);
-  const displayedSeason = displayedSeasonSlug
-    ? getColorTypeBySlug(displayedSeasonSlug) ?? null
+  const displayedSeason = inspectSeasonSlug
+    ? getColorTypeBySlug(inspectSeasonSlug) ?? null
     : null;
 
   const isDarkStage = presentationMode;
@@ -338,33 +317,6 @@ export function ColorWheelDemo({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {theoryTab === 'seasons' && assignedSeason && (
-            <button
-              type="button"
-              onClick={() => {
-                const next = !revealClientType;
-                setRevealClientType(next);
-                if (next) setInspectSeasonSlug(assignedSeason.slug);
-              }}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold uppercase tracking-wider border transition-colors ${
-                revealClientType
-                  ? 'border-[#FFB84D] bg-[#FFB84D]/18 text-[#B45309]'
-                  : isDarkStage
-                    ? 'border-white/20 bg-white/10 text-white hover:bg-white/15'
-                    : 'border-[#8B1538]/30 bg-[#8B1538]/8 text-[#8B1538] hover:bg-[#8B1538]/15'
-              }`}
-            >
-              {revealClientType ? (
-                <EyeOff aria-hidden="true" className="w-3.5 h-3.5" />
-              ) : (
-                <Eye aria-hidden="true" className="w-3.5 h-3.5" />
-              )}
-              {revealClientType
-                ? `Hide ${clientName.trim() ? `${clientName.split(/\s+/)[0]}'s` : "Client's"} Type`
-                : `Reveal ${clientName.trim() ? `${clientName.split(/\s+/)[0]}'s` : "Client's"} Type`}
-            </button>
-          )}
-
           <button
             type="button"
             onClick={() => setPresentationMode((v) => !v)}
@@ -665,10 +617,7 @@ export function ColorWheelDemo({
               {inspectSeasonSlug && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setInspectSeasonSlug(null);
-                    setRevealClientType(false);
-                  }}
+                  onClick={() => setInspectSeasonSlug(null)}
                   className="px-2.5 py-1 rounded-lg border border-white/15 bg-white/5 text-[11px] text-white/75 hover:text-white"
                 >
                   Clear
@@ -733,11 +682,10 @@ export function ColorWheelDemo({
                   const endAngle = startAngle + 30;
                   const midAngle = startAngle + 15;
                   const isInspected = displayedSeason?.slug === season.slug;
-                  const isClientMatch = revealClientType && assignedSeason?.slug === season.slug;
                   const isSisterHighlight =
                     Boolean(displayedSeason) && displayedSeason?.sisterSeason.slug === season.slug;
                   const isDimmed =
-                    Boolean(displayedSeason) && !isInspected && !isSisterHighlight && !isClientMatch;
+                    Boolean(displayedSeason) && !isInspected && !isSisterHighlight;
 
                   const [c0, c1, c2] = [
                     season.previewHexes[0],
@@ -779,14 +727,12 @@ export function ColorWheelDemo({
                         opacity={isDimmed ? 0.34 : 1}
                       />
 
-                      {(isInspected || isClientMatch || isSisterHighlight) && (
+                      {(isInspected || isSisterHighlight) && (
                         <path
                           d={describeAnnularWedge(290, 255, 73, 161, startAngle + 0.9, endAngle - 0.9)}
                           fill="none"
-                          stroke={
-                            isClientMatch ? '#FFB84D' : isInspected ? '#FFFFFF' : '#2EC4B6'
-                          }
-                          strokeWidth={isClientMatch || isInspected ? 3.5 : 2.5}
+                          stroke={isInspected ? '#FFFFFF' : '#2EC4B6'}
+                          strokeWidth={isInspected ? 3.5 : 2.5}
                           strokeDasharray={isSisterHighlight && !isInspected ? '5 4' : undefined}
                         />
                       )}
@@ -796,16 +742,14 @@ export function ColorWheelDemo({
                         y={labelPt.y + 4}
                         textAnchor={isRightHalf ? 'start' : 'end'}
                         fill={
-                          isClientMatch
-                            ? '#FFB84D'
-                            : isInspected
-                              ? '#FFFFFF'
-                              : isSisterHighlight
-                                ? '#2EC4B6'
-                                : 'rgba(255,251,245,0.82)'
+                          isInspected
+                            ? '#FFFFFF'
+                            : isSisterHighlight
+                              ? '#2EC4B6'
+                              : 'rgba(255,251,245,0.82)'
                         }
-                        fontSize={isInspected || isClientMatch ? '11.5' : '10.5'}
-                        fontWeight={isInspected || isClientMatch || isSisterHighlight ? '700' : '500'}
+                        fontSize={isInspected ? '11.5' : '10.5'}
+                        fontWeight={isInspected || isSisterHighlight ? '700' : '500'}
                       >
                         {season.name}
                       </text>
@@ -832,9 +776,7 @@ export function ColorWheelDemo({
                       fontWeight="700"
                       letterSpacing="1.6"
                     >
-                      {revealClientType && assignedSeason?.slug === displayedSeason.slug
-                        ? 'YOUR TYPE'
-                        : displayedSeason.family.toUpperCase()}
+                      {displayedSeason.family.toUpperCase()}
                     </text>
                     <text
                       x="290"
@@ -891,11 +833,6 @@ export function ColorWheelDemo({
                 <span className="w-3 h-0.5 border-t-2 border-dashed border-[#2EC4B6] inline-block" />{' '}
                 Sister Season (Shared Primary Trait)
               </span>
-              {revealClientType && assignedSeason && (
-                <span className="inline-flex items-center gap-1.5 text-[#FFB84D]">
-                  <span className="w-3 h-0.5 bg-[#FFB84D] inline-block" /> Client&apos;s Type
-                </span>
-              )}
             </div>
           </div>
 
@@ -914,11 +851,6 @@ export function ColorWheelDemo({
                     <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#C83E4D]">
                       {displayedSeason.primaryTrait} · {displayedSeason.secondaryTrait}
                     </span>
-                    {revealClientType && assignedSeason?.slug === displayedSeason.slug && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-[#FFB84D]/20 text-[#B45309] text-[10px] font-semibold uppercase tracking-wider">
-                        {clientName.trim() ? `${clientName.split(/\s+/)[0]}'s Type` : 'Assigned Type'}
-                      </span>
-                    )}
                   </div>
                   <h3 className="text-3xl font-semibold display-text leading-tight">
                     {displayedSeason.name}

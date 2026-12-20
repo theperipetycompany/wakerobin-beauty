@@ -3,13 +3,11 @@ import {
   ArrowLeft,
   ArrowRight,
   Calendar,
-  Camera,
   Check,
   ChevronDown,
   Columns2,
   Columns4,
   Grid2x2,
-  Heart,
   Images,
   Maximize2,
   Minimize2,
@@ -18,7 +16,6 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
-  Tag,
   Upload,
   X,
   ZoomIn,
@@ -31,7 +28,7 @@ import {
   type ColorTypeData,
   type PaletteSwatch,
 } from '@/data/colorTypes';
-import type { ClientPhotoSlot, PowerSwatch } from '@/data/sheetDefaults';
+import type { ClientPhotoSlot } from '@/data/sheetDefaults';
 
 export interface DrapeOption {
   name: string;
@@ -341,18 +338,6 @@ const CAPE_PATH =
 const CAPE_NECKLINE_CURVE =
   'M 0,24 C 36,12 78,6 118,12 C 146,16 164,54 200,54 C 236,54 254,16 282,12 C 322,6 364,12 400,24';
 
-function formatHairBadge(status?: string, detail?: string): string | null {
-  if (!status) return null;
-  if (status === 'natural') return 'Hair: Natural color';
-  if (status === 'colored') {
-    return detail ? `Hair: Dyed (Natural: ${detail})` : 'Hair: Dyed / Highlighted';
-  }
-  if (status === 'grey') {
-    return detail ? `Hair: Grey/Silver (Before: ${detail})` : 'Hair: Naturally Grey / Silver';
-  }
-  return null;
-}
-
 interface DrapeFrameProps {
   photoUrl: string;
   drape: DrapeOption;
@@ -361,8 +346,6 @@ interface DrapeFrameProps {
   offsetX: number;
   offsetY: number;
   compact?: boolean;
-  isInPowerFive?: boolean;
-  onTogglePowerFive?: () => void;
 }
 
 function getCrispPortraitStyle(
@@ -390,8 +373,6 @@ function DrapeFrame({
   offsetX,
   offsetY,
   compact = false,
-  isInPowerFive = false,
-  onTogglePowerFive,
 }: DrapeFrameProps) {
   const uid = useId().replace(/:/g, '');
   const fillStyle: React.CSSProperties = drape.metallicGradient
@@ -476,25 +457,6 @@ function DrapeFrame({
             </svg>
           </>
         )}
-
-        {onTogglePowerFive && !drape.metallicGradient && (
-          <button
-            type="button"
-            onClick={onTogglePowerFive}
-            title={isInPowerFive ? 'Remove from Power 5' : 'Save to Power 5'}
-            className={`absolute top-3 right-3 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-medium transition-colors ${
-              isInPowerFive
-                ? 'bg-[#8B1538] text-white shadow-md'
-                : 'bg-[#1F1A1D]/85 text-white/95 hover:bg-[#8B1538]'
-            }`}
-          >
-            <Heart
-              aria-hidden="true"
-              className={`w-3.5 h-3.5 ${isInPowerFive ? 'fill-current' : ''}`}
-            />
-            {!compact && (isInPowerFive ? 'In Power 5' : 'Power 5')}
-          </button>
-        )}
       </div>
 
       <div className="bg-[#231D20] text-[#FFFBF5] px-4 py-3 flex items-center justify-between gap-2">
@@ -526,7 +488,6 @@ interface FullPaletteDrapeFrameProps {
   zoom: number;
   offsetX: number;
   offsetY: number;
-  isAssigned?: boolean;
 }
 
 function FullPaletteDrapeFrame({
@@ -537,7 +498,6 @@ function FullPaletteDrapeFrame({
   zoom,
   offsetX,
   offsetY,
-  isAssigned = false,
 }: FullPaletteDrapeFrameProps) {
   const uid = useId().replace(/:/g, '');
   const [hoveredBar, setHoveredBar] = useState<(PaletteSwatch & { group: string }) | null>(null);
@@ -642,13 +602,6 @@ function FullPaletteDrapeFrame({
             </svg>
           </>
         )}
-
-        {isAssigned && (
-          <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#2E1A1F]/92 text-[#FFB84D] text-[10px] font-semibold uppercase tracking-wider">
-            <Check aria-hidden="true" className="w-3 h-3" />
-            Assigned Type
-          </span>
-        )}
       </div>
 
       {/* Interactive thin vertical-bar swatch strip for inspecting individual hues */}
@@ -690,14 +643,8 @@ function FullPaletteDrapeFrame({
 
 interface VirtualDrapingRoomProps {
   isActive?: boolean;
-  /** Unique ID of the active client session/draft so intake resets cleanly when opening a new client */
+  /** Unique ID of the active client session/draft so demos reset cleanly when opening a new client */
   clientSessionKey: string;
-  clientName: string;
-  onClientNameChange?: (name: string) => void;
-  isManualClient?: boolean;
-  naturalHairStatus?: string;
-  naturalHairDetail?: string;
-  clientNotes?: string;
   photos: ClientPhotoSlot[];
   activePhotoIndex: number;
   onSelectPhotoIndex: (idx: number) => void;
@@ -705,25 +652,11 @@ interface VirtualDrapingRoomProps {
   onRemovePhoto: (idx: number) => void;
   onUseDemoPhoto: () => void;
   onGoToSchedule: () => void;
-  onRequestBetterPhotos?: () => void;
-  /** Empty string ('') means untyped — never pre-load a default season */
-  seasonSlug: string;
-  onAssignSeason: (slug: string) => void;
-  onClearSeason: () => void;
-  onGoToBuildProfile: () => void;
-  powerFive: PowerSwatch[];
-  onTogglePowerColor: (swatch: { name: string; hex: string }) => void;
 }
 
 export function VirtualDrapingRoom({
   isActive = true,
   clientSessionKey,
-  clientName,
-  onClientNameChange,
-  isManualClient = false,
-  naturalHairStatus,
-  naturalHairDetail,
-  clientNotes,
   photos,
   activePhotoIndex,
   onSelectPhotoIndex,
@@ -731,26 +664,13 @@ export function VirtualDrapingRoom({
   onRemovePhoto,
   onUseDemoPhoto,
   onGoToSchedule,
-  onRequestBetterPhotos,
-  seasonSlug,
-  onAssignSeason,
-  onClearSeason,
-  onGoToBuildProfile,
-  powerFive,
-  onTogglePowerColor,
 }: VirtualDrapingRoomProps) {
-  const assignedSeason = seasonSlug ? getColorTypeBySlug(seasonSlug) ?? null : null;
-  const assignedSister = assignedSeason
-    ? getColorTypeBySlug(assignedSeason.sisterSeason.slug) ?? null
-    : null;
-
   const activePhoto = photos[activePhotoIndex] ?? photos[0] ?? null;
   const photoUrl = activePhoto?.url ?? null;
 
   const [mode, setMode] = useState<DemoMode>(() => (photos.length > 1 ? 'intake' : 'compare'));
   const [drapeStyle, setDrapeStyle] = useState<'collar' | 'frame'>('collar');
   const [showAdjust, setShowAdjust] = useState(false);
-  const [showTypePicker, setShowTypePicker] = useState(false);
   const [presentationMode, setPresentationMode] = useState(false);
 
   // Per-photo framing alignment memory so switching between Photos 1, 2, and 3 stays aligned
@@ -774,8 +694,8 @@ export function VirtualDrapingRoom({
   const [activeTestKey, setActiveTestKey] = useState<string>('warm-cool');
   const [pairIdx, setPairIdx] = useState(0);
 
-  // Mode: Try Palette & Full Palette state — NEVER defaults to a season until Chiara chooses one (or client is already typed)
-  const [paletteSource, setPaletteSource] = useState<string>(seasonSlug || '');
+  // Mode: Try Palette & Full Palette state — always starts blank (never pre-loads any season)
+  const [paletteSource, setPaletteSource] = useState<string>('');
   const [paletteIdx, setPaletteIdx] = useState(0);
   const [paletteBarSubset, setPaletteBarSubset] = useState<PaletteBarSubset>('all');
   const [fullPaletteCompare, setFullPaletteCompare] = useState(false);
@@ -786,16 +706,15 @@ export function VirtualDrapingRoom({
 
   // Reset unbiased view when a brand-new client session is opened
   useEffect(() => {
-    setShowTypePicker(false);
     setShowAdjust(false);
     setActiveTestKey('warm-cool');
     setPairIdx(0);
-    setPaletteSource(seasonSlug || '');
+    setPaletteSource('');
     setPaletteIdx(0);
     setPaletteBarSubset('all');
     setFullPaletteCompare(false);
     setComparePaletteSlug('');
-    if (!seasonSlug && photos.length >= 2) {
+    if (photos.length >= 2) {
       setMode('intake');
     } else if (photos.length > 0 && mode === 'intake' && photos.length < 2) {
       setMode('compare');
@@ -803,49 +722,7 @@ export function VirtualDrapingRoom({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clientSessionKey]);
 
-  // Keep palette source aligned when Chiara explicitly assigns or clears a type
-  useEffect(() => {
-    if (seasonSlug) {
-      setPaletteSource(seasonSlug);
-      setPaletteIdx(0);
-    } else {
-      setPaletteSource('');
-      setPaletteIdx(0);
-      setFullPaletteCompare(false);
-      setComparePaletteSlug('');
-      setActiveTestKey((cur) => (cur === 'sister' ? 'warm-cool' : cur));
-    }
-  }, [seasonSlug]);
-
-  // Unbiased Compare (A/B) suites — Sister Showdown unlocks ONLY after Chiara selects a Color Type
-  const compareTests = useMemo<Record<string, { title: string; pairs: DiagnosticPair[] }>>(() => {
-    if (!assignedSeason || !assignedSister) {
-      return DIAGNOSTIC_TESTS;
-    }
-
-    const sisterPairs: DiagnosticPair[] = [0, 2, 5].map((i) => ({
-      label: `${assignedSeason.palette.signatureColors[i].name} vs. ${assignedSister.palette.signatureColors[i].name}`,
-      left: {
-        name: assignedSeason.palette.signatureColors[i].name,
-        hex: assignedSeason.palette.signatureColors[i].hex,
-        subtitle: `${assignedSeason.name} (Primary)`,
-      },
-      right: {
-        name: assignedSister.palette.signatureColors[i].name,
-        hex: assignedSister.palette.signatureColors[i].hex,
-        subtitle: `${assignedSister.name} (Sister)`,
-      },
-    }));
-
-    return {
-      ...DIAGNOSTIC_TESTS,
-      sister: {
-        title: `${assignedSeason.name} vs. ${assignedSister.name}`,
-        pairs: sisterPairs,
-      },
-    };
-  }, [assignedSeason, assignedSister]);
-
+  const compareTests = DIAGNOSTIC_TESTS;
   const currentTest = compareTests[activeTestKey] ?? compareTests['warm-cool'];
   const safePairIdx = pairIdx % currentTest.pairs.length;
   const activePair = currentTest.pairs[safePairIdx];
@@ -882,7 +759,7 @@ export function VirtualDrapingRoom({
 
   const activePaletteSeason =
     paletteSource && paletteSource !== 'metals' ? getColorTypeBySlug(paletteSource) ?? null : null;
-  const fullPaletteSeason = activePaletteSeason ?? assignedSeason ?? null;
+  const fullPaletteSeason = activePaletteSeason;
   const compareFullPaletteSeason = useMemo(() => {
     if (!fullPaletteSeason) return null;
     if (comparePaletteSlug && comparePaletteSlug !== fullPaletteSeason.slug) {
@@ -925,7 +802,6 @@ export function VirtualDrapingRoom({
       }
       if (e.key === 'Escape') {
         if (presentationMode) setPresentationMode(false);
-        if (showTypePicker) setShowTypePicker(false);
       } else if (e.key === 'ArrowRight') {
         stepActiveView(1);
       } else if (e.key === 'ArrowLeft') {
@@ -942,11 +818,6 @@ export function VirtualDrapingRoom({
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
-  const isInPowerFive = (hex: string) =>
-    powerFive.some((p) => p.hex.toLowerCase() === hex.toLowerCase());
-
-  const hairBadge = formatHairBadge(naturalHairStatus, naturalHairDetail);
-
   // =========================================================================
   // EMPTY STATE (NO CLIENT PHOTOS YET)
   // =========================================================================
@@ -957,15 +828,14 @@ export function VirtualDrapingRoom({
           <Sparkles aria-hidden="true" className="w-6 h-6" />
         </div>
         <div className="text-xs font-semibold tracking-[0.2em] uppercase text-[#C83E4D] mb-2">
-          Private Pre-Call Analysis &amp; Live Demos
+          Live Virtual Draping
         </div>
         <h2 className="text-3xl sm:text-4xl text-foreground mb-3" style={{ fontWeight: 500 }}>
-          Start an Unbiased Color Analysis
+          Color Demos
         </h2>
         <p className="text-sm text-foreground/75 max-w-lg mx-auto mb-8 leading-relaxed">
-          Open a booked or saved manual client from <strong>Clients &amp; Schedule</strong> to pull
-          in all 3 daylight headshots and hair-color notes, or upload 1–3 photos directly. Nothing
-          is pre-typed until you assign a season.
+          Upload 1–3 daylight photos or select a session from <strong>Clients &amp; Schedule</strong>{' '}
+          to begin live side-by-side color and palette demos.
         </p>
 
         <div className="flex flex-wrap items-center justify-center gap-3">
@@ -1155,10 +1025,6 @@ export function VirtualDrapingRoom({
                 zoom={currentFraming.zoom}
                 offsetX={currentFraming.offsetX}
                 offsetY={currentFraming.offsetY}
-                isInPowerFive={isInPowerFive(activePair.left.hex)}
-                onTogglePowerFive={() =>
-                  onTogglePowerColor({ name: activePair.left.name, hex: activePair.left.hex })
-                }
               />
               <DrapeFrame
                 photoUrl={photoUrl}
@@ -1167,10 +1033,6 @@ export function VirtualDrapingRoom({
                 zoom={currentFraming.zoom}
                 offsetX={currentFraming.offsetX}
                 offsetY={currentFraming.offsetY}
-                isInPowerFive={isInPowerFive(activePair.right.hex)}
-                onTogglePowerFive={() =>
-                  onTogglePowerColor({ name: activePair.right.name, hex: activePair.right.hex })
-                }
               />
             </div>
           )}
@@ -1184,13 +1046,6 @@ export function VirtualDrapingRoom({
                 zoom={currentFraming.zoom}
                 offsetX={currentFraming.offsetX}
                 offsetY={currentFraming.offsetY}
-                isInPowerFive={isInPowerFive(activePaletteDrape.hex)}
-                onTogglePowerFive={() =>
-                  onTogglePowerColor({
-                    name: activePaletteDrape.name,
-                    hex: activePaletteDrape.hex,
-                  })
-                }
               />
             </div>
           )}
@@ -1206,7 +1061,6 @@ export function VirtualDrapingRoom({
                   zoom={currentFraming.zoom}
                   offsetX={currentFraming.offsetX}
                   offsetY={currentFraming.offsetY}
-                  isAssigned={fullPaletteSeason.slug === seasonSlug}
                 />
                 <FullPaletteDrapeFrame
                   photoUrl={photoUrl}
@@ -1216,7 +1070,6 @@ export function VirtualDrapingRoom({
                   zoom={currentFraming.zoom}
                   offsetX={currentFraming.offsetX}
                   offsetY={currentFraming.offsetY}
-                  isAssigned={compareFullPaletteSeason.slug === seasonSlug}
                 />
               </div>
             ) : (
@@ -1229,7 +1082,6 @@ export function VirtualDrapingRoom({
                   zoom={currentFraming.zoom}
                   offsetX={currentFraming.offsetX}
                   offsetY={currentFraming.offsetY}
-                  isAssigned={fullPaletteSeason.slug === seasonSlug}
                 />
               </div>
             )
@@ -1247,8 +1099,6 @@ export function VirtualDrapingRoom({
                   offsetX={currentFraming.offsetX}
                   offsetY={currentFraming.offsetY}
                   compact
-                  isInPowerFive={isInPowerFive(d.hex)}
-                  onTogglePowerFive={() => onTogglePowerColor({ name: d.name, hex: d.hex })}
                 />
               ))}
             </div>
@@ -1263,193 +1113,11 @@ export function VirtualDrapingRoom({
   }
 
   // =========================================================================
-  // MAIN ANALYST WORKSPACE
+  // MAIN CLIENT-FACING DRAPING STAGE (ZERO BACKEND OR PRESELECTED SEASON INFO)
   // =========================================================================
   return (
     <div className="space-y-4">
-      {/* 1. CALM CLIENT CONTEXT & TYPING VERDICT BAR */}
-      <div className="rounded-2xl bg-white border border-foreground/10 p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* Client Identity + Hair Context */}
-          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-            {isManualClient && onClientNameChange ? (
-              <div className="inline-flex items-center gap-2 min-w-0">
-                <input
-                  type="text"
-                  aria-label="Manual client name"
-                  value={clientName}
-                  onChange={(e) => onClientNameChange(e.target.value)}
-                  placeholder="Name this manual client…"
-                  className="text-base sm:text-lg font-semibold text-foreground display-text bg-[#FFFBF5] border border-foreground/15 hover:border-[#8B1538]/40 focus:border-[#8B1538] rounded-lg px-2.5 py-0.5 outline-none w-52 sm:w-64 placeholder:text-foreground/40 placeholder:font-normal"
-                />
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#8B1538]/10 text-[#8B1538] text-[10px] font-semibold uppercase tracking-wider shrink-0">
-                  Manual
-                </span>
-              </div>
-            ) : (
-              <div className="text-base sm:text-lg font-semibold text-foreground display-text truncate">
-                {clientName.trim() || 'Active Client Analysis'}
-              </div>
-            )}
-            {hairBadge && (
-              <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#F5EFE6] border border-foreground/10 text-[11px] font-medium text-foreground/80">
-                {hairBadge}
-              </span>
-            )}
-            <span className="text-[11px] text-foreground/55">
-              {photos.length} {photos.length === 1 ? 'photo' : 'photos'} loaded
-            </span>
-            {onRequestBetterPhotos && (
-              <button
-                type="button"
-                onClick={onRequestBetterPhotos}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#B45309]/30 bg-[#FFFBF5] text-[11px] font-medium text-[#B45309] hover:bg-[#B45309]/10 transition-colors"
-                title="Email this client a private form to upload clearer daylight photos"
-              >
-                <Camera aria-hidden="true" className="w-3 h-3" />
-                Request Better Photos
-              </button>
-            )}
-          </div>
-
-          {/* Typing Status & Action */}
-          <div className="flex flex-wrap items-center gap-2">
-            {assignedSeason ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setShowTypePicker((v) => !v)}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#8B1538]/10 border border-[#8B1538]/30 text-xs font-semibold text-[#8B1538] hover:bg-[#8B1538]/15 transition-colors"
-                >
-                  <span className="flex -space-x-1" aria-hidden="true">
-                    {assignedSeason.previewHexes.slice(0, 3).map((hex) => (
-                      <span
-                        key={hex}
-                        className="w-3 h-3 rounded-full ring-1 ring-white"
-                        style={{ backgroundColor: hex }}
-                      />
-                    ))}
-                  </span>
-                  <span>Typed: {assignedSeason.name}</span>
-                  <ChevronDown aria-hidden="true" className="w-3.5 h-3.5 opacity-70" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onGoToBuildProfile}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2E1A1F] text-[#FFFBF5] text-xs font-semibold uppercase tracking-wider hover:bg-[#42252C] transition-colors"
-                >
-                  Build Profile
-                  <ArrowRight aria-hidden="true" className="w-3.5 h-3.5" />
-                </button>
-              </>
-            ) : (
-              <>
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#B45309]/10 border border-[#B45309]/25 text-[11px] font-semibold text-[#B45309]">
-                  Not Yet Typed
-                </span>
-
-                <button
-                  type="button"
-                  aria-expanded={showTypePicker}
-                  onClick={() => setShowTypePicker((v) => !v)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white text-xs font-semibold uppercase tracking-wider shadow-xs transition-all"
-                >
-                  <Tag aria-hidden="true" className="w-3.5 h-3.5" />
-                  Assign Color Type
-                  <ChevronDown aria-hidden="true" className="w-3.5 h-3.5" />
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-
-        {clientNotes && (
-          <p className="text-xs text-foreground/70 bg-[#FFFBF5] border border-foreground/8 rounded-xl px-3.5 py-2 italic">
-            Client note: &ldquo;{clientNotes}&rdquo;
-          </p>
-        )}
-
-        {/* Inline 12-Season Typing Drawer (opens when Chiara is ready to assign or update type) */}
-        {showTypePicker && (
-          <div className="pt-4 border-t border-foreground/10 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C83E4D]">
-                Assign Client Color Type
-              </div>
-              <div className="flex items-center gap-3">
-                {assignedSeason && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClearSeason();
-                      setShowTypePicker(false);
-                    }}
-                    className="text-[11px] font-medium text-foreground/60 hover:text-[#C83E4D]"
-                  >
-                    Clear Type (Back to Untyped)
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setShowTypePicker(false)}
-                  className="p-1 rounded-lg text-foreground/55 hover:text-foreground"
-                  aria-label="Close type picker"
-                >
-                  <X aria-hidden="true" className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-              {SEASON_FAMILIES.map((fam) => (
-                <div
-                  key={fam.family}
-                  className="rounded-xl border border-foreground/10 bg-[#FFFBF5] p-2.5 space-y-1.5"
-                >
-                  <div
-                    className="text-[10px] font-semibold tracking-[0.2em] uppercase px-1"
-                    style={{ color: fam.accent }}
-                  >
-                    {fam.family}
-                  </div>
-                  {getColorTypesByFamily(fam.family).map((t) => {
-                    const active = t.slug === seasonSlug;
-                    return (
-                      <button
-                        key={t.slug}
-                        type="button"
-                        onClick={() => {
-                          onAssignSeason(t.slug);
-                          setShowTypePicker(false);
-                        }}
-                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs transition-all ${
-                          active
-                            ? 'bg-[#2E1A1F] text-[#FFFBF5] font-semibold shadow-xs'
-                            : 'bg-white text-foreground/85 hover:bg-foreground/5'
-                        }`}
-                      >
-                        <span>{t.name}</span>
-                        <span className="flex -space-x-1" aria-hidden="true">
-                          {t.previewHexes.slice(0, 3).map((hex) => (
-                            <span
-                              key={hex}
-                              className="w-3 h-3 rounded-full ring-1 ring-white/80"
-                              style={{ backgroundColor: hex }}
-                            />
-                          ))}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* 2. DARK DRAPING & INTAKE STAGE */}
+      {/* DARK DRAPING STAGE */}
       <div className="rounded-3xl bg-[#262326] p-5 sm:p-6 text-[#FFFBF5] shadow-xl space-y-5">
         {/* Clean Single-Row Top Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1782,10 +1450,6 @@ export function VirtualDrapingRoom({
                 zoom={currentFraming.zoom}
                 offsetX={currentFraming.offsetX}
                 offsetY={currentFraming.offsetY}
-                isInPowerFive={isInPowerFive(activePair.left.hex)}
-                onTogglePowerFive={() =>
-                  onTogglePowerColor({ name: activePair.left.name, hex: activePair.left.hex })
-                }
               />
               <DrapeFrame
                 photoUrl={photoUrl}
@@ -1794,10 +1458,6 @@ export function VirtualDrapingRoom({
                 zoom={currentFraming.zoom}
                 offsetX={currentFraming.offsetX}
                 offsetY={currentFraming.offsetY}
-                isInPowerFive={isInPowerFive(activePair.right.hex)}
-                onTogglePowerFive={() =>
-                  onTogglePowerColor({ name: activePair.right.name, hex: activePair.right.hex })
-                }
               />
             </div>
 
@@ -1846,8 +1506,6 @@ export function VirtualDrapingRoom({
                   offsetX={currentFraming.offsetX}
                   offsetY={currentFraming.offsetY}
                   compact
-                  isInPowerFive={isInPowerFive(d.hex)}
-                  onTogglePowerFive={() => onTogglePowerColor({ name: d.name, hex: d.hex })}
                 />
               ))}
             </div>
@@ -1885,13 +1543,6 @@ export function VirtualDrapingRoom({
                   zoom={currentFraming.zoom}
                   offsetX={currentFraming.offsetX}
                   offsetY={currentFraming.offsetY}
-                  isInPowerFive={isInPowerFive(activePaletteDrape.hex)}
-                  onTogglePowerFive={() =>
-                    onTogglePowerColor({
-                      name: activePaletteDrape.name,
-                      hex: activePaletteDrape.hex,
-                    })
-                  }
                 />
               ) : (
                 <div className="rounded-2xl overflow-hidden ring-1 ring-white/15 shadow-lg">
@@ -1914,11 +1565,11 @@ export function VirtualDrapingRoom({
                 <div className="space-y-4">
                   <div>
                     <div className="text-xs font-semibold uppercase tracking-[0.18em] text-[#FFB84D]">
-                      Choose a Hypothesis Palette to Test
+                      Choose a Palette to Test
                     </div>
                     <p className="text-xs text-white/70 mt-1">
-                      Nothing is pre-loaded. Select any of the 12 seasons (or Metallic Foils) to
-                      drape its full 24-color palette on {clientName.trim() || 'this client'}.
+                      Select any of the 12 seasons (or Metallic Foils) to drape its full 24-color
+                      palette.
                     </p>
                   </div>
 
@@ -1977,7 +1628,7 @@ export function VirtualDrapingRoom({
                         Testing: {activePaletteSeason ? activePaletteSeason.name : 'Metallic Foils'}
                       </div>
                       <div className="text-xs text-white/65 mt-0.5">
-                        Tap ♥ on the portrait to save favorites · Power 5 ({powerFive.length}/5)
+                        Click any swatch below or use ← / → keys to compare drapes
                       </div>
                     </div>
 
@@ -1991,17 +1642,6 @@ export function VirtualDrapingRoom({
                         >
                           <Columns4 aria-hidden="true" className="w-3.5 h-3.5" />
                           Full Palette Bars
-                        </button>
-                      )}
-
-                      {activePaletteSeason && activePaletteSeason.slug !== seasonSlug && (
-                        <button
-                          type="button"
-                          onClick={() => onAssignSeason(activePaletteSeason.slug)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#8B1538] hover:bg-[#A31B44] text-white text-xs font-semibold transition-colors"
-                        >
-                          <Check aria-hidden="true" className="w-3.5 h-3.5" />
-                          Assign as {activePaletteSeason.name}
                         </button>
                       )}
 
@@ -2024,7 +1664,6 @@ export function VirtualDrapingRoom({
                           {COLOR_TYPES.map((t) => (
                             <option key={t.slug} value={t.slug} className="text-foreground">
                               {t.name}
-                              {assignedSeason && t.slug === assignedSeason.slug ? ' (Assigned)' : ''}
                             </option>
                           ))}
                         </select>
@@ -2039,7 +1678,6 @@ export function VirtualDrapingRoom({
                   <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                     {paletteSwatches.map((swatch, idx) => {
                       const selected = idx === paletteIdx % paletteSwatches.length;
-                      const starred = !swatch.metallicGradient && isInPowerFive(swatch.hex);
                       return (
                         <button
                           key={`${paletteSource}-${swatch.hex}-${idx}`}
@@ -2059,12 +1697,6 @@ export function VirtualDrapingRoom({
                                 : { backgroundColor: swatch.hex }
                             }
                           />
-                          {starred && (
-                            <Heart
-                              aria-label="Saved to Power 5"
-                              className="absolute top-1.5 right-1.5 w-3.5 h-3.5 text-white fill-[#8B1538] drop-shadow"
-                            />
-                          )}
                           <div className="px-2 py-1 text-[11px] font-medium text-[#FFFBF5] truncate">
                             {swatch.name}
                           </div>
@@ -2106,8 +1738,8 @@ export function VirtualDrapingRoom({
                       Full Palette Vertical-Bar Drape
                     </div>
                     <p className="text-xs text-white/70 mt-1">
-                      Nothing is pre-loaded. Select any of the 12 seasons to drape its entire
-                      24-color palette in crisp vertical bars on {clientName.trim() || 'this client'}.
+                      Select any of the 12 seasons to drape its entire 24-color palette in crisp
+                      vertical bars.
                     </p>
                   </div>
 
@@ -2208,32 +1840,6 @@ export function VirtualDrapingRoom({
                       ))}
                     </div>
                   </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {fullPaletteSeason.slug !== seasonSlug && (
-                      <button
-                        type="button"
-                        onClick={() => onAssignSeason(fullPaletteSeason.slug)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#8B1538] hover:bg-[#A31B44] text-white text-xs font-semibold transition-colors"
-                      >
-                        <Check aria-hidden="true" className="w-3.5 h-3.5" />
-                        Assign as {fullPaletteSeason.name}
-                      </button>
-                    )}
-
-                    {fullPaletteCompare &&
-                      compareFullPaletteSeason &&
-                      compareFullPaletteSeason.slug !== seasonSlug && (
-                        <button
-                          type="button"
-                          onClick={() => onAssignSeason(compareFullPaletteSeason.slug)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/12 hover:bg-[#8B1538] text-white text-xs font-semibold transition-colors"
-                        >
-                          <Check aria-hidden="true" className="w-3.5 h-3.5" />
-                          Assign {compareFullPaletteSeason.name}
-                        </button>
-                      )}
-                  </div>
                 </div>
 
                 {/* Main Vertical-Bar Drape Stage */}
@@ -2254,7 +1860,6 @@ export function VirtualDrapingRoom({
                             {COLOR_TYPES.map((t) => (
                               <option key={t.slug} value={t.slug} className="text-foreground">
                                 Left: {t.name}
-                                {t.slug === seasonSlug ? ' (Assigned)' : ''}
                               </option>
                             ))}
                           </select>
@@ -2271,7 +1876,6 @@ export function VirtualDrapingRoom({
                           zoom={currentFraming.zoom}
                           offsetX={currentFraming.offsetX}
                           offsetY={currentFraming.offsetY}
-                          isAssigned={fullPaletteSeason.slug === seasonSlug}
                         />
                       </div>
 
@@ -2287,7 +1891,6 @@ export function VirtualDrapingRoom({
                               <option key={t.slug} value={t.slug} className="text-foreground">
                                 Right: {t.name}
                                 {t.slug === fullPaletteSeason.sisterSeason.slug ? ' (Sister)' : ''}
-                                {t.slug === seasonSlug ? ' (Assigned)' : ''}
                               </option>
                             ))}
                           </select>
@@ -2304,7 +1907,6 @@ export function VirtualDrapingRoom({
                           zoom={currentFraming.zoom}
                           offsetX={currentFraming.offsetX}
                           offsetY={currentFraming.offsetY}
-                          isAssigned={compareFullPaletteSeason.slug === seasonSlug}
                         />
                       </div>
                     </div>
@@ -2320,7 +1922,6 @@ export function VirtualDrapingRoom({
                         zoom={currentFraming.zoom}
                         offsetX={currentFraming.offsetX}
                         offsetY={currentFraming.offsetY}
-                        isAssigned={fullPaletteSeason.slug === seasonSlug}
                       />
                     </div>
 
@@ -2418,12 +2019,6 @@ export function VirtualDrapingRoom({
                 );
               })}
             </div>
-
-            {!assignedSeason && (
-              <span className="text-[11px] text-foreground/55">
-                Sister-season showdown unlocks once you assign a Color Type above.
-              </span>
-            )}
           </div>
 
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-3 border-t border-foreground/10">

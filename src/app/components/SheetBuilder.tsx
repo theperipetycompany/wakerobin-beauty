@@ -1295,502 +1295,523 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
       )}
 
       <div className="max-w-5xl mx-auto print:hidden">
-        {/* Compact Studio Header & Action Bar */}
-        <div className="rounded-2xl bg-white border border-foreground/12 shadow-sm p-4 sm:p-5 mb-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-3 mb-0.5">
-                <span className="text-[10px] font-semibold tracking-[0.22em] uppercase text-[#C83E4D]">
-                  Private Workspace
-                </span>
-                <button
-                  type="button"
-                  onClick={() => navigate('/')}
-                  className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 text-[11px] text-foreground/60 hover:text-[#8B1538] transition-colors"
-                >
-                  <ArrowLeft aria-hidden="true" className="w-3 h-3" />
-                  Public Site
-                </button>
-              </div>
-              <h1 className="text-2xl sm:text-3xl text-foreground" style={{ fontWeight: 500 }}>
-                Wakerobin Studio
-              </h1>
-            </div>
+        {/* Compact Studio Header & Action Bar (backend chrome hidden on client-facing Color Theory & Color Demos tabs) */}
+        {(() => {
+          const isClientFacingTab = tab === 'wheel' || tab === 'drape';
+          return (
+            <div
+              className={`rounded-2xl bg-white border border-foreground/12 shadow-sm mb-6 ${
+                isClientFacingTab
+                  ? 'px-4 py-3 sm:px-5 flex flex-wrap items-center justify-between gap-3'
+                  : 'p-4 sm:p-5 space-y-4'
+              }`}
+            >
+              {!isClientFacingTab && (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-3 mb-0.5">
+                        <span className="text-[10px] font-semibold tracking-[0.22em] uppercase text-[#C83E4D]">
+                          Private Workspace
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => navigate('/')}
+                          className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 text-[11px] text-foreground/60 hover:text-[#8B1538] transition-colors"
+                        >
+                          <ArrowLeft aria-hidden="true" className="w-3 h-3" />
+                          Public Site
+                        </button>
+                      </div>
+                      <h1 className="text-2xl sm:text-3xl text-foreground" style={{ fontWeight: 500 }}>
+                        Wakerobin Studio
+                      </h1>
+                    </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={savingClient}
-                onClick={() => void handleSaveActiveClient()}
-                className="relative inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2E1A1F] text-[#FFFBF5] text-xs font-medium tracking-wider uppercase hover:bg-[#42252C] disabled:opacity-60"
-              >
-                <Save aria-hidden="true" className="w-3.5 h-3.5" />
-                {savingClient ? 'Saving…' : 'Save'}
-                {hasUnsavedChanges && !savingClient && (
-                  <span
-                    aria-label="Unsaved changes"
-                    className="w-2 h-2 rounded-full bg-[#FFB84D] shrink-0"
-                  />
-                )}
-              </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={savingClient}
+                        onClick={() => void handleSaveActiveClient()}
+                        className="relative inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2E1A1F] text-[#FFFBF5] text-xs font-medium tracking-wider uppercase hover:bg-[#42252C] disabled:opacity-60"
+                      >
+                        <Save aria-hidden="true" className="w-3.5 h-3.5" />
+                        {savingClient ? 'Saving…' : 'Save'}
+                        {hasUnsavedChanges && !savingClient && (
+                          <span
+                            aria-label="Unsaved changes"
+                            className="w-2 h-2 rounded-full bg-[#FFB84D] shrink-0"
+                          />
+                        )}
+                      </button>
 
-              <button
-                type="button"
-                disabled={publishingLink || !season}
-                title={
-                  !season
-                    ? 'Assign a Color Type first'
-                    : publishedProfileUrl
-                      ? 'View, copy, or update client’s live Color Profile link'
-                      : 'Publish a permanent private web link for this client'
-                }
-                onClick={() => {
-                  if (publishedProfileUrl) {
-                    setShowShareBanner((v) => !v);
-                  } else {
-                    void handlePublishOrUpdateShareLink();
-                  }
-                }}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold tracking-wider uppercase transition-all disabled:opacity-45 disabled:cursor-not-allowed ${
-                  publishedProfileUrl
-                    ? 'bg-[#006D77] text-white hover:bg-[#005860] shadow-sm'
-                    : 'bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] text-white hover:brightness-110 shadow-sm'
-                }`}
-              >
-                <Link2 aria-hidden="true" className="w-3.5 h-3.5" />
-                {publishingLink
-                  ? 'Publishing…'
-                  : publishedProfileUrl
-                    ? 'Client Link'
-                    : 'Share Link'}
-                {publishedProfileUrl && (
-                  <span
-                    aria-hidden="true"
-                    className={`w-2 h-2 rounded-full ${
-                      hasUnpublishedChanges ? 'bg-[#FFB84D]' : 'bg-[#6EE7B7]'
-                    }`}
-                  />
-                )}
-              </button>
+                      <button
+                        type="button"
+                        disabled={publishingLink || !season}
+                        title={
+                          !season
+                            ? 'Assign a Color Type first'
+                            : publishedProfileUrl
+                              ? 'View, copy, or update client’s live Color Profile link'
+                              : 'Publish a permanent private web link for this client'
+                        }
+                        onClick={() => {
+                          if (publishedProfileUrl) {
+                            setShowShareBanner((v) => !v);
+                          } else {
+                            void handlePublishOrUpdateShareLink();
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold tracking-wider uppercase transition-all disabled:opacity-45 disabled:cursor-not-allowed ${
+                          publishedProfileUrl
+                            ? 'bg-[#006D77] text-white hover:bg-[#005860] shadow-sm'
+                            : 'bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] text-white hover:brightness-110 shadow-sm'
+                        }`}
+                      >
+                        <Link2 aria-hidden="true" className="w-3.5 h-3.5" />
+                        {publishingLink
+                          ? 'Publishing…'
+                          : publishedProfileUrl
+                            ? 'Client Link'
+                            : 'Share Link'}
+                        {publishedProfileUrl && (
+                          <span
+                            aria-hidden="true"
+                            className={`w-2 h-2 rounded-full ${
+                              hasUnpublishedChanges ? 'bg-[#FFB84D]' : 'bg-[#6EE7B7]'
+                            }`}
+                          />
+                        )}
+                      </button>
 
-              <button
-                type="button"
-                disabled={!season}
-                title={season ? 'Save printable PDF booklet' : 'Assign a Color Type first'}
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-foreground/20 bg-white text-foreground text-xs font-semibold tracking-wider uppercase hover:border-[#8B1538] hover:text-[#8B1538] transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
-              >
-                <Printer aria-hidden="true" className="w-3.5 h-3.5" />
-                Save PDF
-              </button>
+                      <button
+                        type="button"
+                        disabled={!season}
+                        title={season ? 'Save printable PDF booklet' : 'Assign a Color Type first'}
+                        onClick={() => window.print()}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-foreground/20 bg-white text-foreground text-xs font-semibold tracking-wider uppercase hover:border-[#8B1538] hover:text-[#8B1538] transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+                      >
+                        <Printer aria-hidden="true" className="w-3.5 h-3.5" />
+                        Save PDF
+                      </button>
 
-              <button
-                type="button"
-                disabled={exportingPng || !season}
-                title={season ? 'Download 1080×1920 Phone Card PNG' : 'Assign a Color Type first'}
-                onClick={handleDownloadPhoneCard}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#8B1538] text-[#8B1538] bg-[#FFFBF5] text-xs font-semibold tracking-wider uppercase hover:bg-[#8B1538] hover:text-white transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
-              >
-                <Download aria-hidden="true" className="w-3.5 h-3.5" />
-                {exportingPng ? 'Rendering...' : 'Phone PNG'}
-              </button>
+                      <button
+                        type="button"
+                        disabled={exportingPng || !season}
+                        title={season ? 'Download 1080×1920 Phone Card PNG' : 'Assign a Color Type first'}
+                        onClick={handleDownloadPhoneCard}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#8B1538] text-[#8B1538] bg-[#FFFBF5] text-xs font-semibold tracking-wider uppercase hover:bg-[#8B1538] hover:text-white transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+                      >
+                        <Download aria-hidden="true" className="w-3.5 h-3.5" />
+                        {exportingPng ? 'Rendering...' : 'Phone PNG'}
+                      </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  try {
-                    sessionStorage.removeItem(PASSCODE_SESSION_KEY);
-                    sessionStorage.removeItem(LEGACY_AUTH_SESSION_KEY);
-                  } catch {
-                    // Ignore
-                  }
-                  setSessionPasscode('');
-                  setPassInput('');
-                  setPassError(null);
-                }}
-                title="Lock Studio"
-                className="p-2 rounded-xl border border-foreground/15 text-foreground/65 hover:text-foreground"
-              >
-                <LogOut aria-hidden="true" className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          {/* Live Shareable Client Link Panel (when client profile is published & toggled open) */}
-          {publishedProfileUrl && showShareBanner && (
-            <div className="rounded-xl border border-[#006D77]/25 bg-[#F2F9F9] px-4 py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-              <div className="min-w-0 space-y-0.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#006D77]">
-                    <span className="w-2 h-2 rounded-full bg-[#10B981]" />
-                    Persistent Client Link Live
-                  </span>
-                  {hasUnpublishedChanges && (
-                    <span className="px-2 py-0.5 rounded-full bg-[#B45309]/12 text-[#B45309] text-[10px] font-semibold">
-                      Edited since last publish — click Update Link
-                    </span>
-                  )}
-                </div>
-                <div className="text-xs font-mono text-foreground/80 truncate">
-                  {publishedProfileUrl}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(publishedProfileUrl).then(() => {
-                      showToast('Copied client Color Profile link');
-                    });
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2E1A1F] text-[#FFFBF5] text-[11px] font-semibold uppercase tracking-wider hover:bg-[#42252C]"
-                >
-                  <Copy aria-hidden="true" className="w-3 h-3" />
-                  Copy Link
-                </button>
-
-                <a
-                  href={publishedProfileUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-foreground/15 bg-white text-[11px] font-medium text-foreground/80 hover:border-[#006D77] hover:text-[#006D77]"
-                >
-                  Open
-                  <ExternalLink aria-hidden="true" className="w-3 h-3" />
-                </a>
-
-                <button
-                  type="button"
-                  disabled={publishingLink}
-                  onClick={() => void handlePublishOrUpdateShareLink()}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold uppercase tracking-wider transition-colors disabled:opacity-55 ${
-                    hasUnpublishedChanges
-                      ? 'bg-[#B45309] text-white hover:bg-[#92400E]'
-                      : 'border border-[#006D77]/35 bg-white text-[#006D77] hover:bg-[#006D77] hover:text-white'
-                  }`}
-                >
-                  <RefreshCw
-                    aria-hidden="true"
-                    className={`w-3 h-3 ${publishingLink ? 'animate-spin' : ''}`}
-                  />
-                  {publishingLink ? 'Updating…' : 'Update Link'}
-                </button>
-
-                {confirmRevokeLink ? (
-                  <div className="inline-flex items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={revokingLink}
-                      onClick={() => setConfirmRevokeLink(false)}
-                      className="px-2 py-1 rounded-lg border border-foreground/15 bg-white text-[11px] text-foreground/70"
-                    >
-                      Keep
-                    </button>
-                    <button
-                      type="button"
-                      disabled={revokingLink}
-                      onClick={() => void handleRevokeShareLink()}
-                      className="px-2.5 py-1 rounded-lg bg-[#C83E4D] text-white text-[11px] font-semibold hover:bg-[#A82E3C]"
-                    >
-                      {revokingLink ? 'Removing…' : 'Confirm Unpublish'}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          try {
+                            sessionStorage.removeItem(PASSCODE_SESSION_KEY);
+                            sessionStorage.removeItem(LEGACY_AUTH_SESSION_KEY);
+                          } catch {
+                            // Ignore
+                          }
+                          setSessionPasscode('');
+                          setPassInput('');
+                          setPassError(null);
+                        }}
+                        title="Lock Studio"
+                        className="p-2 rounded-xl border border-foreground/15 text-foreground/65 hover:text-foreground"
+                      >
+                        <LogOut aria-hidden="true" className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmRevokeLink(true)}
-                    className="px-2.5 py-1.5 rounded-lg border border-foreground/15 bg-white text-[11px] font-medium text-foreground/65 hover:border-[#C83E4D] hover:text-[#C83E4D]"
-                  >
-                    Unpublish
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
 
-          {/* Active Client Switcher & Actions Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-foreground/10">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative inline-flex items-center">
-                <Users
-                  aria-hidden="true"
-                  className="pointer-events-none absolute left-2.5 w-3.5 h-3.5 text-[#8B1538]"
-                />
-                <select
-                  aria-label="Switch saved client"
-                  value={
-                    isSavedManualClient
-                      ? `manual:${sheet.id}`
-                      : isSavedDraft
-                        ? `draft:${sheet.id}`
-                        : ''
-                  }
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (val.startsWith('manual:')) {
-                      const id = val.slice('manual:'.length);
-                      const found = manualClients.find((c) => c.id === id);
-                      if (found) {
-                        void handleOpenManualClient(
-                          found,
-                          tab === 'schedule' ? 'drape' : tab === 'build' ? 'build' : 'drape',
-                        );
-                      }
-                    } else if (val.startsWith('draft:')) {
-                      const id = val.slice('draft:'.length);
-                      const found = drafts.find((d) => d.id === id);
-                      if (found) {
-                        setSheet(found);
-                        setCoverPhotoIndex(found.coverPhotoIndex ?? 0);
-                        setHasUnsavedChanges(false);
-                        showToast(`Loaded "${found.clientName || 'Untitled'}"`);
-                      }
-                    }
-                  }}
-                  className="appearance-none pl-8 pr-8 py-1.5 rounded-lg bg-[#FFFBF5] border border-foreground/15 text-xs font-medium text-foreground focus:border-[#8B1538] outline-none max-w-[260px] sm:max-w-[320px]"
-                >
-                  <option value="">
-                    {sheet.clientName.trim()
-                      ? `Active: ${sheet.clientName.trim()} (Unsaved)`
-                      : `Saved Clients (${manualClients.length + drafts.length})`}
-                  </option>
-                  {manualClients.length > 0 && (
-                    <optgroup label={`Manual Clients (${manualClients.length})`}>
-                      {manualClients.map((c) => {
-                        const typeLabel = c.sheet.seasonSlug
-                          ? getColorTypeBySlug(c.sheet.seasonSlug)?.name
-                          : 'Typing';
-                        const photoTag =
-                          c.photos.length > 0 ? ` · ${c.photos.length}p` : '';
-                        return (
-                          <option key={c.id} value={`manual:${c.id}`}>
-                            {c.sheet.clientName?.trim() || 'Untitled'} — {typeLabel}
-                            {photoTag}
+                  {/* Live Shareable Client Link Panel (when client profile is published & toggled open) */}
+                  {publishedProfileUrl && showShareBanner && (
+                    <div className="rounded-xl border border-[#006D77]/25 bg-[#F2F9F9] px-4 py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#006D77]">
+                            <span className="w-2 h-2 rounded-full bg-[#10B981]" />
+                            Persistent Client Link Live
+                          </span>
+                          {hasUnpublishedChanges && (
+                            <span className="px-2 py-0.5 rounded-full bg-[#B45309]/12 text-[#B45309] text-[10px] font-semibold">
+                              Edited since last publish — click Update Link
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs font-mono text-foreground/80 truncate">
+                          {publishedProfileUrl}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(publishedProfileUrl).then(() => {
+                              showToast('Copied client Color Profile link');
+                            });
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2E1A1F] text-[#FFFBF5] text-[11px] font-semibold uppercase tracking-wider hover:bg-[#42252C]"
+                        >
+                          <Copy aria-hidden="true" className="w-3 h-3" />
+                          Copy Link
+                        </button>
+
+                        <a
+                          href={publishedProfileUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-foreground/15 bg-white text-[11px] font-medium text-foreground/80 hover:border-[#006D77] hover:text-[#006D77]"
+                        >
+                          Open
+                          <ExternalLink aria-hidden="true" className="w-3 h-3" />
+                        </a>
+
+                        <button
+                          type="button"
+                          disabled={publishingLink}
+                          onClick={() => void handlePublishOrUpdateShareLink()}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold uppercase tracking-wider transition-colors disabled:opacity-55 ${
+                            hasUnpublishedChanges
+                              ? 'bg-[#B45309] text-white hover:bg-[#92400E]'
+                              : 'border border-[#006D77]/35 bg-white text-[#006D77] hover:bg-[#006D77] hover:text-white'
+                          }`}
+                        >
+                          <RefreshCw
+                            aria-hidden="true"
+                            className={`w-3 h-3 ${publishingLink ? 'animate-spin' : ''}`}
+                          />
+                          {publishingLink ? 'Updating…' : 'Update Link'}
+                        </button>
+
+                        {confirmRevokeLink ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={revokingLink}
+                              onClick={() => setConfirmRevokeLink(false)}
+                              className="px-2 py-1 rounded-lg border border-foreground/15 bg-white text-[11px] text-foreground/70"
+                            >
+                              Keep
+                            </button>
+                            <button
+                              type="button"
+                              disabled={revokingLink}
+                              onClick={() => void handleRevokeShareLink()}
+                              className="px-2.5 py-1 rounded-lg bg-[#C83E4D] text-white text-[11px] font-semibold hover:bg-[#A82E3C]"
+                            >
+                              {revokingLink ? 'Removing…' : 'Confirm Unpublish'}
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRevokeLink(true)}
+                            className="px-2.5 py-1.5 rounded-lg border border-foreground/15 bg-white text-[11px] font-medium text-foreground/65 hover:border-[#C83E4D] hover:text-[#C83E4D]"
+                          >
+                            Unpublish
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Active Client Switcher & Actions Bar */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-foreground/10">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="relative inline-flex items-center">
+                        <Users
+                          aria-hidden="true"
+                          className="pointer-events-none absolute left-2.5 w-3.5 h-3.5 text-[#8B1538]"
+                        />
+                        <select
+                          aria-label="Switch saved client"
+                          value={
+                            isSavedManualClient
+                              ? `manual:${sheet.id}`
+                              : isSavedDraft
+                                ? `draft:${sheet.id}`
+                                : ''
+                          }
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val.startsWith('manual:')) {
+                              const id = val.slice('manual:'.length);
+                              const found = manualClients.find((c) => c.id === id);
+                              if (found) {
+                                void handleOpenManualClient(
+                                  found,
+                                  tab === 'schedule' ? 'drape' : tab === 'build' ? 'build' : 'drape',
+                                );
+                              }
+                            } else if (val.startsWith('draft:')) {
+                              const id = val.slice('draft:'.length);
+                              const found = drafts.find((d) => d.id === id);
+                              if (found) {
+                                setSheet(found);
+                                setCoverPhotoIndex(found.coverPhotoIndex ?? 0);
+                                setHasUnsavedChanges(false);
+                                showToast(`Loaded "${found.clientName || 'Untitled'}"`);
+                              }
+                            }
+                          }}
+                          className="appearance-none pl-8 pr-8 py-1.5 rounded-lg bg-[#FFFBF5] border border-foreground/15 text-xs font-medium text-foreground focus:border-[#8B1538] outline-none max-w-[260px] sm:max-w-[320px]"
+                        >
+                          <option value="">
+                            {sheet.clientName.trim()
+                              ? `Active: ${sheet.clientName.trim()} (Unsaved)`
+                              : `Saved Clients (${manualClients.length + drafts.length})`}
                           </option>
-                        );
-                      })}
-                    </optgroup>
-                  )}
-                  {drafts.length > 0 && (
-                    <optgroup label={`Booking Drafts (${drafts.length})`}>
-                      {drafts.map((d) => (
-                        <option key={d.id} value={`draft:${d.id}`}>
-                          {d.clientName || 'Untitled'} —{' '}
-                          {d.seasonSlug ? getColorTypeBySlug(d.seasonSlug)?.name : 'Not Yet Typed'}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                </select>
-                <ChevronDown
-                  aria-hidden="true"
-                  className="pointer-events-none absolute right-2.5 w-3.5 h-3.5 text-foreground/60"
-                />
-              </div>
+                          {manualClients.length > 0 && (
+                            <optgroup label={`Manual Clients (${manualClients.length})`}>
+                              {manualClients.map((c) => {
+                                const typeLabel = c.sheet.seasonSlug
+                                  ? getColorTypeBySlug(c.sheet.seasonSlug)?.name
+                                  : 'Typing';
+                                const photoTag =
+                                  c.photos.length > 0 ? ` · ${c.photos.length}p` : '';
+                                return (
+                                  <option key={c.id} value={`manual:${c.id}`}>
+                                    {c.sheet.clientName?.trim() || 'Untitled'} — {typeLabel}
+                                    {photoTag}
+                                  </option>
+                                );
+                              })}
+                            </optgroup>
+                          )}
+                          {drafts.length > 0 && (
+                            <optgroup label={`Booking Drafts (${drafts.length})`}>
+                              {drafts.map((d) => (
+                                <option key={d.id} value={`draft:${d.id}`}>
+                                  {d.clientName || 'Untitled'} —{' '}
+                                  {d.seasonSlug ? getColorTypeBySlug(d.seasonSlug)?.name : 'Not Yet Typed'}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                        </select>
+                        <ChevronDown
+                          aria-hidden="true"
+                          className="pointer-events-none absolute right-2.5 w-3.5 h-3.5 text-foreground/60"
+                        />
+                      </div>
 
-              <button
-                type="button"
-                disabled={savingClient}
-                onClick={() => void handleStartFreshManualClient()}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-foreground/15 bg-white text-xs font-medium text-foreground/80 hover:border-[#8B1538] hover:text-[#8B1538] transition-colors"
-              >
-                <Plus aria-hidden="true" className="w-3.5 h-3.5" />
-                New Client
-              </button>
+                      <button
+                        type="button"
+                        disabled={savingClient}
+                        onClick={() => void handleStartFreshManualClient()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-foreground/15 bg-white text-xs font-medium text-foreground/80 hover:border-[#8B1538] hover:text-[#8B1538] transition-colors"
+                      >
+                        <Plus aria-hidden="true" className="w-3.5 h-3.5" />
+                        New Client
+                      </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setSheet({
-                    ...SAMPLE_CLIENT_SHEET,
-                    id: `sample-${Date.now()}`,
-                    leanMode: 'balanced',
-                    selectedClosetPresets: ['black-closet', 'wrong-metal', 'prints-scale'],
-                  });
-                  setClientPhotos([
-                    {
-                      id: 'sample-photo-1',
-                      label: '1 · Natural Daylight',
-                      shortLabel: 'Daylight',
-                      url: '/models/true-summer-1.webp',
-                      staticUrl: '/models/true-summer-1.webp',
-                    },
-                    {
-                      id: 'sample-photo-2',
-                      label: '2 · Hair Pulled Back',
-                      shortLabel: 'Hair Back',
-                      url: '/models/true-summer-2.webp',
-                      staticUrl: '/models/true-summer-2.webp',
-                    },
-                    {
-                      id: 'sample-photo-3',
-                      label: '3 · Close-Up Features',
-                      shortLabel: 'Close-Up',
-                      url: '/models/true-summer-3.webp',
-                      staticUrl: '/models/true-summer-3.webp',
-                    },
-                  ]);
-                  setActivePhotoIndex(0);
-                  setCoverPhotoIndex(0);
-                  setHasUnsavedChanges(false);
-                  setConfirmDeleteActive(false);
-                  showToast('Loaded sample preview');
-                }}
-                className="px-2.5 py-1.5 rounded-lg border border-foreground/15 text-xs text-foreground/80 hover:border-[#8B1538]"
-              >
-                Sample
-              </button>
-
-              {(isSavedManualClient || isSavedDraft) &&
-                (confirmDeleteActive ? (
-                  <div className="inline-flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteActive(false)}
-                      className="px-2 py-1 rounded-lg border border-foreground/15 text-[11px] text-foreground/70 hover:text-foreground"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isSavedManualClient) {
-                          void handleDeleteManualClient(sheet.id);
-                        } else {
-                          const next = drafts.filter((d) => d.id !== sheet.id);
-                          persistDrafts(next);
-                          setSheet(next[0] ?? createUntypedSheet(''));
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSheet({
+                            ...SAMPLE_CLIENT_SHEET,
+                            id: `sample-${Date.now()}`,
+                            leanMode: 'balanced',
+                            selectedClosetPresets: ['black-closet', 'wrong-metal', 'prints-scale'],
+                          });
+                          setClientPhotos([
+                            {
+                              id: 'sample-photo-1',
+                              label: '1 · Natural Daylight',
+                              shortLabel: 'Daylight',
+                              url: '/models/true-summer-1.webp',
+                              staticUrl: '/models/true-summer-1.webp',
+                            },
+                            {
+                              id: 'sample-photo-2',
+                              label: '2 · Hair Pulled Back',
+                              shortLabel: 'Hair Back',
+                              url: '/models/true-summer-2.webp',
+                              staticUrl: '/models/true-summer-2.webp',
+                            },
+                            {
+                              id: 'sample-photo-3',
+                              label: '3 · Close-Up Features',
+                              shortLabel: 'Close-Up',
+                              url: '/models/true-summer-3.webp',
+                              staticUrl: '/models/true-summer-3.webp',
+                            },
+                          ]);
+                          setActivePhotoIndex(0);
+                          setCoverPhotoIndex(0);
                           setHasUnsavedChanges(false);
                           setConfirmDeleteActive(false);
-                          showToast('Deleted booking draft');
-                        }
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-[#C83E4D] text-white text-[11px] font-semibold hover:bg-[#A82E3C]"
-                    >
-                      Confirm Delete
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteActive(true)}
-                    title={isSavedManualClient ? 'Delete saved manual client' : 'Delete booking draft'}
-                    className="p-1.5 rounded-lg border border-foreground/15 text-[#C83E4D] hover:bg-[#C83E4D]/10"
-                  >
-                    <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
-                  </button>
-                ))}
-
-              <button
-                type="button"
-                onClick={handleExportJson}
-                title="Export JSON backup"
-                className="p-1.5 rounded-lg border border-foreground/15 text-foreground/70 hover:text-foreground"
-              >
-                <FileJson aria-hidden="true" className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => jsonInputRef.current?.click()}
-                title="Import JSON backup"
-                className="p-1.5 rounded-lg border border-foreground/15 text-foreground/70 hover:text-foreground"
-              >
-                <Upload aria-hidden="true" className="w-3.5 h-3.5" />
-              </button>
-              <input
-                ref={jsonInputRef}
-                type="file"
-                accept="application/json"
-                onChange={handleImportJson}
-                className="hidden"
-              />
-            </div>
-
-            {/* Active Workspace Context Pill */}
-            <div className="flex flex-wrap items-center gap-2 text-[11px]">
-              {isSamplePreview ? (
-                <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-foreground/8 text-foreground/70 font-medium">
-                  Sample Preview
-                </span>
-              ) : sheet.bookingId ? (
-                <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#006D77]/12 text-[#006D77] font-semibold">
-                  Booked Client: {sheet.clientName.trim() || 'Client'}
-                </span>
-              ) : isSavedManualClient ? (
-                <>
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#8B1538]/10 text-[#8B1538] font-semibold">
-                    Manual: {sheet.clientName.trim() || 'Untitled'}
-                    {hasUnsavedChanges && (
-                      <span className="text-[#B45309] font-normal">· Unsaved edits</span>
-                    )}
-                  </span>
-                  {(() => {
-                    const activeManual = manualClients.find((c) => c.id === sheet.id);
-                    const callUrl =
-                      activeManual?.scheduledCall?.videoHostUrl ||
-                      activeManual?.scheduledCall?.videoRoomUrl;
-                    if (!callUrl) return null;
-                    return (
-                      <a
-                        href={callUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#006D77] text-white font-semibold hover:bg-[#005860] transition-colors"
+                          showToast('Loaded sample preview');
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg border border-foreground/15 text-xs text-foreground/80 hover:border-[#8B1538]"
                       >
-                        <Video aria-hidden="true" className="w-3 h-3" />
-                        Join Call
-                        <ExternalLink aria-hidden="true" className="w-2.5 h-2.5 opacity-80" />
-                      </a>
-                    );
-                  })()}
-                </>
-              ) : sheet.clientName.trim() || clientPhotos.length > 0 ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#B45309]/12 text-[#B45309] font-semibold">
-                  Unsaved Manual Client — click Save to keep photos
-                </span>
-              ) : null}
-            </div>
-          </div>
+                        Sample
+                      </button>
 
-          {/* 6 Clean Workspace Mode Tabs */}
-          <div className="pt-3 border-t border-foreground/10">
-            <div
-              role="tablist"
-              aria-label="Studio workspace view"
-              className="inline-flex flex-wrap gap-1 p-1 rounded-xl bg-[#F5EFE6] border border-foreground/10"
-            >
-              {[
-                { id: 'schedule', label: 'Clients & Schedule', icon: Calendar },
-                { id: 'wheel', label: 'Color Theory', icon: Compass },
-                { id: 'drape', label: 'Color Demos', icon: Sparkles },
-                { id: 'build', label: 'Build Profile', icon: SlidersHorizontal },
-                { id: 'dossier', label: 'Color Profile', icon: FileText },
-                { id: 'phone', label: 'Phone Card', icon: Smartphone },
-              ].map((t) => {
-                const Icon = t.icon;
-                const active = tab === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setTab(t.id as EditorTab)}
-                    className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-lg text-xs font-medium tracking-wider uppercase transition-colors ${
-                      active
-                        ? 'bg-[#2E1A1F] text-[#FFFBF5]'
-                        : 'text-foreground/75 hover:text-foreground'
-                    }`}
-                  >
-                    <Icon aria-hidden="true" className="w-3.5 h-3.5" />
-                    {t.label}
-                  </button>
-                );
-              })}
+                      {(isSavedManualClient || isSavedDraft) &&
+                        (confirmDeleteActive ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteActive(false)}
+                              className="px-2 py-1 rounded-lg border border-foreground/15 text-[11px] text-foreground/70 hover:text-foreground"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isSavedManualClient) {
+                                  void handleDeleteManualClient(sheet.id);
+                                } else {
+                                  const next = drafts.filter((d) => d.id !== sheet.id);
+                                  persistDrafts(next);
+                                  setSheet(next[0] ?? createUntypedSheet(''));
+                                  setHasUnsavedChanges(false);
+                                  setConfirmDeleteActive(false);
+                                  showToast('Deleted booking draft');
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-[#C83E4D] text-white text-[11px] font-semibold hover:bg-[#A82E3C]"
+                            >
+                              Confirm Delete
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteActive(true)}
+                            title={isSavedManualClient ? 'Delete saved manual client' : 'Delete booking draft'}
+                            className="p-1.5 rounded-lg border border-foreground/15 text-[#C83E4D] hover:bg-[#C83E4D]/10"
+                          >
+                            <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
+                          </button>
+                        ))}
+
+                      <button
+                        type="button"
+                        onClick={handleExportJson}
+                        title="Export JSON backup"
+                        className="p-1.5 rounded-lg border border-foreground/15 text-foreground/70 hover:text-foreground"
+                      >
+                        <FileJson aria-hidden="true" className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => jsonInputRef.current?.click()}
+                        title="Import JSON backup"
+                        className="p-1.5 rounded-lg border border-foreground/15 text-foreground/70 hover:text-foreground"
+                      >
+                        <Upload aria-hidden="true" className="w-3.5 h-3.5" />
+                      </button>
+                      <input
+                        ref={jsonInputRef}
+                        type="file"
+                        accept="application/json"
+                        onChange={handleImportJson}
+                        className="hidden"
+                      />
+                    </div>
+
+                    {/* Active Workspace Context Pill */}
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      {isSamplePreview ? (
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-foreground/8 text-foreground/70 font-medium">
+                          Sample Preview
+                        </span>
+                      ) : sheet.bookingId ? (
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#006D77]/12 text-[#006D77] font-semibold">
+                          Booked Client: {sheet.clientName.trim() || 'Client'}
+                        </span>
+                      ) : isSavedManualClient ? (
+                        <>
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#8B1538]/10 text-[#8B1538] font-semibold">
+                            Manual: {sheet.clientName.trim() || 'Untitled'}
+                            {hasUnsavedChanges && (
+                              <span className="text-[#B45309] font-normal">· Unsaved edits</span>
+                            )}
+                          </span>
+                          {(() => {
+                            const activeManual = manualClients.find((c) => c.id === sheet.id);
+                            const callUrl =
+                              activeManual?.scheduledCall?.videoHostUrl ||
+                              activeManual?.scheduledCall?.videoRoomUrl;
+                            if (!callUrl) return null;
+                            return (
+                              <a
+                                href={callUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#006D77] text-white font-semibold hover:bg-[#005860] transition-colors"
+                              >
+                                <Video aria-hidden="true" className="w-3 h-3" />
+                                Join Call
+                                <ExternalLink aria-hidden="true" className="w-2.5 h-2.5 opacity-80" />
+                              </a>
+                            );
+                          })()}
+                        </>
+                      ) : sheet.clientName.trim() || clientPhotos.length > 0 ? (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#B45309]/12 text-[#B45309] font-semibold">
+                          Unsaved Manual Client — click Save to keep photos
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {isClientFacingTab && (
+                <div className="text-lg sm:text-xl text-foreground display-text" style={{ fontWeight: 500 }}>
+                  Wakerobin Studio
+                </div>
+              )}
+
+              {/* 6 Clean Workspace Mode Tabs */}
+              <div className={isClientFacingTab ? '' : 'pt-3 border-t border-foreground/10'}>
+                <div
+                  role="tablist"
+                  aria-label="Studio workspace view"
+                  className="inline-flex flex-wrap gap-1 p-1 rounded-xl bg-[#F5EFE6] border border-foreground/10"
+                >
+                  {[
+                    { id: 'schedule', label: 'Clients & Schedule', icon: Calendar },
+                    { id: 'wheel', label: 'Color Theory', icon: Compass },
+                    { id: 'drape', label: 'Color Demos', icon: Sparkles },
+                    { id: 'build', label: 'Build Profile', icon: SlidersHorizontal },
+                    { id: 'dossier', label: 'Color Profile', icon: FileText },
+                    { id: 'phone', label: 'Phone Card', icon: Smartphone },
+                  ].map((t) => {
+                    const Icon = t.icon;
+                    const active = tab === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setTab(t.id as EditorTab)}
+                        className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-lg text-xs font-medium tracking-wider uppercase transition-colors ${
+                          active
+                            ? 'bg-[#2E1A1F] text-[#FFFBF5]'
+                            : 'text-foreground/75 hover:text-foreground'
+                        }`}
+                      >
+                        <Icon aria-hidden="true" className="w-3.5 h-3.5" />
+                        {t.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
+          );
+        })()}
 
         {/* ==================================================================
             TAB: CLIENTS (MANUAL + BOOKINGS) & STUDIO AVAILABILITY
@@ -1858,33 +1879,20 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
         )}
 
         {/* ==================================================================
-            TAB: INTERACTIVE COLOR WHEEL & 12-SEASON TEACHING DEMO
+            TAB: INTERACTIVE COLOR THEORY & 12-SEASON TEACHING DEMO (CLIENT-FACING)
+            Strictly hides all backend data and any preselected season.
             ================================================================== */}
-        {tab === 'wheel' && (
-          <ColorWheelDemo
-            clientName={sheet.clientName}
-            assignedSeasonSlug={sheet.seasonSlug}
-          />
-        )}
+        {tab === 'wheel' && <ColorWheelDemo />}
 
         {/* ==================================================================
-            TAB 0: COLOR DEMOS — PRIVATE 3-PHOTO ANALYSIS & LIVE SCREEN-SHARE
+            TAB: COLOR DEMOS — LIVE CLIENT DRAPING STAGE (CLIENT-FACING)
+            Strictly hides all backend info and any preselected season until reveal.
             Kept mounted while hidden so framing & active drapes persist across tabs.
             ================================================================== */}
         <div className={tab === 'drape' ? 'block' : 'hidden'}>
           <VirtualDrapingRoom
             isActive={tab === 'drape'}
             clientSessionKey={sheet.id}
-            clientName={sheet.clientName}
-            isManualClient={isManualWorkspace}
-            onClientNameChange={
-              isManualWorkspace
-                ? (nextName) => updateSheet((prev) => ({ ...prev, clientName: nextName }))
-                : undefined
-            }
-            naturalHairStatus={sheet.naturalHairStatus}
-            naturalHairDetail={sheet.naturalHairDetail}
-            clientNotes={sheet.clientNotes}
             photos={clientPhotos}
             activePhotoIndex={activePhotoIndex}
             onSelectPhotoIndex={setActivePhotoIndex}
@@ -1902,23 +1910,9 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
               ]);
               setActivePhotoIndex(0);
               setCoverPhotoIndex(0);
-              showToast('Loaded demo daylight portrait (untyped)');
+              showToast('Loaded demo daylight portrait');
             }}
             onGoToSchedule={() => setTab('schedule')}
-            onRequestBetterPhotos={
-              sheet.bookingId
-                ? () => {
-                    setPhotoRequestBookingId(sheet.bookingId!);
-                    setTab('schedule');
-                  }
-                : undefined
-            }
-            seasonSlug={sheet.seasonSlug}
-            onAssignSeason={handleSelectSeason}
-            onClearSeason={handleClearSeason}
-            onGoToBuildProfile={() => setTab('build')}
-            powerFive={sheet.powerFive}
-            onTogglePowerColor={togglePowerColor}
           />
         </div>
 
