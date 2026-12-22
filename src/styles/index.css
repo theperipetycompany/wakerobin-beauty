@@ -94,6 +94,20 @@ select.appearance-none::-ms-expand {
   display: none;
 }
 
+/* Mobile PWA ergonomics inside /studio: prevent iOS Safari auto-zoom on form controls & clean tap feedback */
+@media (max-width: 639px) {
+  [data-studio='true'] input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  [data-studio='true'] select,
+  [data-studio='true'] textarea {
+    font-size: 16px;
+  }
+}
+
+[data-studio='true'] button,
+[data-studio='true'] a {
+  -webkit-tap-highlight-color: transparent;
+}
+
 /* Preserve exact colors & clean 4-page editorial Letter booklet pagination when exporting to PDF */
 @media print {
   * {

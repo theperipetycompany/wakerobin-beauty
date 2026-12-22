@@ -1,0 +1,26 @@
+{
+  "id": "/studio",
+  "name": "Wakerobin Studio",
+  "short_name": "Wakerobin",
+  "description": "Private 12-season personal color analysis studio for Chiara Hamilton.",
+  "start_url": "/studio",
+  "scope": "/studio",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#2E1A1F",
+  "theme_color": "#F5EFE6",
+  "icons": [
+    {
+      "src": "/studio-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/studio-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

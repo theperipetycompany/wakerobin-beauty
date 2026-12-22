@@ -866,57 +866,82 @@ export function StudioSchedule({
 
   return (
     <div className="space-y-6">
-      {/* Status Banner */}
-      <div className="rounded-2xl bg-white border border-foreground/10 p-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C83E4D]">
-            Clients, Bookings &amp; Availability
+      {/* Status Banner + Quick-Jump Mobile Nav */}
+      <div className="rounded-2xl bg-white border border-foreground/10 p-4 sm:p-5 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C83E4D]">
+              Clients, Bookings &amp; Availability
+            </div>
+            <p className="text-xs text-foreground/70 mt-1">
+              {liveMode
+                ? `${manualClients.length} manual ${manualClients.length === 1 ? 'client' : 'clients'} · ${bookings.length} booked ${bookings.length === 1 ? 'session' : 'sessions'} · ${activeGiftCount} active ${activeGiftCount === 1 ? 'gift' : 'gifts'} · Synced with Cloudflare KV & private R2.`
+                : 'Preview Mode: edits immediately update this browser (IndexedDB & local calendar).'}
+            </p>
           </div>
-          <p className="text-xs text-foreground/70 mt-1">
-            {liveMode
-              ? `${manualClients.length} manual ${manualClients.length === 1 ? 'client' : 'clients'} · ${bookings.length} booked ${bookings.length === 1 ? 'session' : 'sessions'} · ${activeGiftCount} active ${activeGiftCount === 1 ? 'gift' : 'gifts'} · Synced with Cloudflare KV & private R2.`
-              : 'Preview Mode: edits immediately update this browser (IndexedDB & local calendar).'}
-          </p>
+
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={() => {
+                setShowAddManual(true);
+                window.setTimeout(() => {
+                  document
+                    .getElementById('manual-clients-section')
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }, 40);
+              }}
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white text-xs font-semibold uppercase tracking-wider shadow-sm"
+            >
+              <UserPlus aria-hidden="true" className="w-3.5 h-3.5" />
+              Add Manual Client
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                void loadAll();
+                void onRefreshManualClients();
+              }}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-xl border border-foreground/15 text-xs font-medium text-foreground/80 hover:border-[#8B1538]"
+            >
+              <RefreshCw
+                aria-hidden="true"
+                className={`w-3.5 h-3.5 ${loading || loadingManualClients ? 'animate-spin' : ''}`}
+              />
+              Refresh
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setShowAddManual(true);
-              window.setTimeout(() => {
+        {/* Thumb-friendly section jump strip for mobile/PWA */}
+        <div className="flex items-center gap-1.5 pt-3 border-t border-foreground/8 overflow-x-auto no-scrollbar">
+          {[
+            { id: 'manual-clients-section', label: `Manual (${manualClients.length})` },
+            { id: 'booked-sessions-section', label: `Bookings (${bookings.length})` },
+            { id: 'gift-certificates-section', label: `Gifts (${gifts.length})` },
+            { id: 'availability-section', label: 'Availability' },
+          ].map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() =>
                 document
-                  .getElementById('manual-clients-section')
-                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              }, 40);
-            }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#8B1538] via-[#B8286B] to-[#C83E4D] hover:brightness-110 text-white text-xs font-semibold uppercase tracking-wider shadow-sm"
-          >
-            <UserPlus aria-hidden="true" className="w-3.5 h-3.5" />
-            Add Manual Client
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              void loadAll();
-              void onRefreshManualClients();
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-foreground/15 text-xs font-medium text-foreground/80 hover:border-[#8B1538]"
-          >
-            <RefreshCw
-              aria-hidden="true"
-              className={`w-3.5 h-3.5 ${loading || loadingManualClients ? 'animate-spin' : ''}`}
-            />
-            Refresh
-          </button>
+                  .getElementById(item.id)
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }
+              className="px-3 py-1.5 rounded-full bg-[#FFFBF5] border border-foreground/12 text-[11px] font-medium text-foreground/80 hover:border-[#8B1538] hover:text-[#8B1538] whitespace-nowrap shrink-0 transition-colors"
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
       </div>
 
       {/* Manual Clients Roster (Active Typing) */}
       <section
         id="manual-clients-section"
-        className="rounded-2xl bg-white border border-foreground/10 p-6 space-y-5"
+        className="scroll-mt-4 rounded-2xl bg-white border border-foreground/10 p-4 sm:p-6 space-y-5"
       >
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-foreground/10">
           <div>
@@ -1680,7 +1705,10 @@ export function StudioSchedule({
       </section>
 
       {/* Paid Client Bookings Inbox */}
-      <section className="rounded-2xl bg-white border border-foreground/10 p-6 space-y-4">
+      <section
+        id="booked-sessions-section"
+        className="scroll-mt-4 rounded-2xl bg-white border border-foreground/10 p-4 sm:p-6 space-y-4"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-foreground/10">
           <div>
             <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C83E4D]">
@@ -2461,7 +2489,7 @@ export function StudioSchedule({
       {/* Gift Certificates Management */}
       <section
         id="gift-certificates-section"
-        className="rounded-2xl bg-white border border-foreground/10 p-6 space-y-5"
+        className="scroll-mt-4 rounded-2xl bg-white border border-foreground/10 p-4 sm:p-6 space-y-5"
       >
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-foreground/10">
           <div>
@@ -2883,9 +2911,9 @@ export function StudioSchedule({
       </section>
 
       {/* Availability Editor Grid */}
-      <div className="grid lg:grid-cols-12 gap-6">
+      <div id="availability-section" className="scroll-mt-4 grid lg:grid-cols-12 gap-5 sm:gap-6">
         {/* Left 7 cols: Weekly Hours + Timezone */}
-        <section className="lg:col-span-7 rounded-2xl bg-white border border-foreground/10 p-6 space-y-5">
+        <section className="lg:col-span-7 rounded-2xl bg-white border border-foreground/10 p-4 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-foreground/10">
             <div>
               <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#8B1538]">
@@ -2993,7 +3021,7 @@ export function StudioSchedule({
         </section>
 
         {/* Right 5 cols: Block Specific Dates Calendar */}
-        <section className="lg:col-span-5 rounded-2xl bg-white border border-foreground/10 p-6 space-y-4">
+        <section className="lg:col-span-5 rounded-2xl bg-white border border-foreground/10 p-4 sm:p-6 space-y-4">
           <div className="pb-3 border-b border-foreground/10">
             <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#006D77]">
               <CalendarOff aria-hidden="true" className="w-3.5 h-3.5" />

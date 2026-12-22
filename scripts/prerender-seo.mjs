@@ -461,7 +461,20 @@ async function main() {
     description: 'Private color analysis workspace for Wakerobin Beauty.',
     ogImage: DEFAULT_OG_IMAGE,
     ogImageAlt: 'Wakerobin Beauty Studio',
-  });
+  })
+    .replace(
+      /<meta\s+name="viewport"\s+content="[^"]*"\s*\/>/i,
+      '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />',
+    )
+    .replace(
+      /<meta\s+name="theme-color"\s+content="[^"]*"\s*\/>/i,
+      `<meta name="theme-color" content="#F5EFE6" />
+    <link rel="manifest" href="/studio-manifest.webmanifest" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Wakerobin Studio" />`,
+    );
   await writeRouteFile('studio.html', studioHtml);
 
   const profileOgImage = `${SITE_ORIGIN}/og-profile.jpg`;

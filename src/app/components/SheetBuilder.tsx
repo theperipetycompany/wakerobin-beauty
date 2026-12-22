@@ -102,6 +102,16 @@ import {
 const DRAFTS_STORAGE_KEY = 'wakerobin:studio-drafts:v1';
 const LEGACY_AUTH_SESSION_KEY = 'wakerobin:studio-unlocked';
 const PASSCODE_SESSION_KEY = 'wakerobin:studio-passcode:v1';
+const PASSCODE_LOCAL_KEY = 'wakerobin:studio-passcode-remember:v1';
+
+function isLikelyPersonalMobileOrPwa(): boolean {
+  if (typeof window === 'undefined') return false;
+  const standaloneMatch = window.matchMedia?.('(display-mode: standalone)').matches ?? false;
+  const iosStandalone =
+    typeof navigator !== 'undefined' &&
+    Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+  return standaloneMatch || iosStandalone || window.innerWidth < 768;
+}
 
 type EditorTab = 'schedule' | 'wheel' | 'drape' | 'build' | 'dossier' | 'phone';
 
@@ -156,13 +166,28 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   const [sessionPasscode, setSessionPasscode] = useState<string>(() => {
     try {
       sessionStorage.removeItem(LEGACY_AUTH_SESSION_KEY);
-      return sessionStorage.getItem(PASSCODE_SESSION_KEY)?.trim() ?? '';
+      const fromSession = sessionStorage.getItem(PASSCODE_SESSION_KEY)?.trim();
+      if (fromSession) return fromSession;
+      const remembered = localStorage.getItem(PASSCODE_LOCAL_KEY)?.trim();
+      if (remembered) {
+        sessionStorage.setItem(PASSCODE_SESSION_KEY, remembered);
+        return remembered;
+      }
+      return '';
     } catch {
       return '';
     }
   });
   const unlocked = sessionPasscode.length > 0;
   const [passInput, setPassInput] = useState('');
+  const [rememberDevice, setRememberDevice] = useState<boolean>(() => {
+    try {
+      if (localStorage.getItem(PASSCODE_LOCAL_KEY)?.trim()) return true;
+    } catch {
+      // Ignore storage restrictions
+    }
+    return isLikelyPersonalMobileOrPwa();
+  });
   const [passError, setPassError] = useState<string | null>(null);
   const [unlocking, setUnlocking] = useState(false);
 
@@ -223,7 +248,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   );
   const fineTuneMakeupRef = useRef<HTMLDivElement | null>(null);
 
-  // Keep /studio out of search indexes
+  // Keep /studio out of search indexes & re-verify remembered passcode silently if stored on device
   useEffect(() => {
     const meta = document.createElement('meta');
     meta.name = 'robots';
@@ -233,6 +258,35 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
       document.head.removeChild(meta);
     };
   }, []);
+
+  useEffect(() => {
+    let remembered = '';
+    try {
+      remembered = localStorage.getItem(PASSCODE_LOCAL_KEY)?.trim() ?? '';
+    } catch {
+      return;
+    }
+    if (!remembered || remembered !== sessionPasscode) return;
+    let cancelled = false;
+    void verifyStudioPasscode(remembered).catch((err) => {
+      if (cancelled) return;
+      const msg = err instanceof Error ? err.message : '';
+      // Only sign out if the server explicitly rejected the remembered passcode (not offline network hiccup)
+      if (/incorrect|invalid|unauthorized|passcode/i.test(msg)) {
+        try {
+          sessionStorage.removeItem(PASSCODE_SESSION_KEY);
+          localStorage.removeItem(PASSCODE_LOCAL_KEY);
+        } catch {
+          // Ignore
+        }
+        setSessionPasscode('');
+        setPassError('Studio passcode changed — please sign in again.');
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionPasscode]);
 
   const showToast = useCallback((msg: string) => {
     setSaveToast(msg);
@@ -1190,8 +1244,13 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
       await verifyStudioPasscode(candidate);
       try {
         sessionStorage.setItem(PASSCODE_SESSION_KEY, candidate);
+        if (rememberDevice) {
+          localStorage.setItem(PASSCODE_LOCAL_KEY, candidate);
+        } else {
+          localStorage.removeItem(PASSCODE_LOCAL_KEY);
+        }
       } catch {
-        // Ignore private browsing sessionStorage restrictions
+        // Ignore private browsing storage restrictions
       }
       setSessionPasscode(candidate);
       setPassInput('');
@@ -1209,9 +1268,9 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
   // =========================================================================
   if (!unlocked) {
     return (
-      <div className="min-h-screen bg-[#FFFBF5] flex items-center justify-center px-4 py-24">
-        <div className="w-full max-w-md rounded-3xl bg-white border border-foreground/12 shadow-xl p-8 sm:p-10 text-center">
-          <div className="w-40 mx-auto mb-6 text-[#2E1A1F]">
+      <div className="min-h-[100dvh] bg-[#FFFBF5] flex items-center justify-center px-4 pt-[max(2rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))]">
+        <div className="w-full max-w-md rounded-3xl bg-white border border-foreground/12 shadow-xl p-6 sm:p-10 text-center">
+          <div className="w-36 sm:w-40 mx-auto mb-5 sm:mb-6 text-[#2E1A1F]">
             <WakerobinLogo aria-hidden="true" className="w-full h-auto" />
           </div>
           <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.2em] uppercase text-[#C83E4D] mb-2">
@@ -1221,7 +1280,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
           <h1 className="text-3xl text-foreground mb-2" style={{ fontWeight: 500 }}>
             Wakerobin Studio
           </h1>
-          <p className="text-sm text-foreground/70 mb-7">
+          <p className="text-sm text-foreground/70 mb-6 sm:mb-7">
             Enter your passcode to manage bookings, run color demos, and build Personal Color
             Profiles and Phone Swatch Cards.
           </p>
@@ -1233,6 +1292,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
             <input
               id="studio-passcode"
               type="password"
+              autoComplete="current-password"
               autoFocus
               required
               disabled={unlocking}
@@ -1242,8 +1302,24 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                 setPassError(null);
               }}
               placeholder="Enter studio passcode"
-              className="w-full px-5 py-3.5 rounded-xl bg-[#FFFBF5] border-2 border-foreground/15 text-foreground placeholder:text-foreground/50 focus:border-[#8B1538] outline-none disabled:opacity-60"
+              className="w-full px-5 py-3.5 rounded-xl bg-[#FFFBF5] border-2 border-foreground/15 text-base text-foreground placeholder:text-foreground/50 focus:border-[#8B1538] outline-none disabled:opacity-60"
             />
+            <label className="flex items-start gap-2.5 text-left px-1 py-0.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={rememberDevice}
+                onChange={(e) => setRememberDevice(e.target.checked)}
+                className="mt-0.5 w-4 h-4 rounded border-foreground/25 accent-[#8B1538] shrink-0"
+              />
+              <span className="text-xs text-foreground/75 leading-snug">
+                <strong className="font-semibold text-foreground">
+                  Keep me signed in on this device
+                </strong>
+                <span className="block text-[11px] text-foreground/55 mt-0.5">
+                  Ideal on your personal phone or Home Screen app. Tap Lock anytime to sign out.
+                </span>
+              </span>
+            </label>
             {passError && (
               <p role="alert" className="text-xs text-[#C83E4D]">
                 {passError}
@@ -1282,15 +1358,15 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
     'w-full px-3.5 py-2.5 rounded-xl bg-[#FFFBF5] border border-foreground/15 text-sm text-foreground placeholder:text-foreground/45 focus:border-[#8B1538] outline-none';
 
   return (
-    <div className="min-h-screen bg-[#F5EFE6] pt-6 sm:pt-8 pb-24 px-4 print:bg-white print:p-0">
+    <div className="min-h-[100dvh] bg-[#F5EFE6] pt-[max(1rem,env(safe-area-inset-top))] sm:pt-8 pb-[calc(6rem+env(safe-area-inset-bottom))] px-3 sm:px-4 print:bg-white print:p-0">
       {saveToast && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-6 right-6 z-50 inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-[#2E1A1F] text-[#FFFBF5] text-xs font-medium shadow-2xl border border-white/15 print:hidden"
+          className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-3 right-3 sm:left-auto sm:right-6 z-50 inline-flex items-center justify-center sm:justify-start gap-2 px-4 py-3 rounded-xl bg-[#2E1A1F] text-[#FFFBF5] text-xs font-medium shadow-2xl border border-white/15 print:hidden"
         >
-          <Check aria-hidden="true" className="w-4 h-4 text-[#2EC4B6]" />
-          {saveToast}
+          <Check aria-hidden="true" className="w-4 h-4 text-[#2EC4B6] shrink-0" />
+          <span className="truncate">{saveToast}</span>
         </div>
       )}
 
@@ -1300,10 +1376,10 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
           const isClientFacingTab = tab === 'wheel' || tab === 'drape';
           return (
             <div
-              className={`rounded-2xl bg-white border border-foreground/12 shadow-sm mb-6 ${
+              className={`rounded-2xl bg-white border border-foreground/12 shadow-sm mb-5 sm:mb-6 ${
                 isClientFacingTab
-                  ? 'px-4 py-3 sm:px-5 flex flex-wrap items-center justify-between gap-3'
-                  : 'p-4 sm:p-5 space-y-4'
+                  ? 'px-3.5 py-3 sm:px-5 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3'
+                  : 'p-3.5 sm:p-5 space-y-3.5 sm:space-y-4'
               }`}
             >
               {!isClientFacingTab && (
@@ -1412,6 +1488,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                           try {
                             sessionStorage.removeItem(PASSCODE_SESSION_KEY);
                             sessionStorage.removeItem(LEGACY_AUTH_SESSION_KEY);
+                            localStorage.removeItem(PASSCODE_LOCAL_KEY);
                           } catch {
                             // Ignore
                           }
@@ -1521,9 +1598,9 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                   )}
 
                   {/* Active Client Switcher & Actions Bar */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-foreground/10">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <div className="relative inline-flex items-center">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 pt-3 border-t border-foreground/10">
+                    <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                      <div className="relative inline-flex items-center w-full sm:w-auto">
                         <Users
                           aria-hidden="true"
                           className="pointer-events-none absolute left-2.5 w-3.5 h-3.5 text-[#8B1538]"
@@ -1559,7 +1636,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                               }
                             }
                           }}
-                          className="appearance-none pl-8 pr-8 py-1.5 rounded-lg bg-[#FFFBF5] border border-foreground/15 text-xs font-medium text-foreground focus:border-[#8B1538] outline-none max-w-[260px] sm:max-w-[320px]"
+                          className="appearance-none pl-8 pr-8 py-2 sm:py-1.5 rounded-lg bg-[#FFFBF5] border border-foreground/15 text-xs font-medium text-foreground focus:border-[#8B1538] outline-none w-full sm:w-auto sm:max-w-[320px]"
                         >
                           <option value="">
                             {sheet.clientName.trim()
@@ -1772,12 +1849,18 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                 </div>
               )}
 
-              {/* 6 Clean Workspace Mode Tabs */}
-              <div className={isClientFacingTab ? '' : 'pt-3 border-t border-foreground/10'}>
+              {/* 6 Clean Workspace Mode Tabs — horizontal swipe strip on mobile, pill bar on desktop */}
+              <div
+                className={
+                  isClientFacingTab
+                    ? 'w-full sm:w-auto overflow-x-auto no-scrollbar'
+                    : 'pt-3 border-t border-foreground/10 overflow-x-auto no-scrollbar'
+                }
+              >
                 <div
                   role="tablist"
                   aria-label="Studio workspace view"
-                  className="inline-flex flex-wrap gap-1 p-1 rounded-xl bg-[#F5EFE6] border border-foreground/10"
+                  className="inline-flex flex-nowrap sm:flex-wrap gap-1 p-1 rounded-xl bg-[#F5EFE6] border border-foreground/10 min-w-max sm:min-w-0"
                 >
                   {[
                     { id: 'schedule', label: 'Clients & Schedule', icon: Calendar },
@@ -1796,13 +1879,13 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                         role="tab"
                         aria-selected={active}
                         onClick={() => setTab(t.id as EditorTab)}
-                        className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-lg text-xs font-medium tracking-wider uppercase transition-colors ${
+                        className={`inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-medium tracking-wider uppercase whitespace-nowrap shrink-0 transition-colors ${
                           active
                             ? 'bg-[#2E1A1F] text-[#FFFBF5]'
                             : 'text-foreground/75 hover:text-foreground'
                         }`}
                       >
-                        <Icon aria-hidden="true" className="w-3.5 h-3.5" />
+                        <Icon aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
                         {t.label}
                       </button>
                     );
