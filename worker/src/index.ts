@@ -5412,6 +5412,687 @@ async function handleAdminDeleteGift(
   return jsonResponse({ ok: true, id: giftId }, request, env);
 }
 
+// ============================================================================
+// PAYMENTS DASHBOARD & REFUND MANAGEMENT (Stripe + KV Reconciliation)
+// ============================================================================
+
+interface StripeBalanceAmount {
+  amount: number;
+  currency: string;
+}
+
+interface StripeBalanceResponse {
+  livemode?: boolean;
+  available?: StripeBalanceAmount[];
+  pending?: StripeBalanceAmount[];
+}
+
+interface StripeBalanceTransactionObj {
+  id: string;
+  amount: number;
+  fee: number;
+  net: number;
+  status?: 'available' | 'pending';
+  available_on?: number;
+}
+
+interface StripePaymentMethodDetails {
+  type?: string;
+  card?: {
+    brand?: string;
+    last4?: string;
+    wallet?: { type?: string } | null;
+  } | null;
+}
+
+interface StripeChargeObj {
+  id: string;
+  created: number;
+  amount: number;
+  amount_refunded: number;
+  currency: string;
+  paid: boolean;
+  refunded: boolean;
+  status: 'succeeded' | 'pending' | 'failed';
+  disputed?: boolean;
+  livemode: boolean;
+  payment_intent?: string | { id?: string } | null;
+  description?: string | null;
+  receipt_url?: string | null;
+  receipt_email?: string | null;
+  failure_message?: string | null;
+  billing_details?: {
+    name?: string | null;
+    email?: string | null;
+  } | null;
+  payment_method_details?: StripePaymentMethodDetails | null;
+  balance_transaction?: string | StripeBalanceTransactionObj | null;
+  metadata?: Record<string, string>;
+}
+
+interface StripeCheckoutSessionListObj {
+  id: string;
+  created: number;
+  payment_intent?: string | { id?: string } | null;
+  payment_status?: string;
+  amount_subtotal?: number | null;
+  amount_total?: number | null;
+  total_details?: {
+    amount_discount?: number;
+  } | null;
+  customer_details?: {
+    name?: string | null;
+    email?: string | null;
+  } | null;
+  metadata?: Record<string, string> | null;
+}
+
+interface StripePayoutObj {
+  id: string;
+  amount: number;
+  currency: string;
+  arrival_date: number;
+  created: number;
+  status: 'paid' | 'pending' | 'in_transit' | 'canceled' | 'failed';
+  method?: string;
+  description?: string | null;
+  failure_message?: string | null;
+  livemode: boolean;
+}
+
+type PaymentCategory = 'consultation' | 'gift' | 'other';
+type PaymentStatus =
+  | 'succeeded'
+  | 'refunded'
+  | 'partially_refunded'
+  | 'pending'
+  | 'failed'
+  | 'disputed';
+
+interface AdminPaymentTransaction {
+  id: string;
+  paymentIntentId?: string;
+  createdAt: string;
+  status: PaymentStatus;
+  category: PaymentCategory;
+  livemode: boolean;
+  currency: string;
+  amountCents: number;
+  refundedCents: number;
+  refundableCents: number;
+  feeCents: number;
+  netCents: number;
+  discountCents: number;
+  customerName: string;
+  customerEmail: string;
+  description: string;
+  paymentMethodLabel: string;
+  receiptUrl?: string;
+  stripeDashboardUrl: string;
+  failureMessage?: string;
+  balanceStatus?: 'available' | 'pending';
+  availableOn?: string;
+  bookingId?: string;
+  bookingActive?: boolean;
+  sessionDate?: string;
+  sessionTime?: string;
+  giftId?: string;
+  giftCode?: string;
+  giftStatus?: GiftStatus;
+  recipientName?: string;
+}
+
+interface AdminStripePayout {
+  id: string;
+  amountCents: number;
+  currency: string;
+  arrivalDate: string;
+  createdAt: string;
+  status: StripePayoutObj['status'];
+  method: string;
+  description?: string;
+  failureMessage?: string;
+}
+
+function extractStripeId(val?: string | { id?: string } | null): string | undefined {
+  if (!val) return undefined;
+  if (typeof val === 'string') return val;
+  return val.id;
+}
+
+function formatStripePaymentMethod(pmd?: StripePaymentMethodDetails | null): string {
+  if (!pmd) return 'Card';
+  if (pmd.type === 'card' && pmd.card) {
+    const brandMap: Record<string, string> = {
+      visa: 'Visa',
+      mastercard: 'Mastercard',
+      amex: 'Amex',
+      discover: 'Discover',
+      diners: 'Diners',
+      jcb: 'JCB',
+      unionpay: 'UnionPay',
+    };
+    const rawBrand = (pmd.card.brand || 'card').toLowerCase();
+    const brand = brandMap[rawBrand] || rawBrand.charAt(0).toUpperCase() + rawBrand.slice(1);
+    const cardLabel = pmd.card.last4 ? `${brand} •••• ${pmd.card.last4}` : brand;
+    const wallet = pmd.card.wallet?.type;
+    if (wallet === 'apple_pay') return `Apple Pay · ${cardLabel}`;
+    if (wallet === 'google_pay') return `Google Pay · ${cardLabel}`;
+    if (wallet === 'link') return `Link · ${cardLabel}`;
+    return cardLabel;
+  }
+  if (pmd.type === 'link') return 'Stripe Link';
+  if (pmd.type === 'cashapp') return 'Cash App Pay';
+  if (pmd.type === 'klarna') return 'Klarna';
+  if (pmd.type === 'afterpay_clearpay') return 'Afterpay';
+  if (pmd.type === 'us_bank_account') return 'US Bank (ACH)';
+  return pmd.type ? pmd.type.replace(/_/g, ' ') : 'Card';
+}
+
+async function fetchStripeJson<T>(
+  stripeKey: string,
+  pathWithQuery: string,
+): Promise<T> {
+  const res = await fetch(`https://api.stripe.com/v1/${pathWithQuery}`, {
+    headers: { Authorization: `Bearer ${stripeKey}` },
+  });
+  const text = await res.text().catch(() => '');
+  if (!res.ok) {
+    let message = `Stripe API error (HTTP ${res.status})`;
+    try {
+      const parsed = JSON.parse(text) as { error?: { message?: string } };
+      if (parsed.error?.message) message = parsed.error.message;
+    } catch {
+      // Ignore parse error
+    }
+    throw new Error(message);
+  }
+  return JSON.parse(text) as T;
+}
+
+async function fetchStripePaginatedList<T extends { id: string }>(
+  stripeKey: string,
+  basePathWithQuery: string,
+  maxPages = 3,
+): Promise<T[]> {
+  const all: T[] = [];
+  let startingAfter: string | undefined;
+  const separator = basePathWithQuery.includes('?') ? '&' : '?';
+
+  for (let page = 0; page < maxPages; page++) {
+    const query = startingAfter
+      ? `${basePathWithQuery}${separator}starting_after=${encodeURIComponent(startingAfter)}`
+      : basePathWithQuery;
+    const resp = await fetchStripeJson<{ data?: T[]; has_more?: boolean }>(stripeKey, query);
+    const items = Array.isArray(resp.data) ? resp.data : [];
+    all.push(...items);
+    if (!resp.has_more || items.length === 0) break;
+    startingAfter = items[items.length - 1].id;
+  }
+
+  return all;
+}
+
+function sumUsdBalance(entries?: StripeBalanceAmount[]): number {
+  if (!Array.isArray(entries)) return 0;
+  return entries
+    .filter((entry) => entry.currency?.toLowerCase() === 'usd')
+    .reduce((sum, entry) => sum + (Number(entry.amount) || 0), 0);
+}
+
+async function handleAdminGetPayments(
+  request: Request,
+  env: RuntimeEnv,
+): Promise<Response> {
+  const [bookings, gifts] = await Promise.all([
+    listBookings(env),
+    listGiftCertificates(env),
+  ]);
+
+  const unredeemedPaidGifts = gifts.filter(
+    (g) => g.status === 'active' && !g.isComplimentary && (g.stripeAmountPaidCents ?? g.amountCents) > 0,
+  );
+  const studioCounts = {
+    activeBookingsCount: bookings.length,
+    unredeemedGiftsCount: unredeemedPaidGifts.length,
+    unredeemedGiftsValueCents: unredeemedPaidGifts.reduce(
+      (sum, g) => sum + (g.stripeAmountPaidCents ?? g.amountCents),
+      0,
+    ),
+    redeemedGiftsCount: gifts.filter((g) => g.status === 'redeemed').length,
+    complimentaryGiftsCount: gifts.filter((g) => Boolean(g.isComplimentary) && g.status !== 'cancelled').length,
+    promoFreeBookingsCount: bookings.filter(
+      (b) => !b.giftCode && b.stripeAmountPaidCents === 0,
+    ).length,
+  };
+
+  if (!env.STRIPE_SECRET_KEY) {
+    return jsonResponse(
+      {
+        stripeConfigured: false,
+        livemode: false,
+        stripeDashboardBaseUrl: 'https://dashboard.stripe.com/test',
+        syncedAt: new Date().toISOString(),
+        balance: { availableCents: 0, pendingCents: 0, currency: 'usd' },
+        payouts: [],
+        transactions: [],
+        studioCounts,
+      },
+      request,
+      env,
+    );
+  }
+
+  const stripeKey = env.STRIPE_SECRET_KEY;
+  let balanceResp: StripeBalanceResponse | null = null;
+  let charges: StripeChargeObj[] = [];
+  let sessions: StripeCheckoutSessionListObj[] = [];
+  let payoutsRaw: StripePayoutObj[] = [];
+  let stripeError: string | undefined;
+
+  try {
+    const [bal, chList, sessList, payList] = await Promise.all([
+      fetchStripeJson<StripeBalanceResponse>(stripeKey, 'balance'),
+      fetchStripePaginatedList<StripeChargeObj>(
+        stripeKey,
+        'charges?limit=100&expand[]=data.balance_transaction',
+        3,
+      ),
+      fetchStripePaginatedList<StripeCheckoutSessionListObj>(
+        stripeKey,
+        'checkout/sessions?limit=100',
+        3,
+      ).catch(() => [] as StripeCheckoutSessionListObj[]),
+      fetchStripePaginatedList<StripePayoutObj>(stripeKey, 'payouts?limit=25', 1).catch(
+        () => [] as StripePayoutObj[],
+      ),
+    ]);
+    balanceResp = bal;
+    charges = chList;
+    sessions = sessList;
+    payoutsRaw = payList;
+  } catch (err) {
+    stripeError = err instanceof Error ? err.message : 'Unable to reach Stripe right now.';
+    console.error(
+      JSON.stringify({
+        message: 'admin_payments_stripe_fetch_error',
+        error: stripeError,
+      }),
+    );
+  }
+
+  const livemode =
+    balanceResp?.livemode ??
+    charges[0]?.livemode ??
+    !stripeKey.startsWith('sk_test_');
+  const stripeDashboardBaseUrl = livemode
+    ? 'https://dashboard.stripe.com'
+    : 'https://dashboard.stripe.com/test';
+
+  // Build fast cross-reference maps between Stripe records and KV studio records
+  const bookingByPi = new Map<string, BookingRecord>();
+  const bookingBySession = new Map<string, BookingRecord>();
+  const bookingById = new Map<string, BookingRecord>();
+  for (const b of bookings) {
+    bookingById.set(b.id, b);
+    if (b.stripePaymentIntentId) bookingByPi.set(b.stripePaymentIntentId, b);
+    if (b.stripeSessionId) bookingBySession.set(b.stripeSessionId, b);
+  }
+
+  const giftByPi = new Map<string, GiftCertificateRecord>();
+  const giftBySession = new Map<string, GiftCertificateRecord>();
+  const giftById = new Map<string, GiftCertificateRecord>();
+  for (const g of gifts) {
+    giftById.set(g.id, g);
+    if (g.stripePaymentIntentId) giftByPi.set(g.stripePaymentIntentId, g);
+    if (g.stripeSessionId) giftBySession.set(g.stripeSessionId, g);
+  }
+
+  const sessionByPi = new Map<string, StripeCheckoutSessionListObj>();
+  for (const s of sessions) {
+    const pi = extractStripeId(s.payment_intent);
+    if (pi && !sessionByPi.has(pi)) {
+      sessionByPi.set(pi, s);
+    }
+  }
+
+  const transactions: AdminPaymentTransaction[] = charges.map((ch) => {
+    const pi = extractStripeId(ch.payment_intent);
+    const session = pi ? sessionByPi.get(pi) : undefined;
+    const meta = {
+      ...(session?.metadata ?? {}),
+      ...(ch.metadata ?? {}),
+    };
+
+    const matchedGift =
+      (pi ? giftByPi.get(pi) : undefined) ??
+      (session ? giftBySession.get(session.id) : undefined) ??
+      (meta.gift_id ? giftById.get(meta.gift_id) : undefined);
+
+    const matchedBooking =
+      (pi ? bookingByPi.get(pi) : undefined) ??
+      (session ? bookingBySession.get(session.id) : undefined) ??
+      (meta.booking_id ? bookingById.get(meta.booking_id) : undefined);
+
+    const descLower = (ch.description || '').toLowerCase();
+    let category: PaymentCategory = 'other';
+    if (
+      matchedGift ||
+      meta.kind === 'gift' ||
+      Boolean(meta.gift_id) ||
+      Boolean(meta.gift_code) ||
+      descLower.includes('gift')
+    ) {
+      category = 'gift';
+    } else if (
+      matchedBooking ||
+      Boolean(meta.booking_id) ||
+      descLower.includes('color analysis') ||
+      descLower.includes('wakerobin')
+    ) {
+      category = 'consultation';
+    }
+
+    const bt =
+      ch.balance_transaction && typeof ch.balance_transaction === 'object'
+        ? ch.balance_transaction
+        : null;
+
+    const amountCents = Number(ch.amount) || 0;
+    const refundedCents = Number(ch.amount_refunded) || 0;
+    const isSucceeded = ch.status === 'succeeded' && ch.paid;
+    const feeCents = isSucceeded && bt ? Number(bt.fee) || 0 : 0;
+    const netCents = isSucceeded ? amountCents - refundedCents - feeCents : 0;
+    const discountCents = Number(session?.total_details?.amount_discount) || 0;
+
+    let status: PaymentStatus;
+    if (ch.disputed) {
+      status = 'disputed';
+    } else if (ch.status === 'failed') {
+      status = 'failed';
+    } else if (ch.status === 'pending') {
+      status = 'pending';
+    } else if (ch.refunded || (refundedCents >= amountCents && amountCents > 0)) {
+      status = 'refunded';
+    } else if (refundedCents > 0) {
+      status = 'partially_refunded';
+    } else {
+      status = 'succeeded';
+    }
+
+    const refundableCents =
+      status === 'succeeded' || status === 'partially_refunded'
+        ? Math.max(0, amountCents - refundedCents)
+        : 0;
+
+    const customerName =
+      category === 'gift'
+        ? matchedGift?.buyerName ||
+          meta.buyer_name ||
+          ch.billing_details?.name ||
+          session?.customer_details?.name ||
+          'Gift Buyer'
+        : matchedBooking?.clientName ||
+          meta.client_name ||
+          ch.billing_details?.name ||
+          session?.customer_details?.name ||
+          'Client';
+
+    const customerEmail =
+      category === 'gift'
+        ? matchedGift?.buyerEmail ||
+          ch.billing_details?.email ||
+          ch.receipt_email ||
+          session?.customer_details?.email ||
+          ''
+        : matchedBooking?.clientEmail ||
+          ch.billing_details?.email ||
+          ch.receipt_email ||
+          session?.customer_details?.email ||
+          '';
+
+    const recipientName = matchedGift?.recipientName || meta.recipient_name || undefined;
+    const giftCode = matchedGift?.code || meta.gift_code || undefined;
+    const sessionDate = matchedBooking?.date || meta.date || undefined;
+    const sessionTime = matchedBooking?.time || meta.time || undefined;
+
+    const fallbackDescription =
+      category === 'gift'
+        ? recipientName
+          ? `Gift Certificate for ${recipientName}`
+          : 'Gift Certificate'
+        : category === 'consultation'
+          ? '1-Hour Virtual Color Analysis'
+          : 'Stripe Payment';
+
+    const stripeDashboardUrl = pi
+      ? `${stripeDashboardBaseUrl}/payments/${encodeURIComponent(pi)}`
+      : `${stripeDashboardBaseUrl}/payments/${encodeURIComponent(ch.id)}`;
+
+    return {
+      id: ch.id,
+      paymentIntentId: pi,
+      createdAt: new Date(ch.created * 1000).toISOString(),
+      status,
+      category,
+      livemode: ch.livemode,
+      currency: (ch.currency || 'usd').toLowerCase(),
+      amountCents,
+      refundedCents,
+      refundableCents,
+      feeCents,
+      netCents,
+      discountCents,
+      customerName,
+      customerEmail,
+      description: ch.description?.trim() || fallbackDescription,
+      paymentMethodLabel: formatStripePaymentMethod(ch.payment_method_details),
+      receiptUrl: ch.receipt_url || undefined,
+      stripeDashboardUrl,
+      failureMessage: ch.failure_message || undefined,
+      balanceStatus: bt?.status,
+      availableOn:
+        bt?.available_on && bt.status === 'pending'
+          ? new Date(bt.available_on * 1000).toISOString()
+          : undefined,
+      bookingId: matchedBooking?.id || meta.booking_id || undefined,
+      bookingActive: Boolean(matchedBooking),
+      sessionDate,
+      sessionTime,
+      giftId: matchedGift?.id || meta.gift_id || undefined,
+      giftCode,
+      giftStatus: matchedGift?.status,
+      recipientName,
+    };
+  });
+
+  const payouts: AdminStripePayout[] = payoutsRaw.map((p) => ({
+    id: p.id,
+    amountCents: Number(p.amount) || 0,
+    currency: (p.currency || 'usd').toLowerCase(),
+    arrivalDate: new Date(p.arrival_date * 1000).toISOString(),
+    createdAt: new Date(p.created * 1000).toISOString(),
+    status: p.status,
+    method: p.method || 'standard',
+    description: p.description || undefined,
+    failureMessage: p.failure_message || undefined,
+  }));
+
+  console.log(
+    JSON.stringify({
+      message: 'admin_payments_fetched',
+      livemode,
+      transactionCount: transactions.length,
+      payoutCount: payouts.length,
+      hasStripeError: Boolean(stripeError),
+    }),
+  );
+
+  return jsonResponse(
+    {
+      stripeConfigured: true,
+      stripeError,
+      livemode,
+      stripeDashboardBaseUrl,
+      syncedAt: new Date().toISOString(),
+      balance: {
+        availableCents: sumUsdBalance(balanceResp?.available),
+        pendingCents: sumUsdBalance(balanceResp?.pending),
+        currency: 'usd',
+      },
+      payouts,
+      transactions,
+      studioCounts,
+    },
+    request,
+    env,
+  );
+}
+
+async function handleAdminRefundPayment(
+  request: Request,
+  env: RuntimeEnv,
+): Promise<Response> {
+  if (!env.STRIPE_SECRET_KEY) {
+    return jsonResponse(
+      { error: 'Stripe secret key is not configured on the booking server.' },
+      request,
+      env,
+      500,
+    );
+  }
+
+  let body: {
+    paymentIntentId?: string;
+    chargeId?: string;
+    amountCents?: number;
+    reason?: 'requested_by_customer' | 'duplicate' | 'fraudulent';
+    idempotencyKey?: string;
+    giftId?: string;
+  };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return jsonResponse({ error: 'Invalid JSON request body.' }, request, env, 400);
+  }
+
+  const paymentIntentId = body.paymentIntentId?.trim();
+  const chargeId = body.chargeId?.trim();
+  if (!paymentIntentId && !chargeId) {
+    return jsonResponse(
+      { error: 'Missing paymentIntentId or chargeId.' },
+      request,
+      env,
+      400,
+    );
+  }
+
+  const params = new URLSearchParams();
+  if (paymentIntentId) {
+    params.set('payment_intent', paymentIntentId);
+  } else if (chargeId) {
+    params.set('charge', chargeId);
+  }
+
+  let isPartial = false;
+  if (body.amountCents !== undefined && body.amountCents !== null) {
+    const cents = Math.round(Number(body.amountCents));
+    if (!Number.isFinite(cents) || cents < 50) {
+      return jsonResponse(
+        { error: 'Refund amount must be at least $0.50.' },
+        request,
+        env,
+        400,
+      );
+    }
+    params.set('amount', String(cents));
+    isPartial = true;
+  }
+
+  const allowedReasons = new Set(['requested_by_customer', 'duplicate', 'fraudulent']);
+  const reason =
+    body.reason && allowedReasons.has(body.reason) ? body.reason : 'requested_by_customer';
+  params.set('reason', reason);
+
+  const safeIdemKey =
+    body.idempotencyKey?.trim().slice(0, 120) ||
+    `wakerobin-pay-refund-${paymentIntentId || chargeId}-${body.amountCents ?? 'full'}`;
+
+  const refundRes = await fetch('https://api.stripe.com/v1/refunds', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'Idempotency-Key': safeIdemKey,
+    },
+    body: params.toString(),
+  });
+
+  const rawText = await refundRes.text().catch(() => '');
+  let parsed: {
+    id?: string;
+    amount?: number;
+    status?: string;
+    error?: { code?: string; message?: string };
+  } = {};
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    // Non-JSON response
+  }
+
+  if (!refundRes.ok) {
+    return jsonResponse(
+      {
+        error:
+          parsed.error?.message ||
+          `Stripe refund failed (HTTP ${refundRes.status}).`,
+      },
+      request,
+      env,
+      502,
+    );
+  }
+
+  // Safety sync: if this was a full refund on an active unredeemed gift, void it in KV too
+  if (!isPartial && body.giftId) {
+    const gift = await env.BOOKING_KV.get<GiftCertificateRecord>(`gift:${body.giftId}`, 'json');
+    if (gift && gift.status === 'active') {
+      const nowIso = new Date().toISOString();
+      await saveGiftCertificateRecord(env, {
+        ...gift,
+        status: 'refunded',
+        updatedAt: nowIso,
+        refundedAt: nowIso,
+        refundId: parsed.id,
+      });
+    }
+  }
+
+  console.log(
+    JSON.stringify({
+      message: 'admin_payment_refund_created',
+      paymentIntentId,
+      chargeId,
+      refundId: parsed.id,
+      amountCents: parsed.amount,
+      isPartial,
+      status: parsed.status,
+    }),
+  );
+
+  return jsonResponse(
+    {
+      ok: true,
+      refundId: parsed.id,
+      amountCents: parsed.amount,
+      status: parsed.status,
+    },
+    request,
+    env,
+  );
+}
+
 export default {
   async fetch(request: Request, env: RuntimeEnv, ctx: ExecutionContext): Promise<Response> {
     if (request.method === 'OPTIONS') {
@@ -5541,6 +6222,15 @@ export default {
         if (request.method === 'GET' && pathname === '/api/admin/gifts') {
           const gifts = await listGiftCertificates(env);
           return jsonResponse({ gifts }, request, env);
+        }
+
+        // Payments visualization, Stripe reconciliation & refunds in Wakerobin Studio
+        if (request.method === 'GET' && pathname === '/api/admin/payments') {
+          return await handleAdminGetPayments(request, env);
+        }
+
+        if (request.method === 'POST' && pathname === '/api/admin/payments/refund') {
+          return await handleAdminRefundPayment(request, env);
         }
 
         if (request.method === 'POST' && pathname === '/api/admin/gifts/complimentary') {

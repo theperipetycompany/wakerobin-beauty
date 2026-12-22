@@ -464,3 +464,81 @@ export function downloadBookingIcsFile(opts: {
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
 }
+
+export type PaymentCategory = 'consultation' | 'gift' | 'other';
+export type PaymentStatus =
+  | 'succeeded'
+  | 'refunded'
+  | 'partially_refunded'
+  | 'pending'
+  | 'failed'
+  | 'disputed';
+
+export interface AdminPaymentTransaction {
+  id: string;
+  paymentIntentId?: string;
+  createdAt: string;
+  status: PaymentStatus;
+  category: PaymentCategory;
+  livemode: boolean;
+  currency: string;
+  amountCents: number;
+  refundedCents: number;
+  refundableCents: number;
+  feeCents: number;
+  netCents: number;
+  discountCents: number;
+  customerName: string;
+  customerEmail: string;
+  description: string;
+  paymentMethodLabel: string;
+  receiptUrl?: string;
+  stripeDashboardUrl: string;
+  failureMessage?: string;
+  balanceStatus?: 'available' | 'pending';
+  availableOn?: string;
+  bookingId?: string;
+  bookingActive?: boolean;
+  sessionDate?: string;
+  sessionTime?: string;
+  giftId?: string;
+  giftCode?: string;
+  giftStatus?: GiftStatus;
+  recipientName?: string;
+}
+
+export interface AdminStripePayout {
+  id: string;
+  amountCents: number;
+  currency: string;
+  arrivalDate: string;
+  createdAt: string;
+  status: 'paid' | 'pending' | 'in_transit' | 'canceled' | 'failed';
+  method: string;
+  description?: string;
+  failureMessage?: string;
+}
+
+export interface AdminPaymentsResponse {
+  mode: 'live' | 'preview';
+  stripeConfigured: boolean;
+  stripeError?: string;
+  livemode: boolean;
+  stripeDashboardBaseUrl: string;
+  syncedAt: string;
+  balance: {
+    availableCents: number;
+    pendingCents: number;
+    currency: string;
+  };
+  payouts: AdminStripePayout[];
+  transactions: AdminPaymentTransaction[];
+  studioCounts: {
+    activeBookingsCount: number;
+    unredeemedGiftsCount: number;
+    unredeemedGiftsValueCents: number;
+    redeemedGiftsCount: number;
+    complimentaryGiftsCount: number;
+    promoFreeBookingsCount: number;
+  };
+}

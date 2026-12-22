@@ -28,6 +28,7 @@ import {
   Upload,
   Users,
   Video,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -76,6 +77,7 @@ import {
   StudioSchedule,
   type CreateManualClientFormInput,
 } from '@/app/components/StudioSchedule';
+import { StudioPayments } from '@/app/components/StudioPayments';
 import {
   isHeicFile,
   isSupportedImageUpload,
@@ -113,7 +115,7 @@ function isLikelyPersonalMobileOrPwa(): boolean {
   return standaloneMatch || iosStandalone || window.innerWidth < 768;
 }
 
-type EditorTab = 'schedule' | 'wheel' | 'drape' | 'build' | 'dossier' | 'phone';
+type EditorTab = 'schedule' | 'payments' | 'wheel' | 'drape' | 'build' | 'dossier' | 'phone';
 
 function loadSavedDrafts(): PersonalizedSheetData[] {
   try {
@@ -1849,7 +1851,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                 </div>
               )}
 
-              {/* 6 Clean Workspace Mode Tabs — horizontal swipe strip on mobile, pill bar on desktop */}
+              {/* Workspace Mode Tabs — horizontal swipe strip on mobile, pill bar on desktop (Payments hidden during client-facing tabs) */}
               <div
                 className={
                   isClientFacingTab
@@ -1864,6 +1866,9 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                 >
                   {[
                     { id: 'schedule', label: 'Clients & Schedule', icon: Calendar },
+                    ...(!isClientFacingTab
+                      ? [{ id: 'payments', label: 'Payments', icon: Wallet }]
+                      : []),
                     { id: 'wheel', label: 'Color Theory', icon: Compass },
                     { id: 'drape', label: 'Color Demos', icon: Sparkles },
                     { id: 'build', label: 'Build Profile', icon: SlidersHorizontal },
@@ -1958,6 +1963,17 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                 );
               })();
             }}
+          />
+        )}
+
+        {/* ==================================================================
+            TAB: PAYMENTS & REVENUE (PRIVATE STUDIO BACK-OFFICE)
+            ================================================================== */}
+        {tab === 'payments' && (
+          <StudioPayments
+            studioPasscode={activePasscode}
+            onToast={showToast}
+            onGoToSchedule={() => setTab('schedule')}
           />
         )}
 

@@ -5,6 +5,8 @@ import {
 } from '@/app/utils/normalizePhotoFile';
 import {
   DEFAULT_AVAILABILITY,
+  type AdminPaymentTransaction,
+  type AdminPaymentsResponse,
   type AvailabilityConfig,
   type BookingRecord,
   type GiftCertificateRecord,
@@ -1856,4 +1858,165 @@ export async function deleteAdminGift(
 
   writeLocalGifts(readLocalGifts().filter((g) => g.id !== giftId));
   return { mode: 'preview' };
+}
+
+// ============================================================================
+// STUDIO PAYMENTS DASHBOARD & REFUNDS (Stripe + KV Reconciliation)
+// ============================================================================
+
+export async function fetchAdminPayments(
+  studioPasscode: string,
+): Promise<AdminPaymentsResponse> {
+  if (BOOKING_API_BASE) {
+    const res = await fetch(`${BOOKING_API_BASE}/api/admin/payments`, {
+      headers: { 'X-Studio-Passcode': studioPasscode },
+    });
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'Could not load payments from Stripe');
+    }
+    const data = (await res.json()) as Omit<AdminPaymentsResponse, 'mode'>;
+    return { ...data, mode: 'live' };
+  }
+
+  // Local offline preview synthesis from stored bookings & gifts
+  const bookings = readLocalBookings();
+  const gifts = readLocalGifts();
+  const estimateFee = (cents: number) => (cents > 0 ? Math.round(cents * 0.029 + 30) : 0);
+
+  const bookingTxs: AdminPaymentTransaction[] = bookings
+    .filter((b) => !b.giftCode && (b.stripeAmountPaidCents ?? b.amountCents) > 0)
+    .map((b) => {
+      const amount = b.stripeAmountPaidCents ?? b.amountCents;
+      const fee = estimateFee(amount);
+      return {
+        id: `preview_ch_${b.id}`,
+        paymentIntentId: `preview_pi_${b.id}`,
+        createdAt: b.createdAt,
+        status: 'succeeded',
+        category: 'consultation',
+        livemode: false,
+        currency: 'usd',
+        amountCents: amount,
+        refundedCents: 0,
+        refundableCents: amount,
+        feeCents: fee,
+        netCents: amount - fee,
+        discountCents: 0,
+        customerName: b.clientName,
+        customerEmail: b.clientEmail,
+        description: `1-Hour Virtual Color Analysis (${b.date})`,
+        paymentMethodLabel: 'Visa •••• 4242',
+        stripeDashboardUrl: 'https://dashboard.stripe.com/test/payments',
+        balanceStatus: 'available',
+        bookingId: b.id,
+        bookingActive: true,
+        sessionDate: b.date,
+        sessionTime: b.time,
+      };
+    });
+
+  const giftTxs: AdminPaymentTransaction[] = gifts
+    .filter((g) => !g.isComplimentary && (g.stripeAmountPaidCents ?? g.amountCents) > 0)
+    .map((g) => {
+      const amount = g.stripeAmountPaidCents ?? g.amountCents;
+      const fee = estimateFee(amount);
+      const isRefunded = g.status === 'refunded';
+      return {
+        id: `preview_ch_${g.id}`,
+        paymentIntentId: `preview_pi_${g.id}`,
+        createdAt: g.createdAt,
+        status: isRefunded ? 'refunded' : 'succeeded',
+        category: 'gift',
+        livemode: false,
+        currency: 'usd',
+        amountCents: amount,
+        refundedCents: isRefunded ? amount : 0,
+        refundableCents: isRefunded ? 0 : amount,
+        feeCents: fee,
+        netCents: isRefunded ? -fee : amount - fee,
+        discountCents: 0,
+        customerName: g.buyerName,
+        customerEmail: g.buyerEmail,
+        description: `Gift Certificate for ${g.recipientName}`,
+        paymentMethodLabel: 'Apple Pay · Visa •••• 4242',
+        stripeDashboardUrl: 'https://dashboard.stripe.com/test/payments',
+        balanceStatus: 'available',
+        giftId: g.id,
+        giftCode: g.code,
+        giftStatus: g.status,
+        recipientName: g.recipientName,
+      };
+    });
+
+  const transactions = [...bookingTxs, ...giftTxs].sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt),
+  );
+  const availableCents = transactions.reduce((sum, t) => sum + t.netCents, 0);
+  const unredeemedPaidGifts = gifts.filter(
+    (g) => g.status === 'active' && !g.isComplimentary && (g.stripeAmountPaidCents ?? g.amountCents) > 0,
+  );
+
+  return {
+    mode: 'preview',
+    stripeConfigured: false,
+    livemode: false,
+    stripeDashboardBaseUrl: 'https://dashboard.stripe.com/test',
+    syncedAt: new Date().toISOString(),
+    balance: { availableCents: Math.max(0, availableCents), pendingCents: 0, currency: 'usd' },
+    payouts: [],
+    transactions,
+    studioCounts: {
+      activeBookingsCount: bookings.length,
+      unredeemedGiftsCount: unredeemedPaidGifts.length,
+      unredeemedGiftsValueCents: unredeemedPaidGifts.reduce(
+        (sum, g) => sum + (g.stripeAmountPaidCents ?? g.amountCents),
+        0,
+      ),
+      redeemedGiftsCount: gifts.filter((g) => g.status === 'redeemed').length,
+      complimentaryGiftsCount: gifts.filter((g) => Boolean(g.isComplimentary) && g.status !== 'cancelled').length,
+      promoFreeBookingsCount: bookings.filter((b) => !b.giftCode && b.stripeAmountPaidCents === 0).length,
+    },
+  };
+}
+
+export async function refundAdminPayment(
+  input: {
+    paymentIntentId?: string;
+    chargeId?: string;
+    amountCents?: number;
+    reason?: 'requested_by_customer' | 'duplicate' | 'fraudulent';
+    idempotencyKey?: string;
+    giftId?: string;
+  },
+  studioPasscode: string,
+): Promise<{ ok: true; refundId?: string; amountCents?: number; status?: string; mode: 'live' | 'preview' }> {
+  if (BOOKING_API_BASE) {
+    const res = await fetch(`${BOOKING_API_BASE}/api/admin/payments/refund`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Studio-Passcode': studioPasscode,
+      },
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'Could not process Stripe refund');
+    }
+    const data = (await res.json()) as {
+      refundId?: string;
+      amountCents?: number;
+      status?: string;
+    };
+    return { ok: true, ...data, mode: 'live' };
+  }
+
+  return {
+    ok: true,
+    refundId: `preview_re_${Date.now()}`,
+    amountCents: input.amountCents,
+    status: 'succeeded',
+    mode: 'preview',
+  };
 }
