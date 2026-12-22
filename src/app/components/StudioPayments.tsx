@@ -1617,14 +1617,14 @@ export function StudioPayments({
           </div>
 
           {onGoToSchedule && (
-            <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-[#FAF4EA] border border-foreground/10 text-xs text-foreground/70">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 rounded-2xl bg-[#FAF4EA] border border-foreground/10 text-xs text-foreground/70">
               <span>
                 Need to issue a complimentary gift certificate or reschedule a paid session?
               </span>
               <button
                 type="button"
                 onClick={onGoToSchedule}
-                className="font-semibold text-[#8B1538] hover:underline whitespace-nowrap"
+                className="font-semibold text-[#8B1538] hover:underline whitespace-nowrap self-start sm:self-auto"
               >
                 Open Clients &amp; Schedule →
               </button>

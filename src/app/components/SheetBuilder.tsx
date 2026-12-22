@@ -1862,7 +1862,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                 <div
                   role="tablist"
                   aria-label="Studio workspace view"
-                  className="inline-flex flex-nowrap sm:flex-wrap gap-1 p-1 rounded-xl bg-[#F5EFE6] border border-foreground/10 min-w-max sm:min-w-0"
+                  className="inline-flex flex-nowrap gap-1 p-1 rounded-xl bg-[#F5EFE6] border border-foreground/10 min-w-max"
                 >
                   {[
                     { id: 'schedule', label: 'Clients & Schedule', icon: Calendar },
@@ -1884,7 +1884,7 @@ export function SheetBuilder({ navigate }: SheetBuilderProps) {
                         role="tab"
                         aria-selected={active}
                         onClick={() => setTab(t.id as EditorTab)}
-                        className={`inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-medium tracking-wider uppercase whitespace-nowrap shrink-0 transition-colors ${
+                        className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-[11px] font-medium tracking-[0.04em] uppercase whitespace-nowrap shrink-0 transition-colors ${
                           active
                             ? 'bg-[#2E1A1F] text-[#FFFBF5]'
                             : 'text-foreground/75 hover:text-foreground'
